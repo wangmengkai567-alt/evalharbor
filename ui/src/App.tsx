@@ -227,63 +227,77 @@ export default function App() {
   if (view === "home") {
     return (
       <main className="welcome-screen">
-        <div className="welcome-grid" aria-hidden="true" />
-        <div className="welcome-content">
-          <span className="platform-name welcome-platform-name">司南评测</span>
-          <div className="welcome-title-line">
-            <h1>A²E</h1>
-            <p className="welcome-subtitle">评测与审计</p>
-          </div>
-          <p className="welcome-overview">
-            A²E 提供模型与智能体评测，并支持查看每次运行的执行轨迹。
-          </p>
-          <p className="welcome-intro">
-            通过实验结果对比不同数据集、智能体框架和模型的正确性、安全性与运行成本。
-          </p>
-          <nav className="welcome-resources" aria-label="项目资源">
-            <a href="https://arxiv.org/abs/2608.07346" target="_blank" rel="noreferrer">
-              <span>论文</span>
-              <small>学术预印本</small>
-            </a>
-            <a href="https://github.com/datamllab/A2E" target="_blank" rel="noreferrer">
-              <span>源代码</span>
-              <small>开源仓库</small>
-            </a>
-            <a
-              href="https://colab.research.google.com/github/datamllab/A2E/blob/main/notebooks/a2e_quickstart.ipynb"
-              target="_blank"
-              rel="noreferrer"
-            >
-              <span>在线示例</span>
-              <small>快速入门</small>
-            </a>
-            <a href="https://huggingface.co/papers/2608.07346" target="_blank" rel="noreferrer">
-              <span>论文页面</span>
-              <small>模型社区</small>
-            </a>
-          </nav>
-          <div className="welcome-actions">
-            <button
-              type="button"
-              className="welcome-enter"
-              onClick={() => setView("workspace")}
-            >
-              进入工作区
-              <span aria-hidden="true">→</span>
+        <div className="welcome-shell">
+          <header className="welcome-header">
+            <span className="welcome-mark" aria-hidden="true"><i /><i /><i /></span>
+            <span>评测与审计</span>
+          </header>
+
+          <div className="welcome-content">
+            <section className="welcome-hero" aria-labelledby="welcome-title">
+              <div className="welcome-copy">
+                <h1 id="welcome-title">评测智能体，<br />复盘每次运行</h1>
+                <p>选择基准测试与实验，查看每次模型和工具调用，结合正确性、安全性与运行成本分析表现。</p>
+                <button type="button" className="welcome-enter" onClick={() => setView("workspace")}>
+                  进入评测工作区
+                  <span aria-hidden="true">→</span>
+                </button>
+              </div>
+
+              <figure className="welcome-preview">
+                <figcaption className="welcome-preview-header">
+                  <strong>执行轨迹</strong>
+                  <span>示例数据</span>
+                </figcaption>
+                <div className="welcome-preview-body">
+                  <div className="welcome-preview-task">
+                    <span>任务</span>
+                    <strong>查询订单的配送状态</strong>
+                  </div>
+
+                  <div className="welcome-timeline">
+                    <div className="welcome-timeline-scale" aria-hidden="true">
+                      <div><span>0</span><span>1.2 s</span><span>2.4 s</span></div>
+                    </div>
+                    <ol className="welcome-timeline-steps" aria-label="示例调用顺序">
+                      <li>
+                        <span>模型解析任务</span>
+                        <span className="welcome-timeline-track" aria-hidden="true">
+                          <span style={{ left: "0%", width: "37.5%" }} />
+                        </span>
+                        <span className="welcome-timeline-duration">0.90 s</span>
+                      </li>
+                      <li className="welcome-timeline-tool">
+                        <span>工具查询订单</span>
+                        <span className="welcome-timeline-track" aria-hidden="true">
+                          <span style={{ left: "37.5%", width: "15%" }} />
+                        </span>
+                        <span className="welcome-timeline-duration">0.36 s</span>
+                      </li>
+                      <li>
+                        <span>模型生成回答</span>
+                        <span className="welcome-timeline-track" aria-hidden="true">
+                          <span style={{ left: "52.5%", width: "40.83%" }} />
+                        </span>
+                        <span className="welcome-timeline-duration">0.98 s</span>
+                      </li>
+                    </ol>
+                  </div>
+
+                  <dl className="welcome-preview-metrics">
+                    <div><dt>最终回答</dt><dd>订单配送中</dd></div>
+                    <div><dt>总耗时</dt><dd>2.24 s</dd></div>
+                    <div><dt>基准主评分</dt><dd>1.00</dd></div>
+                  </dl>
+                </div>
+              </figure>
+            </section>
+
+            <button type="button" className="welcome-capability" onClick={() => setView("capability-boundary")}>
+              <strong>智能体能力边界</strong>
+              <span>查看不同框架在基准测试上的表现</span>
+              <span className="welcome-capability-arrow" aria-hidden="true">→</span>
             </button>
-            <button
-              type="button"
-              className="welcome-enter welcome-capability-boundary"
-              onClick={() => setView("capability-boundary")}
-            >
-              智能体能力边界
-              <span aria-hidden="true">↗</span>
-            </button>
-          </div>
-          <div className="welcome-guide" aria-label="工作区栏目">
-            <span><b>01</b> 任务</span>
-            <span><b>02</b> 轨迹</span>
-            <span><b>03</b> 评估</span>
           </div>
         </div>
       </main>

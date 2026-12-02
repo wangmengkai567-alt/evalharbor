@@ -1,19 +1,38 @@
 import type { SpanNode } from "../api/types";
 import { pretty } from "./format";
 
-const KIND: Record<string, { c: string }> = {
-  LLM: { c: "#7c5cff" },
-  PROMPT: { c: "#9b5de5" },
-  CHAIN: { c: "#1f7ae0" },
-  AGENT: { c: "#e83e8c" },
-  TOOL: { c: "#c98f00" },
-  RETRIEVER: { c: "#0f9fbc" },
-  EMBEDDING: { c: "#7b61ff" },
-  RERANKER: { c: "#45a834" },
-  EVALUATOR: { c: "#7b61ff" },
-  GUARDRAIL: { c: "#e63946" },
-  UNKNOWN: { c: "#7c8794" },
+const KIND: Record<string, { c: string; label: string }> = {
+  LLM: { c: "#7c5cff", label: "模型调用" },
+  PROMPT: { c: "#9b5de5", label: "提示词" },
+  CHAIN: { c: "#1f7ae0", label: "执行步骤" },
+  AGENT: { c: "#e83e8c", label: "智能体" },
+  TOOL: { c: "#c98f00", label: "工具" },
+  RETRIEVER: { c: "#0f9fbc", label: "检索" },
+  EMBEDDING: { c: "#7b61ff", label: "向量嵌入" },
+  RERANKER: { c: "#45a834", label: "重排序" },
+  EVALUATOR: { c: "#7b61ff", label: "评分器" },
+  GUARDRAIL: { c: "#e63946", label: "安全检查" },
+  UNKNOWN: { c: "#7c8794", label: "未知类型" },
 };
+
+const MESSAGE_ROLES: Record<string, string> = {
+  system: "系统",
+  developer: "开发者",
+  user: "用户",
+  human: "用户",
+  assistant: "助手",
+  ai: "助手",
+  tool: "工具",
+  function: "函数",
+};
+
+export function messageRoleLabel(role?: string): string {
+  return role ? MESSAGE_ROLES[role] ?? role : "消息";
+}
+
+export function spanKindLabel(kind: string): string {
+  return KIND[kind]?.label ?? kind;
+}
 
 export const INDENT = 34;
 
@@ -39,25 +58,25 @@ function humanizeIdentifier(value: string): string {
     .replace(/[._-]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return words ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : "Workflow step";
+  return words ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : "执行步骤";
 }
 
 const CHAIN_NAME_OVERRIDES: Record<string, string> = {
-  kickoff: "Start workflow",
-  generate_plan: "Generate plan",
-  check_todos_available: "Check available tasks",
-  initialize_reasoning: "Initialize reasoning",
-  check_max_iterations: "Check iteration limit",
-  call_llm_native_tools: "Call LLM",
-  execute_native_tool: "Execute tool",
-  check_native_todo_completion: "Check task completion",
-  increment_and_continue: "Continue to next iteration",
-  continue_iteration: "Continue iteration",
-  aggregate_tool_results: "Aggregate tool results",
-  call_tool: "Call tool",
-  setup_agent: "Set up agent",
-  run_agent_step: "Run agent step",
-  parse_agent_output: "Parse agent output",
+  kickoff: "启动工作流",
+  generate_plan: "生成规划",
+  check_todos_available: "检查可用任务",
+  initialize_reasoning: "初始化推理",
+  check_max_iterations: "检查迭代上限",
+  call_llm_native_tools: "调用大语言模型",
+  execute_native_tool: "执行工具",
+  check_native_todo_completion: "检查任务是否完成",
+  increment_and_continue: "进入下一轮",
+  continue_iteration: "继续迭代",
+  aggregate_tool_results: "汇总工具结果",
+  call_tool: "调用工具",
+  setup_agent: "初始化智能体",
+  run_agent_step: "执行智能体步骤",
+  parse_agent_output: "解析智能体输出",
 };
 
 function chainStepName(value: string): string {
@@ -66,28 +85,31 @@ function chainStepName(value: string): string {
 
 export function displaySpanName(span: SpanNode): string {
   const name = String(span.name || "").trim();
-  if (!name) return "Span";
+  if (!name) return "轨迹节点";
 
   const flow = name.match(/^Flow_[0-9a-f-]+(?:\.(.+))?$/i);
-  if (flow) return flow[1] ? chainStepName(flow[1]) : "Agent workflow";
+  if (flow) return flow[1] ? chainStepName(flow[1]) : "智能体工作流";
 
   const workflowAgent = name.match(/^BaseWorkflowAgent\.(.+)$/i);
   if (workflowAgent) return chainStepName(workflowAgent[1]);
-  if (/^FunctionAgent\.run$/i.test(name)) return "Run agent";
-  if (/^campaign\.trial\./i.test(name)) return "Evaluation trial";
-  if (/^Task:\s*task_fn$/i.test(name)) return "Task run";
-  if (/^_branch_after_router$/i.test(name)) return "Route result";
-  if (/^router$/i.test(name)) return "Route request";
-  if (/^executor$/i.test(name)) return "Execute step";
-  if (/^turn$/i.test(name)) return "Agent turn";
-  if (/^call_llm$/i.test(name)) return "Call LLM";
+  if (/^FunctionAgent\.run$/i.test(name)) return "运行智能体";
+  if (/^campaign\.trial\./i.test(name)) return "评测试验";
+  if (/^Task:\s*task_fn$/i.test(name)) return "执行任务";
+  if (/^_branch_after_router$/i.test(name)) return "路由结果";
+  if (/^router$/i.test(name)) return "请求路由";
+  if (/^executor$/i.test(name)) return "执行步骤";
+  if (/^turn$/i.test(name)) return "智能体轮次";
+  if (/^LangGraph$/i.test(name)) return "图式执行流程";
+  if (/^(?:agent\.)?responder$/i.test(name)) return "生成回答";
+  if (/^agent\.router$/i.test(name)) return "请求路由";
+  if (/^call_llm$/i.test(name)) return "调用大语言模型";
 
   const tool = name.match(/^execute_tool(?:\s+(.+))?$/i);
-  if (tool) return tool[1] ? `Execute tool: ${humanizeIdentifier(tool[1])}` : "Execute tool";
+  if (tool) return tool[1] ? `执行工具 · ${humanizeIdentifier(tool[1])}` : "执行工具";
   const agent = name.match(/^(create|invoke)_agent(?:\s+(.+))?$/i);
   if (agent) {
-    const action = agent[1].toLowerCase() === "create" ? "Create agent" : "Invoke agent";
-    return agent[2] ? `${action}: ${humanizeIdentifier(agent[2])}` : action;
+    const action = agent[1].toLowerCase() === "create" ? "创建智能体" : "调用智能体";
+    return agent[2] ? `${action} · ${humanizeIdentifier(agent[2])}` : action;
   }
 
   return name;
@@ -199,7 +221,7 @@ export function expandTraceConversationSpans(spans: SpanNode[]): SpanNode[] {
         expanded.push({
           span_id: inputId,
           parent_id: parent,
-          name: `LLM Input · ${inputMessages.length} ${inputMessages.length === 1 ? "message" : "messages"}`,
+          name: `模型输入 · ${inputMessages.length} 条消息`,
           span_kind: "PROMPT",
           ...childTime(span, 1, syntheticCount + 2),
           attributes: { "llm.input_messages": inputMessages },
@@ -218,7 +240,7 @@ export function expandTraceConversationSpans(spans: SpanNode[]): SpanNode[] {
       expanded.push({
         span_id: messageId,
         parent_id: parent,
-        name: `Output: ${role}`,
+        name: `模型输出 · ${messageRoleLabel(message.role)}`,
         span_kind: "LLM",
         ...time,
         attributes: { output: text, role },
@@ -234,7 +256,7 @@ export function expandTraceConversationSpans(spans: SpanNode[]): SpanNode[] {
           expanded.push({
             span_id: toolId,
             parent_id: messageId,
-            name: `Tool intent: ${toolIntent.name}`,
+            name: `工具调用意图 · ${toolIntent.name}`,
             span_kind: "TOOL",
             ...toolTime,
             attributes: { input: toolIntent.command },
@@ -250,8 +272,8 @@ export function expandTraceConversationSpans(spans: SpanNode[]): SpanNode[] {
 export const expandCompactTraceSpans = expandTraceConversationSpans;
 
 export function fmtMs(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  return `${(ms / 1000).toFixed(2)}s`;
+  if (ms < 1000) return `${Math.round(ms)} 毫秒`;
+  return `${(ms / 1000).toFixed(2)} 秒`;
 }
 
 export function kindColor(kind?: string): string {
@@ -268,7 +290,7 @@ export function kindSummary(spans: SpanNode[]): string {
   return Object.entries(counts)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 4)
-    .map(([k, n]) => `${n} ${k.toLowerCase()}`)
+    .map(([k, n]) => `${spanKindLabel(k)} ${n} 条`)
     .join(" · ");
 }
 
@@ -334,7 +356,7 @@ export function tokenTotal(attrs: Record<string, unknown> = {}): number | null {
 }
 
 export function trunc(s: string, n = 1600): string {
-  return s.length > n ? `${s.slice(0, n)} …(truncated)` : s;
+  return s.length > n ? `${s.slice(0, n)}…（已截断）` : s;
 }
 
 export interface TreeNode {

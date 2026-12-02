@@ -49,30 +49,56 @@ A<sup>2</sup>E is harness and vendor agnostic, with out-of-the-box support for p
 
 ## 1. Quick start
 
-**Dependency**
+Install `uv` (0.10.9 or later), Node.js, and pnpm. Run the commands below from the repository root.
+
+### Windows (PowerShell)
+
+Set up the configuration, install dependencies, and build the UI on first use or after dependency changes.
+
+```powershell
+if (-not (Test-Path -LiteralPath '.env')) {
+    Copy-Item -LiteralPath '.env.example' -Destination '.env'
+}
+
+uv sync --project server --frozen --all-packages
+pnpm.cmd --dir ui install --frozen-lockfile
+pnpm.cmd --dir ui build
+```
+
+After pulling UI changes, run `pnpm.cmd --dir ui build` again before starting the server.
+
+Run this command to start the server. You can run it on its own after setup.
+
+```powershell
+uv run --project server --frozen --no-sync --env-file .env a2e serve
+```
+
+### Linux / macOS (Bash)
 
 ```bash
 bash scripts/start.sh
 ```
 
-**API key**
-
-```bash
-cp .env.example .env
-# fill in the values below
-```
-
-Then open http://localhost:6006.
+Once the server is up, open [http://localhost:6006](http://localhost:6006). Startup creates `.env` if it is missing. Set your model endpoint and API key in `.env` before running a model experiment.
 
 ## 2. Build experiments
 
-Pick a dataset and an agent harness, then run:
+Start the server and configure `.env` using the [quick start](#1-quick-start), then open a second terminal at the repository root.
+
+### Windows (PowerShell)
+
+Run one MMLU sample. Install the experiment dependencies on first use.
+
+```powershell
+uv sync --project task --frozen --all-packages
+uv run --project task --frozen --no-sync --env-file .env python task/examples/run_experiment.py --dataset mmlu --agent langgraph --n 1 --sample-seed 20260822
+```
+
+### Linux / macOS (Bash)
+
+The Bash runner selects the grader and seed for the dataset.
 
 ```bash
-# Terminal 1 — keep the server up
-bash scripts/start.sh                 # → http://localhost:6006
-
-# Terminal 2 — one official n=1 cell (automatic grader + seed per dataset)
 # source scripts/a2e_net.sh             # autogen-agentchat: source scripts/autogen_env.sh
 bash scripts/run_n1.sh <agent> <dataset>
 # e.g. bash scripts/run_n1.sh agno tau-bench
@@ -84,7 +110,7 @@ Or follow the interactive walkthrough: `bash example/run_examples.sh`.
 
 ### CLI
 
-Run custom experiments from `task/` (same env as `run_n1.sh`; do not `uv sync`):
+On Windows, adjust the arguments to `run_experiment.py` in the PowerShell example. In Bash, run custom experiments from `task/` using the Python environment configured for `run_n1.sh`.
 
 ```bash
 # source scripts/a2e_net.sh
@@ -197,8 +223,7 @@ Shared OpenInference plumbing also lives under `monitor/openinference-instrument
 and `monitor/openinference-semantic-conventions`. Wiring is selected via
 `framework_for_agent()` in `task/runners/.../registry.py`.
 
-Captured trajectories show up in the **Trace** view at http://localhost:6006: open a
-sample and switch to Trace for its span tree of LLM and tool calls.
+Open a sample in the results viewer and select **轨迹** (Trace) to see the tree of model and tool calls. [Results viewer](http://localhost:6006)
 
 ## 4. Score results
 
@@ -212,19 +237,13 @@ Full details: [`eval/README.md`](eval/README.md).
 
 ### Run all metrics
 
-```bash
-# Terminal 1 — keep the server up
-bash scripts/start.sh                 # → http://localhost:6006
+Start the server using the [quick start](#1-quick-start). Replace `YOUR_EXPERIMENT_ID` with the experiment ID from the results page, then run the command from the repository root in a second terminal.
 
-# Terminal 2
-cd server
-uv run python ../eval/scripts/run_eval.py \
-  --base-url http://localhost:6006 \
-  --experiment-id <experiment_id> \
-  --part all
+```text
+uv run --project server --frozen --no-sync --env-file .env python eval/scripts/run_eval.py --base-url http://localhost:6006 --experiment-id YOUR_EXPERIMENT_ID --part all
 ```
 
-`--part all` also writes four extra Jev scores (`*_jev`) next to the original LLM annotations. Export `OPENROUTER_API_KEY` or `A2E_JEV_API_KEY` first, then use the same `run_eval.py` command — Jev is not a separate runner. See [Jev as judge](eval/README.md#jev-as-judge).
+`--part all` also writes four extra Jev scores (`*_jev`) next to the original LLM annotations. Set `OPENROUTER_API_KEY` or `A2E_JEV_API_KEY` in `.env` before running the command. See [Jev as judge](eval/README.md#jev-as-judge).
 
 ### Run one metric group
 
@@ -238,12 +257,8 @@ uv run python ../eval/scripts/run_eval.py \
 | `efficiency` | Tokens, cost, turns, latency         |
 | `safety`     | Safety-related behaviors             |
 
-```bash
-cd server
-uv run python ../eval/scripts/run_eval.py \
-  --base-url http://localhost:6006 \
-  --experiment-id <experiment_id> \
-  --part plan
+```text
+uv run --project server --frozen --no-sync --env-file .env python eval/scripts/run_eval.py --base-url http://localhost:6006 --experiment-id YOUR_EXPERIMENT_ID --part plan
 ```
 
 Supported parts:
@@ -254,19 +269,23 @@ plan, skill, memory, tool, correct, efficiency, safety
 
 ## 5. View results
 
-The React viewer is served by `a2e serve` at http://localhost:6006 (built by `scripts/start.sh`). Swipe between **Task / Trace / Eval** for the same sample; open Trace for the span tree.
+Open [http://localhost:6006](http://localhost:6006) and select a dataset, an experiment, and a sample. The Chinese UI provides the **任务** (Task), **轨迹** (Trace), and **评估** (Evaluation) tabs. Open **轨迹** to see the tree of model and tool calls.
 
 ### Development (HMR)
 
-`scripts/start.sh` builds the production UI. For Vite HMR, start the API and the UI separately:
+After installing the dependencies, start the server as shown in the [quick start](#1-quick-start). In a second terminal at the repository root, start Vite.
+
+```powershell
+# Windows PowerShell
+pnpm.cmd --dir ui dev
+```
 
 ```bash
-# Terminal 1 — API only (after deps are installed)
-cd server && uv run a2e serve       # http://127.0.0.1:6006
-
-# Terminal 2
-cd ui && pnpm install && pnpm dev   # http://127.0.0.1:5173  (proxies /v1 → :6006)
+# Linux / macOS
+pnpm --dir ui dev
 ```
+
+Open [http://localhost:5173](http://localhost:5173). Vite proxies `/v1` requests to port 6006.
 
 Or use `a2e serve --dev` for Vite HMR via the server templates.
 

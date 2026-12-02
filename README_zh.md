@@ -49,30 +49,56 @@ A<sup>2</sup>E 与 harness、模型厂商无关，对主流 agent SDK（[OpenAI 
 
 ## 1. 快速开始
 
-**Dependency**
+先安装 `uv`（0.10.9 或更新版本）、Node.js 和 pnpm。以下命令均从仓库根目录执行。
+
+### Windows（PowerShell）
+
+首次启动或依赖变更后，准备配置文件、安装依赖并构建前端。
+
+```powershell
+if (-not (Test-Path -LiteralPath '.env')) {
+    Copy-Item -LiteralPath '.env.example' -Destination '.env'
+}
+
+uv sync --project server --frozen --all-packages
+pnpm.cmd --dir ui install --frozen-lockfile
+pnpm.cmd --dir ui build
+```
+
+拉取前端更新后，先重新执行 `pnpm.cmd --dir ui build`，再启动服务。
+
+准备完成后启动服务。以后可直接执行这条命令。
+
+```powershell
+uv run --project server --frozen --no-sync --env-file .env a2e serve
+```
+
+### Linux / macOS（Bash）
 
 ```bash
 bash scripts/start.sh
 ```
 
-**API key**
-
-```bash
-cp .env.example .env
-# fill in the values below
-```
-
-然后打开 http://localhost:6006。
+服务启动后，打开 [http://localhost:6006](http://localhost:6006)。`.env` 会在缺失时创建。运行模型实验前，在 `.env` 中填写模型服务地址和 API 密钥。
 
 ## 2. 构建实验
 
-选定数据集与 agent harness 后运行：
+按[快速开始](#1-快速开始)启动服务并配置好 `.env`，然后从仓库根目录打开第二个终端。
+
+### Windows（PowerShell）
+
+运行一条 MMLU 样本。首次运行时先安装实验依赖。
+
+```powershell
+uv sync --project task --frozen --all-packages
+uv run --project task --frozen --no-sync --env-file .env python task/examples/run_experiment.py --dataset mmlu --agent langgraph --n 1 --sample-seed 20260822
+```
+
+### Linux / macOS（Bash）
+
+使用官方脚本运行一条样本，评测器和随机种子由数据集决定。
 
 ```bash
-# 终端 1 — 保持服务运行
-bash scripts/start.sh                 # → http://localhost:6006
-
-# 终端 2 — 官方 n=1 单格（评测器与 seed 按数据集选择）
 # source scripts/a2e_net.sh             # autogen-agentchat 用 source scripts/autogen_env.sh
 bash scripts/run_n1.sh <agent> <dataset>
 # 例如 bash scripts/run_n1.sh agno tau-bench
@@ -84,7 +110,7 @@ bash scripts/run_n1.sh <agent> <dataset>
 
 ### CLI
 
-自定义实验在 `task/` 下跑（环境与 `run_n1.sh` 相同，不要 `uv sync`）：
+Windows 下可调整上面的 `run_experiment.py` 参数。Bash 下可在 `task/` 目录使用 `run_n1.sh` 所用的 Python 环境。
 
 ```bash
 # source scripts/a2e_net.sh
@@ -195,8 +221,7 @@ OpenTelemetry / OpenInference 轨迹写入 server。对已支持的 harness，�
 `monitor/openinference-semantic-conventions`。具体框架映射由
 `task/runners/.../registry.py` 中的 `framework_for_agent()` 决定。
 
-捕获到的轨迹在 http://localhost:6006 的 **Trace** 页面查看：打开某条样本后切到
-Trace，即可看到 LLM / tool 调用的 span 树。
+在结果页打开样本，选择 **轨迹** 即可查看模型与工具的调用树。[结果页](http://localhost:6006)
 
 ## 4. 评测打分
 
@@ -208,19 +233,13 @@ Trace，即可看到 LLM / tool 调用的 span 树。
 
 ### 跑完全部指标
 
-```bash
-# 终端 1 — 保持服务运行
-bash scripts/start.sh                 # → http://localhost:6006
+按[快速开始](#1-快速开始)启动服务。将 `YOUR_EXPERIMENT_ID` 换成结果页上的实验编号，在第二个终端从仓库根目录运行。
 
-# 终端 2
-cd server
-uv run python ../eval/scripts/run_eval.py \
-  --base-url http://localhost:6006 \
-  --experiment-id <experiment_id> \
-  --part all
+```text
+uv run --project server --frozen --no-sync --env-file .env python eval/scripts/run_eval.py --base-url http://localhost:6006 --experiment-id YOUR_EXPERIMENT_ID --part all
 ```
 
-`--part all` 还会在原有 LLM 评测注释旁写入 4 个额外的 Jev 分数（`*_jev`）。运行前请先导出 `OPENROUTER_API_KEY` 或 `A2E_JEV_API_KEY`，然后继续使用同一个 `run_eval.py` 命令——Jev 不需要单独的 runner。详情见 [Jev as Judge](eval/README.md#jev-as-judge)。
+`--part all` 还会在原有 LLM 评测注释旁写入 4 个额外的 Jev 分数（`*_jev`）。运行前在 `.env` 中设置 `OPENROUTER_API_KEY` 或 `A2E_JEV_API_KEY`。详情见 [Jev as Judge](eval/README.md#jev-as-judge)。
 
 ### 跑某一组指标
 
@@ -234,12 +253,8 @@ uv run python ../eval/scripts/run_eval.py \
 | `efficiency` | token、成本、轮次、耗时 |
 | `safety` | 安全相关行为 |
 
-```bash
-cd server
-uv run python ../eval/scripts/run_eval.py \
-  --base-url http://localhost:6006 \
-  --experiment-id <experiment_id> \
-  --part plan
+```text
+uv run --project server --frozen --no-sync --env-file .env python eval/scripts/run_eval.py --base-url http://localhost:6006 --experiment-id YOUR_EXPERIMENT_ID --part plan
 ```
 
 支持的部分：
@@ -250,20 +265,23 @@ plan, skill, memory, tool, correct, efficiency, safety
 
 ## 5. 查看结果
 
-React 查看器由 `a2e serve` 挂载在 http://localhost:6006（`scripts/start.sh` 会先构建 UI）。
-可在同一条样本上左右滑动切换 **Task / Trace / Eval**，在 Trace 面板查看 span 树。
+在 [http://localhost:6006](http://localhost:6006) 选择数据集、实验与样本，通过 **任务 / 轨迹 / 评估** 标签查看同一条样本的内容。**轨迹** 中可查看模型与工具的调用树。
 
 ### 开发模式（HMR）
 
-`scripts/start.sh` 会构建生产 UI。若要用 Vite HMR，请分别启动 API 与前端：
+安装依赖后，在第一个终端用[快速开始](#1-快速开始)中的命令启动服务。在第二个终端从仓库根目录启动 Vite。
+
+```powershell
+# Windows PowerShell
+pnpm.cmd --dir ui dev
+```
 
 ```bash
-# 终端 1 — 只起 API（依赖已装好后）
-cd server && uv run a2e serve       # http://127.0.0.1:6006
-
-# 终端 2
-cd ui && pnpm install && pnpm dev   # http://127.0.0.1:5173  （/v1 代理到 :6006）
+# Linux / macOS
+pnpm --dir ui dev
 ```
+
+开发页面位于 [http://localhost:5173](http://localhost:5173)，Vite 将 `/v1` 请求转发到 6006 端口。
 
 也可使用 `a2e serve --dev`，通过服务端模板启用 Vite HMR。
 

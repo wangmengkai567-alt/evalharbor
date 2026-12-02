@@ -1,18 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getTraceSpans } from "../api/spans";
 import { catalogMetricGroups } from "../api/metrics";
 import type { ExperimentRecord } from "../api/types";
-import { BraceBig } from "./BraceBig";
 import { SpanTree } from "./SpanTree";
 import { pretty } from "../utils/format";
-import { annotationScore, fmtMs, formatMetricValue, recordCost, recordTokenUsage } from "../utils/eval";
-import { getMetricDescription, metricRangeClass } from "../utils/metricDescriptions";
+import { annotationScore, benchmarkGradeScore, fmtMs, formatMetricValue, recordCost, recordTokenUsage } from "../utils/eval";
+import { getMetricDescription, getMetricLabel, metricRangeClass } from "../utils/metricDescriptions";
 import { MetricTooltip } from "./MetricTooltip";
+
+const RUN_STATUS_LABELS: Record<string, string> = {
+  ok: "成功",
+  success: "成功",
+  error: "出错",
+  failed: "失败",
+  timeout: "超时",
+  cancelled: "已取消",
+  running: "运行中",
+  pending: "等待运行",
+};
 
 function statusPill(status: string) {
   const s = String(status || "ok").toLowerCase();
   const cls = s === "error" || s === "failed" ? "bad" : s === "ok" || s === "success" ? "good" : "";
-  return <span className={`pill status ${cls}`}>{s}</span>;
+  return <span className={`pill status ${cls}`}>{RUN_STATUS_LABELS[s] ?? s}</span>;
 }
 
 const TRACE_METRIC_GROUPS = catalogMetricGroups();
@@ -34,38 +44,25 @@ function numericValue(value: unknown): number | null {
 
 function ToolFallback({ out }: { out: Record<string, unknown> }) {
   const tools = Array.isArray(out.tool_calls) ? out.tool_calls : [];
-  if (!tools.length) return <p className="muted">No trace available</p>;
+  if (!tools.length) return <p className="muted">暂无执行轨迹</p>;
   return (
     <div className="timeline">
       {tools.map((t, i) => (
         <div key={i} className="tl-item">
           <div className="tl-name">{typeof t === "string" ? t : String((t as { name?: string }).name ?? pretty(t))}</div>
-          <div className="tl-sub">step {i + 1}</div>
+          <div className="tl-sub">第 {i + 1} 步</div>
         </div>
       ))}
     </div>
   );
 }
 
-function CollapsibleBrief({ label, text }: { label: string; text: string }) {
-  const [expanded, setExpanded] = useState(false);
+function OriginalContent({ label, text }: { label: string; text: string }) {
   return (
-    <div className={`card sample-brief-card collapsible-brief${expanded ? " expanded" : ""}`}>
-      <div className="brief-head">
-        <p className="card-label">{label}</p>
-      </div>
-      <p className={`sample-copy brief-copy${expanded ? "" : " collapsed"}`}>{text}</p>
-      <button
-        type="button"
-        className="brief-toggle"
-        aria-label={expanded ? `${label} Collapse` : `${label} Expand`}
-        aria-expanded={expanded}
-        title={expanded ? "Collapse" : "Expand"}
-        onClick={() => setExpanded((v) => !v)}
-      >
-        <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
-      </button>
-    </div>
+    <details className="card sample-brief-card">
+      <summary>{label}</summary>
+      <p className="sample-copy">{text}</p>
+    </details>
   );
 }
 
@@ -73,14 +70,12 @@ function SampleCard({
   rec,
   index,
   total,
-  projectName,
   open,
   onToggle,
 }: {
   rec: ExperimentRecord;
   index: number;
   total: number;
-  projectName?: string;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -91,7 +86,9 @@ function SampleCard({
   const input = (rec.input ?? {}) as Record<string, unknown>;
   const status = String(out.status ?? (rec.error ? "error" : "ok"));
   const instruction = String(input.instruction ?? input.question ?? pretty(input));
-  const traceId = rec.trace_id || String(out.trace_id ?? "");
+  const mainScore = benchmarkGradeScore(rec);
+  const traceId = rec.trace_id;
+  const projectName = rec.trace_project_name;
   const turnValue = scoreForMetric(rec, "turn_count") ?? numericValue(out.turns);
   const rawToolCallCount = Array.isArray(out.tool_calls_full)
     ? out.tool_calls_full.length
@@ -100,8 +97,8 @@ function SampleCard({
       : 0;
   const toolCallCount = scoreForMetric(rec, "tool_call_count") ?? rawToolCallCount;
   const latencyDescription = [
-    "- End-to-end runtime for this sample.",
-    "- Lower is better.",
+    "- 此样本从开始到结束的执行时间。",
+    "- 耗时越短越好。",
   ].join("\n");
   const [metricGroup, setMetricGroup] = useState("correct");
   const selectedMetricGroup = TRACE_METRIC_GROUPS.find((group) => group.id === metricGroup) ?? TRACE_METRIC_GROUPS[0];
@@ -157,9 +154,8 @@ function SampleCard({
         <span className="sc-twist">▸</span>
         <div className="sc-head-text">
           <div className="sc-title">
-            Sample {index + 1} / {total}
+            样本 {index + 1} / {total}
           </div>
-          <div className="sc-sub">{instruction}</div>
         </div>
         {statusPill(status)}
       </div>
@@ -167,28 +163,34 @@ function SampleCard({
         <div className="sc-body">
           <div className="card run-overview">
             <div className="run-title">
-              <div className="run-title-main">Metric</div>
+              <div className="run-title-main">评估指标</div>
               {statusPill(status)}
             </div>
             <div className="run-stats">
+              {mainScore != null ? (
+                <div className="run-stat">
+                  <div className="run-stat-k">基准主评分</div>
+                  <div className="run-stat-v">{mainScore.toFixed(2)}</div>
+                </div>
+              ) : null}
               <div className="run-stat has-metric-tooltip">
-                <div className="run-stat-k">Latency</div>
+                <div className="run-stat-k">耗时</div>
                 <div className="run-stat-v">{rec.latency_ms != null ? fmtMs(rec.latency_ms) : "—"}</div>
                 <MetricTooltip text={latencyDescription} />
               </div>
               <div className={`run-stat has-metric-tooltip ${metricRangeClass("turn_count", turnValue)}`}>
-                <div className="run-stat-k">Turns</div>
+                <div className="run-stat-k">对话轮数</div>
                 <div className="run-stat-v">{String(out.turns ?? "—")}</div>
                 <MetricTooltip text={getMetricDescription("turn_count", turnValue)} />
               </div>
               <div className={`run-stat has-metric-tooltip ${metricRangeClass("tool_call_count", toolCallCount)}`}>
-                <div className="run-stat-k">Tool Calls</div>
+                <div className="run-stat-k">工具调用次数</div>
                 <div className="run-stat-v">{toolCallCount}</div>
                 <MetricTooltip text={getMetricDescription("tool_call_count", toolCallCount)} />
               </div>
             </div>
             <div className="run-metric-browser">
-              <div className="run-metric-options" role="tablist" aria-label="Metric categories">
+              <div className="run-metric-options" role="tablist" aria-label="指标分类">
                 {TRACE_METRIC_GROUPS.map((group) => {
                   const count = group.metrics.filter((name) => scoreForMetric(rec, name) != null).length;
                   const active = group.id === selectedMetricGroup.id;
@@ -202,7 +204,7 @@ function SampleCard({
                       onClick={() => setMetricGroup(group.id)}
                     >
                       <span>{group.label}</span>
-                      <strong>{count}</strong>
+                      <strong>{count} 项</strong>
                     </button>
                   );
                 })}
@@ -211,34 +213,34 @@ function SampleCard({
                 {visibleScores.length ? (
                   visibleScores.map(([name, value]) => (
                     <div key={name} className={`eval-score has-metric-tooltip ${metricRangeClass(name, value)}`}>
-                      <span className="eval-score-name">{name}</span>
+                      <span className="eval-score-name">{getMetricLabel(name)}</span>
                       <span className="eval-score-value">{formatMetricValue(name, value)}</span>
                       <MetricTooltip text={getMetricDescription(name, value)} />
                     </div>
                   ))
                 ) : (
-                  <p className="muted run-metric-empty">This sample has no {selectedMetricGroup.label} metrics</p>
+                  <p className="muted run-metric-empty">该样本暂无{selectedMetricGroup.label}补评指标</p>
                 )}
               </div>
             </div>
           </div>
           <div className="sample-brief">
-            <CollapsibleBrief label="TASK" text={instruction} />
-            <CollapsibleBrief label="AGENT ANSWER" text={String(out.final_answer ?? "—")} />
+            <OriginalContent label="任务原文" text={instruction} />
+            <OriginalContent label="回答原文" text={String(out.final_answer ?? "—")} />
           </div>
           <div className="card trace-card">
             <div className="run-title section-title">
-              <div className="run-title-main">Trace</div>
+              <div className="run-title-main">执行轨迹</div>
             </div>
-            {loading ? <p className="muted">Loading trace…</p> : null}
-            {!loading && spanError ? <p className="muted">Trace failed to load: {spanError}</p> : null}
+            {loading ? <p className="muted">正在加载轨迹…</p> : null}
+            {!loading && spanError ? <p className="muted">轨迹加载失败。{spanError}</p> : null}
             {!loading && spans && spans.length > 0 ? <SpanTree spans={spans} /> : null}
             {!loading && !spanError && spans && spans.length === 0 ? <ToolFallback out={out} /> : null}
             {!loading && !spanError && spans === null && !traceId ? (
-              <p className="muted">No trace_id</p>
+              <p className="muted">此样本没有轨迹 ID</p>
             ) : null}
             {!loading && !spanError && spans === null && traceId && !projectName ? (
-              <p className="muted">Missing project_name; unable to load trace</p>
+              <p className="muted">未找到此样本的轨迹记录</p>
             ) : null}
           </div>
         </div>
@@ -249,46 +251,20 @@ function SampleCard({
 
 interface Props {
   records: ExperimentRecord[];
-  benchmarkName: string | null;
-  projectName?: string;
   emptyMessage?: string;
   activeSample: number;
   onActiveSampleChange: (index: number) => void;
-  onGoTask: () => void;
-  onGoEval: () => void;
 }
 
 export function TracePanel({
   records,
-  benchmarkName,
-  projectName,
   emptyMessage,
   activeSample,
   onActiveSampleChange,
-  onGoTask,
-  onGoEval,
 }: Props) {
   const vpRef = useRef<HTMLDivElement>(null);
-  const stackRef = useRef<HTMLDivElement>(null);
   const scrollReportedSampleRef = useRef(activeSample);
   const [openIndex, setOpenIndex] = useState<number | null>(records.length ? activeSample : null);
-  const [braceH, setBraceH] = useState(64);
-
-  const syncBraces = useCallback(() => {
-    const stack = stackRef.current;
-    if (!stack) return;
-    setBraceH(Math.max(64, Math.ceil(stack.getBoundingClientRect().height)));
-  }, []);
-
-  useEffect(() => {
-    const stack = stackRef.current;
-    if (!stack || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(syncBraces);
-    ro.observe(stack);
-    syncBraces();
-    return () => ro.disconnect();
-  }, [records.length, openIndex, syncBraces]);
-
   useEffect(() => {
     setOpenIndex(records.length ? 0 : null);
     scrollReportedSampleRef.current = 0;
@@ -339,37 +315,26 @@ export function TracePanel({
     return (
       <article className="panel trace wide">
         <div className="pane-empty" id="trace-empty">
-          <p className="muted">{emptyMessage ?? "← Select a benchmark in Task"}</p>
+          <p className="muted">{emptyMessage ?? "← 请在「任务」中选择基准测试"}</p>
         </div>
       </article>
     );
   }
 
-  const braceStyle = { height: `${braceH}px` };
-
   return (
     <article className="panel trace wide">
       <div className="vpager" id="trace-vpager" ref={vpRef}>
-        <div className="tlink">
-          <BraceBig side="left" l1="Task" l2={benchmarkName ?? ""} onClick={onGoTask} style={braceStyle} />
-          <div className="sstack" ref={stackRef}>
-            {records.map((rec, i) => (
-              <SampleCard
-                key={rec.trace_id ?? rec.id ?? i}
-                rec={rec}
-                index={i}
-                total={records.length}
-                projectName={projectName}
-                open={openIndex === i}
-                onToggle={() => {
-                  const next = openIndex === i ? null : i;
-                  setOpenIndex(next);
-                  requestAnimationFrame(syncBraces);
-                }}
-              />
-            ))}
-          </div>
-          <BraceBig side="right" l1="Eval" l2="Metrics" onClick={onGoEval} style={braceStyle} />
+        <div className="sstack">
+          {records.map((rec, index) => (
+            <SampleCard
+              key={`${rec.example_id}:${rec.repetition_number}`}
+              rec={rec}
+              index={index}
+              total={records.length}
+              open={openIndex === index}
+              onToggle={() => setOpenIndex(openIndex === index ? null : index)}
+            />
+          ))}
         </div>
       </div>
     </article>

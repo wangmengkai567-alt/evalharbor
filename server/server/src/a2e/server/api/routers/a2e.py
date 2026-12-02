@@ -111,7 +111,7 @@ def get_registry() -> JSONResponse:
     try:
         from ageneval.task.runners import list_registries  # type: ignore
     except ImportError as exc:
-        raise HTTPException(status_code=503, detail=f"task layer not installed: {exc}")
+        raise HTTPException(status_code=503, detail=f"评测组件尚未安装。{exc}")
     return JSONResponse(list_registries())
 
 
@@ -125,12 +125,12 @@ def run_experiment(req: RunRequest, background: BackgroundTasks) -> RunResponse:
             grader_for_dataset,
         )
     except ImportError as exc:
-        raise HTTPException(status_code=503, detail=f"task layer not installed: {exc}")
+        raise HTTPException(status_code=503, detail=f"评测组件尚未安装。{exc}")
 
     if req.dataset not in DATASETS:
-        raise HTTPException(status_code=400, detail=f"unknown dataset: {req.dataset}")
+        raise HTTPException(status_code=400, detail=f"未注册数据集 {req.dataset}")
     if req.agent not in AGENTS:
-        raise HTTPException(status_code=400, detail=f"unknown agent: {req.agent}")
+        raise HTTPException(status_code=400, detail=f"未注册智能体框架 {req.agent}")
     grader_spec = grader_for_dataset(req.dataset)
 
     job_id = _new_job(
@@ -142,14 +142,14 @@ def run_experiment(req: RunRequest, background: BackgroundTasks) -> RunResponse:
         }
     )
     background.add_task(_run_experiment_worker, job_id, req.model_dump())
-    return RunResponse(job_id=job_id, status="pending", detail="Experiment dispatched")
+    return RunResponse(job_id=job_id, status="pending", detail="实验已提交")
 
 
 @a2e_router.get("/jobs/{job_id}")
 def get_job(job_id: str) -> JSONResponse:
     with _jobs_lock:
         if job_id not in _jobs:
-            raise HTTPException(status_code=404, detail="unknown job")
+            raise HTTPException(status_code=404, detail="未找到该任务")
         return JSONResponse(dict(_jobs[job_id]))
 
 
@@ -165,9 +165,9 @@ def list_jobs() -> JSONResponse:
 # the existing UI. Tailwind-style flat tech look; no external CSS dep.
 
 _HTML_PAGE = """<!DOCTYPE html>
-<html lang="en"><head>
+<html lang="zh-CN"><head>
 <meta charset="UTF-8" />
-<title>A2E — Run Experiment</title>
+<title>A2E — 运行评测实验</title>
 <link rel="icon" href="/favicon.ico" type="image/x-icon" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -191,7 +191,7 @@ _HTML_PAGE = """<!DOCTYPE html>
   }
   * { box-sizing: border-box; }
   html, body { margin:0; padding:0; background:var(--bg); color:var(--text);
-    font-family:"Geist","Inter","SF Pro Text",system-ui,sans-serif; min-height:100vh; }
+    font-family:"Geist","Inter","SF Pro Text","PingFang SC","Microsoft YaHei",system-ui,sans-serif; min-height:100vh; }
   /* tech-feel gradient stripe at the top */
   body::before { content:""; position:fixed; top:0; left:0; right:0; height:3px;
     background:linear-gradient(90deg,var(--accent),var(--cyan),var(--accent)); z-index:99; }
@@ -283,14 +283,14 @@ _HTML_PAGE = """<!DOCTYPE html>
 </style>
 </head><body>
 <nav class="top-nav">
-  <img src="/ailab-logo.png" alt="Shanghai AI Lab" />
-  <span class="title">A2E — Agent Evaluation Platform</span>
-  <span class="sub">Run experiment</span>
+  <img src="/ailab-logo.png" alt="上海人工智能实验室" />
+  <span class="title">A2E 智能体评测平台</span>
+  <span class="sub">实验启动</span>
   <span class="tabs">
-    <a class="tab active" href="/a2e/run">▶ Run</a>
-    <a class="tab" href="/datasets">Datasets</a>
-    <a class="tab" href="/experiments">Experiments</a>
-    <a class="tab" href="/projects">Projects</a>
+    <a class="tab active" href="/a2e/run">▶ 运行</a>
+    <a class="tab" href="/datasets">数据集</a>
+    <a class="tab" href="/experiments">实验</a>
+    <a class="tab" href="/projects">项目</a>
   </span>
 </nav>
 
@@ -298,46 +298,42 @@ _HTML_PAGE = """<!DOCTYPE html>
   <!-- LEFT COLUMN — form -->
   <div>
     <div class="card">
-      <h2>① Pick the combo</h2>
-      <div class="row"><label>Dataset</label><select id="dataset"></select></div>
-      <div class="row"><label>Agent framework</label><select id="agent"></select></div>
+      <h2>① 选择评测配置</h2>
+      <div class="row"><label>数据集</label><select id="dataset"></select></div>
+      <div class="row"><label>智能体框架</label><select id="agent"></select></div>
       <div class="row" style="align-items:start;">
-        <label>Automatic grader</label>
+        <label>自动评分器</label>
         <div id="grader-meta" class="info-box" style="margin-top:0;">
-          <b id="grader-id">Loading…</b><br>
-          <span id="grader-details">Resolved from the selected benchmark.</span>
+          <b id="grader-id">正在加载…</b><br>
+          <span id="grader-details">根据所选基准测试自动确定。</span>
         </div>
       </div>
-      <div class="row"><label>n (examples)</label><input id="n" type="number" value="1" min="1" max="20" /></div>
-      <div class="row"><label>Domain</label><input id="domain" placeholder="optional — retail / airline (for tau-bench / tau2 / tau3)" /></div>
+      <div class="row"><label>样本数</label><input id="n" type="number" value="1" min="1" max="20" /></div>
+      <div class="row"><label>领域</label><input id="domain" placeholder="选填。τ 系列基准可填写 retail 或 airline" /></div>
     </div>
 
     <div class="card">
-      <h2>② LLM endpoint (optional)</h2>
-      <div class="row"><label>Model</label><input id="model" value="qwen-plus" placeholder="e.g. qwen-plus, qwen-max (non-reasoning instruct model)" /></div>
-      <div class="row"><label>OPENAI_API_BASE</label><input id="api_base" value="http://35.220.164.252:3888/v1/" placeholder="http://.../v1/" /></div>
-      <div class="row"><label>OPENAI_API_KEY</label><input id="api_key" type="password" placeholder="sk-… (paste your key here)" /></div>
+      <h2>② 大语言模型接口（选填）</h2>
+      <div class="row"><label>模型</label><input id="model" value="qwen-plus" placeholder="如 qwen-plus、qwen-max（非推理指令模型）" /></div>
+      <div class="row"><label title="OPENAI_API_BASE">API 地址</label><input id="api_base" value="http://35.220.164.252:3888/v1/" placeholder="http://.../v1/" /></div>
+      <div class="row"><label title="OPENAI_API_KEY">API 密钥</label><input id="api_key" type="password" placeholder="请输入 API 密钥（如 sk-…）" /></div>
       <div class="info-box">
-        Any OpenAI-compatible endpoint works for the <b>langgraph</b> agent.
-        Leave model/base/key blank to use the server's process env
-        (<b>OPENAI_API_BASE</b>, <b>OPENAI_API_KEY</b>, <b>A2E_LANGGRAPH_MODEL</b>).
+        <b>langgraph</b> 支持兼容 OpenAI 的接口。
+        模型、地址或密钥留空时，会使用服务端对应的环境变量
+        <b>OPENAI_API_BASE</b>、<b>OPENAI_API_KEY</b> 或 <b>A2E_LANGGRAPH_MODEL</b>。
       </div>
       <div id="claude-warn" class="info-box" style="display:none;background:#fef3c7;border-color:#fbbf24;color:#92400e;">
-        <b>⚠ claude-sdk note</b>: this agent uses Anthropic's <code>claude-agent-sdk</code>
-        which spawns the Claude Code CLI subprocess. It requires (a) the
-        <code>claude</code> binary on PATH and (b) <code>ANTHROPIC_API_KEY</code> set on the
-        a2e process — the OpenAI-compatible fields above are <b>not</b> used.
-        For non-Anthropic endpoints, pick the <b>langgraph</b> agent.
+        <b>claude-sdk 运行要求</b>。此智能体使用 Anthropic 的 <code>claude-agent-sdk</code> 启动 Claude Code CLI。
+        请确保 <code>claude</code> 命令位于 PATH 中，并为 A2E 服务设置 <code>ANTHROPIC_API_KEY</code>。
+        使用兼容 OpenAI 的接口时，请选择 <b>langgraph</b>。
       </div>
       <div id="isolated-warn" class="info-box" style="display:none;background:#fef3c7;border-color:#fbbf24;color:#92400e;">
-        <b>⚠ isolated install</b>: <code id="isolated-name">this agent</code> lives in a
-        separate sub-project with its own uv environment. Sync it first with
-        <code>cd task/agents/<span id="isolated-path">…</span> &amp;&amp; uv sync</code>;
-        otherwise the experiment fails with an import error.
+        <b>独立环境</b>。<code id="isolated-name">该智能体框架</code> 使用自己的 uv 环境。
+        请先运行 <code>cd task/agents/<span id="isolated-path">…</span> &amp;&amp; uv sync</code> 安装依赖。
       </div>
       <div class="run-bar">
         <div class="summary" id="summary">…</div>
-        <button class="primary" id="run">▶ Run Experiment</button>
+        <button class="primary" id="run">▶ 运行实验</button>
       </div>
     </div>
   </div>
@@ -346,21 +342,21 @@ _HTML_PAGE = """<!DOCTYPE html>
   <div>
     <div class="card">
       <div class="status-head">
-        <h2 style="margin:0;">Live progress</h2>
-        <span id="status-pill" class="pill idle">idle</span>
+        <h2 style="margin:0;">运行进度</h2>
+        <span id="status-pill" class="pill idle">待启动</span>
       </div>
-      <div id="log" class="log">Waiting for a run… pick a combo on the left and click Run.</div>
+      <div id="log" class="log">请在左侧选择评测配置，然后点击「运行实验」。</div>
       <div class="result-links" id="result-links" style="display:none;"></div>
     </div>
 
     <div class="card">
-      <h2>How A2E pages relate</h2>
+      <h2>页面说明</h2>
       <div class="info-box" style="margin-top:0;">
-        <b>Run</b> (here) — pick dataset × agent; its benchmark grader runs automatically.<br>
-        <b>Datasets</b> — every dataset uploaded (tau-bench, mmlu, …).<br>
-        <b>Experiments</b> — past runs and per-example benchmark grader results.<br>
-        <b>Projects</b> — raw OpenTelemetry traces (agent's full LLM + tool tree).<br>
-        After Run finishes you'll get one-click jumps to the right page.
+        <b>运行</b>。选择数据集和智能体框架，系统会自动运行基准评分器。<br>
+        <b>数据集</b>。查看已上传的数据集。<br>
+        <b>实验</b>。查看历史实验和各样本的评分。<br>
+        <b>项目</b>。查看 OpenTelemetry 记录的模型与工具调用轨迹。<br>
+        实验结束后，可通过结果链接直接打开对应实验。
       </div>
     </div>
   </div>
@@ -375,30 +371,33 @@ function updateSummary() {
   const ds = $("dataset").value || "?";
   const ag = $("agent").value || "?";
   const grader = (DATASET_META[ds] && DATASET_META[ds].grader) || {};
-  $("summary").innerHTML = `<b>${ds}</b> × <b>${ag}</b> × grader <b>${grader.id || "?"}</b>`;
+  $("summary").innerHTML = `<b>${ds}</b> × <b>${ag}</b> × 评分器 <b>${grader.id || "?"}</b>`;
 }
 
 // Fixed render order for the agent <optgroup> labels — must match the
 // React A2ERunPage taxonomy.
-const AGENT_GROUP_ORDER = [
-  "Agent-first frameworks",
-  "Orchestration frameworks",
-  "Vendor agent SDKs",
-];
+const AGENT_GROUP_LABELS = {
+  "Agent-first frameworks": "智能体框架",
+  "Orchestration frameworks": "编排框架",
+  "Vendor agent SDKs": "厂商智能体 SDK",
+};
+const AGENT_GROUP_ORDER = Object.keys(AGENT_GROUP_LABELS);
+const GRADER_MODE_LABELS = { inline: "运行时评分", posthoc: "运行后评分" };
+const STATUS_LABELS = { idle: "待启动", pending: "排队中", running: "运行中", done: "已完成", error: "失败" };
 let AGENT_META = {};
 let DATASET_META = {};
 
 function updateGraderMetadata() {
   const ds = $("dataset").value;
   const grader = (DATASET_META[ds] && DATASET_META[ds].grader) || {};
-  $("grader-id").textContent = grader.id || "Unavailable";
+  $("grader-id").textContent = grader.id || "暂无评分器";
   const details = [
-    grader.mode,
-    grader.official === true ? "official" : (grader.official === false ? "unofficial" : null),
+    GRADER_MODE_LABELS[grader.mode] || grader.mode,
+    grader.official === true ? "官方" : (grader.official === false ? "非官方" : null),
     grader.source,
     grader.version,
   ].filter(Boolean);
-  $("grader-details").textContent = details.join(" · ") || "Resolved from the selected benchmark.";
+  $("grader-details").textContent = details.join(" · ") || "根据所选基准测试自动确定。";
 }
 
 function syncAgentWarnings() {
@@ -435,7 +434,7 @@ async function loadRegistry() {
     const items = groups[label] || [];
     if (!items.length) return;
     const og = document.createElement("optgroup");
-    og.label = label;
+    og.label = AGENT_GROUP_LABELS[label] || label;
     items.slice().sort((x, y) => x.localeCompare(y)).forEach((a) => {
       const o = document.createElement("option");
       o.value = o.text = a;
@@ -451,7 +450,7 @@ async function loadRegistry() {
 }
 
 function appendLog(text, cls) {
-  const t = new Date().toLocaleTimeString();
+  const t = new Date().toLocaleTimeString("zh-CN");
   const log = $("log");
   const cleanLine = "\\n" + `<span class=\\"ts\\">[${t}]</span> `;
   if (cls) {
@@ -465,7 +464,7 @@ function appendLog(text, cls) {
 function setStatus(name) {
   const p = $("status-pill");
   p.className = "pill " + (name || "idle");
-  p.textContent = name || "idle";
+  p.textContent = STATUS_LABELS[name || "idle"] || "未知状态";
 }
 
 async function startRun() {
@@ -487,8 +486,8 @@ async function startRun() {
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || r.statusText);
     currentJob = j.job_id;
-    appendLog("← job " + j.job_id + " — " + j.detail);
-    appendLog("polling every 2s…");
+    appendLog("← 任务 " + j.job_id + " · " + j.detail);
+    appendLog("每 2 秒刷新运行进度…");
     pollHandle = setInterval(pollJob, 2000);
   } catch (e) {
     setStatus("error");
@@ -508,26 +507,26 @@ async function pollJob() {
   if (j.status === "done" || j.status === "error") {
     clearInterval(pollHandle); $("run").disabled = false;
     if (j.status === "done") {
-      appendLog("✓ experiment finished", "ok");
+      appendLog("✓ 实验已完成", "ok");
       const rl = $("result-links");
       rl.innerHTML = "";
       rl.style.display = "flex";
       if (j.experiment_url) {
         const a = document.createElement("a");
         a.href = j.experiment_url;
-        a.textContent = "→ View experiment scores";
+        a.textContent = "→ 查看实验结果";
         rl.appendChild(a);
       }
       const a2 = document.createElement("a");
       a2.href = "/datasets"; a2.className = "secondary";
-      a2.textContent = "Datasets";
+      a2.textContent = "数据集";
       rl.appendChild(a2);
       const a3 = document.createElement("a");
       a3.href = "/projects"; a3.className = "secondary";
-      a3.textContent = "Trace tree (Projects)";
+      a3.textContent = "项目轨迹";
       rl.appendChild(a3);
     } else {
-      appendLog("✗ " + (j.message || "error"), "err");
+      appendLog("✗ " + (j.message || "实验失败"), "err");
     }
   }
 }
@@ -577,14 +576,13 @@ def _run_experiment_worker(job_id: str, payload: Dict[str, Any]) -> None:
                 job_id,
                 status="error",
                 message=(
-                    "claude-sdk requires ANTHROPIC_API_KEY on the a2e server process, "
-                    "plus the `claude` CLI binary on PATH. For OpenAI-compatible / Deepseek "
-                    "endpoints, switch the agent to `langgraph` instead."
+                    "claude-sdk 需要在 A2E 服务上设置 ANTHROPIC_API_KEY，并确保 PATH 中有 claude 命令。"
+                    "使用兼容 OpenAI 的接口时，请选择 langgraph。"
                 ),
             )
             return
 
-        _set_job(job_id, status="running", message="setting up instrumentation")
+        _set_job(job_id, status="running", message="正在配置轨迹采集")
 
         framework = framework_for_agent(payload["agent"])
         provider = setup_instrumentation(
@@ -626,7 +624,7 @@ def _run_experiment_worker(job_id: str, payload: Dict[str, Any]) -> None:
             bind_kwargs["domain"] = domain
         dataset = ds_entry["load"](**load_kwargs)
         binding = ds_entry["bind"](**bind_kwargs)
-        _set_job(job_id, message=f"loaded dataset: {dataset.name} ({len(dataset)} tasks)")
+        _set_job(job_id, message=f"已加载数据集 {dataset.name}，共 {len(dataset)} 项任务")
 
         # Build agent with env override for API base/key
         agent_kwargs: Dict[str, Any] = {"binding": binding}
@@ -649,7 +647,7 @@ def _run_experiment_worker(job_id: str, payload: Dict[str, Any]) -> None:
                 grader=grader_spec,
                 setup_fn=ds_entry.get("setup"),
             )
-        _set_job(job_id, message=f"agent ready: {agent.name}")
+        _set_job(job_id, message=f"智能体 {agent.name} 已就绪")
 
         # Upload dataset to a2e
         from a2e.client import Client  # type: ignore
@@ -684,7 +682,7 @@ def _run_experiment_worker(job_id: str, payload: Dict[str, Any]) -> None:
             )
         except Exception:
             a2e_dataset = client.datasets.get_dataset(dataset=ds_name)
-        _set_job(job_id, message=f"A2E dataset ready: {ds_name}")
+        _set_job(job_id, message=f"A2E 数据集 {ds_name} 已就绪")
 
         # Sandbox graders run inline while their environment is alive; posthoc
         # graders run through the platform adapter after this task returns.
@@ -743,7 +741,7 @@ def _run_experiment_worker(job_id: str, payload: Dict[str, Any]) -> None:
                 grader_kwargs["base_url"] = payload["api_base"]
             grader_runtime = LLM(**grader_kwargs)
 
-        _set_job(job_id, message="running experiment …")
+        _set_job(job_id, message="正在运行实验…")
         ran = a2e_run_experiment(
             dataset=a2e_dataset,
             task=task_fn,
@@ -771,7 +769,7 @@ def _run_experiment_worker(job_id: str, payload: Dict[str, Any]) -> None:
         _set_job(
             job_id,
             status="done",
-            message=f"experiment finished — open {url}",
+            message=f"实验已完成，结果页面 {url}",
             experiment_url=url,
         )
     except Exception as exc:  # noqa: BLE001
@@ -780,19 +778,16 @@ def _run_experiment_worker(job_id: str, payload: Dict[str, Any]) -> None:
         hint = ""
         if "ProcessError" in raw or "claude-agent-sdk" in raw or "Command failed" in raw:
             hint = (
-                "  Hint: claude-agent-sdk failed to spawn its Claude Code CLI subprocess. "
-                "Ensure the `claude` binary is installed AND ANTHROPIC_API_KEY is set on the "
-                "a2e server process. For OpenAI-compatible / Deepseek endpoints, switch "
-                "the agent to `langgraph` instead."
+                "无法启动 Claude Code CLI。请确认已安装 claude 命令，并为 A2E 服务设置 ANTHROPIC_API_KEY。"
+                "使用兼容 OpenAI 的接口时，请选择 langgraph。"
             )
         elif "datasets" in raw and "huggingface" in raw.lower():
             hint = (
-                "  Hint: HuggingFace download failed. Check internet to huggingface.co or "
-                "pre-cache the dataset with `huggingface-cli download <id>`."
+                "无法从 Hugging Face 下载数据集。请检查 huggingface.co 的连接，"
+                "或用 huggingface-cli download <id> 提前下载。"
             )
         elif "openai" in raw.lower() and ("api_key" in raw.lower() or "auth" in raw.lower()):
             hint = (
-                "  Hint: LLM auth failed. Verify OPENAI_API_KEY and OPENAI_API_BASE point at "
-                "a reachable endpoint."
+                "模型接口认证失败。请确认 OPENAI_API_KEY 有效，且可访问 OPENAI_API_BASE 指定的地址。"
             )
         _set_job(job_id, status="error", message=(raw + ("\n" + hint if hint else ""))[:1200])

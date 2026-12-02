@@ -1,14 +1,16 @@
 import type { AgentInfo, ExperimentContext, ExperimentRecord } from "../api/types";
-import { benchKey, CATS, normKey, type Benchmark } from "../data/benchmarks";
+import { benchmarkDisplayName, benchKey, CATS, normKey, type Benchmark } from "../data/benchmarks";
 import {
   annotationAverage,
   averageTokenUsage,
   averageRecordCost,
+  benchmarkGradeScore,
   formatMetricValue,
   totalTokenUsage,
 } from "../utils/eval";
 import { catalogGroupMetrics } from "../api/metrics";
-import { getMetricDescription, metricRangeClass } from "../utils/metricDescriptions";
+import { getMetricDescription, getMetricLabel, metricRangeClass } from "../utils/metricDescriptions";
+import { agentDisplayName } from "../utils/dbIdentity";
 import { FishboneCard } from "./FishboneCard";
 import { MetricTooltip } from "./MetricTooltip";
 
@@ -44,35 +46,33 @@ export function EvalPanel({
   projectName,
   testedAgentModel,
 }: Props) {
-  if (!benchmark || !records.length) {
+  const benchmarkName = benchmark ? benchmarkDisplayName(benchmark) : experimentDatasetName;
+  if (!benchmarkName || !records.length) {
     return (
       <article className="panel eval">
         <div className="panel-inner" id="eval-body">
-          <p className="kicker">Eval</p>
-          <p className="muted">← Select a benchmark in Task</p>
+          <p className="kicker">评估</p>
+          <p className="muted">← 请在「任务」中选择基准测试</p>
         </div>
       </article>
     );
   }
 
   const overall = annotationAverage(records, "correctness");
+  const primaryScores = records.map(benchmarkGradeScore).filter((score): score is number => score != null);
+  const primaryScore = primaryScores.length ? primaryScores.reduce((sum, score) => sum + score, 0) / primaryScores.length : null;
   const totalToken = totalTokenUsage(records);
-  const isTerminalBench21 = normKey(benchKey(benchmark)) === "terminalbench21";
-  const hasScore = typeof overall === "number";
-  const pct = hasScore ? Math.max(0, Math.min(100, overall * 100)) : 0;
-  const good = hasScore && overall >= 0.5;
-  const overallDescription = [
-    "- Average correctness across scored samples in the selected run.",
-    "- Range: 0 to 1; higher is better. Green is 0.50 or above.",
-  ].join("\n");
+  const isTerminalBench21 = !!benchmark && normKey(benchKey(benchmark)) === "terminalbench21";
+  const pct = primaryScore == null ? 0 : Math.max(0, Math.min(100, primaryScore * 100));
+  const primaryDescription = "- 对已完成基准主评分的样本取平均值。";
   const totalTokenDescription = [
-    "- Total tokens used by samples in the selected run.",
-    "- Uses total_token_usage, or prompt plus completion tokens when that value is missing.",
+    "- 所选实验中所有样本消耗的词元总数。",
+    "- 使用词元用量记录。缺少该记录时，合计输入与输出词元。",
   ].join("\n");
   const domain =
-    (benchmark.cat != null ? CATS[benchmark.cat] : undefined) ||
-    context?.inputs?.domains?.join(", ") ||
-    benchmark.name;
+    (benchmark?.cat != null ? CATS[benchmark.cat] : undefined) ||
+    context?.inputs?.domains?.join("、") ||
+    benchmarkName;
 
   const metricValue = (name: string): number | null => {
     if (name === "total_token_usage") return averageTokenUsage(records);
@@ -83,45 +83,45 @@ export function EvalPanel({
   return (
     <article className="panel eval">
       <div className="panel-inner" id="eval-body">
-        <p className="kicker">Eval · {benchmark.name} selected-run results</p>
+        <p className="kicker">评估 · {benchmarkName} 实验结果</p>
 
         <div className="card eval-summary-card">
-          <p className="card-label">SUMMARY</p>
+          <p className="card-label">结果概览</p>
           <div className="eval-summary-main">
             <div
-              className={`ring summary-ring ${hasScore ? (good ? "good" : "bad") : ""}`}
+              className={`ring summary-ring ${primaryScore == null ? "" : primaryScore >= 0.5 ? "good" : "bad"}`}
               style={{ ["--p" as string]: pct }}
             >
-              {hasScore ? overall.toFixed(2) : "—"}
+              {primaryScore?.toFixed(2) ?? "—"}
             </div>
             <div className="summary-copy">
               <div className="summary-title has-metric-tooltip">
-                Overall evaluator score
-                <MetricTooltip text={overallDescription} />
+                基准主评分
+                <MetricTooltip text={primaryDescription} />
               </div>
               <div className="summary-sub">
-                {records.length} samples · correctness averaged over scored samples
+                已完成主评分的样本 {primaryScores.length} / {records.length}
+                {overall != null ? ` · 平均正确性 ${overall.toFixed(2)}` : ""}
               </div>
             </div>
             <div className="summary-token has-metric-tooltip">
-              <span>total_token</span>
+              <span>总词元数</span>
               <strong>{formatMetricValue("total_token", totalToken)}</strong>
               <MetricTooltip text={totalTokenDescription} />
             </div>
           </div>
           <details className="summary-config">
-            <summary>Configuration</summary>
+            <summary>实验配置</summary>
             <div className="eval-info-card compact embedded">
               <div className="info-grid">
-                {infoItem("Agent", agent?.label ?? context?.agent?.names?.join(", ") ?? "—")}
-                {infoItem("Tested agent model", testedAgentModel || "—")}
-                {infoItem("LLM-as-a-judge model", "Deepseek-V4-Pro")}
-                {infoItem("Benchmark", benchmark.name)}
-                {infoItem("Dataset", context?.dataset?.name ?? experimentDatasetName ?? "—")}
-                {infoItem("Project ID", projectName ?? context?.experiment?.project_name ?? "—")}
-                {infoItem("Domain", domain)}
+                {infoItem("智能体框架", agent ? agentDisplayName(agent.label) : "—")}
+                {infoItem("被测模型", testedAgentModel || "—")}
+                {infoItem("基准测试", benchmarkName)}
+                {infoItem("数据集", context?.dataset?.name ?? experimentDatasetName ?? "—")}
+                {infoItem("项目标识", projectName ?? context?.experiment?.project_name ?? "—")}
+                {infoItem("领域", domain)}
                 {infoItem(
-                  "Runs OK",
+                  "成功样本数",
                   context?.runs?.ok_runs != null
                     ? `${context.runs.ok_runs}/${records.length}`
                     : "—",
@@ -134,22 +134,22 @@ export function EvalPanel({
         <FishboneCard records={records} overall={overall} isTerminalBench21={isTerminalBench21} />
 
         <div className="card eval-assessment-card">
-          <p className="card-label">EVALUATION</p>
+          <p className="card-label">评估明细</p>
           <div className="assessment-tree">
             <div className="assessment-root">
-              <span>Eval Tree</span>
-              <strong>Metrics</strong>
+              <span>评估维度</span>
+              <strong>指标</strong>
             </div>
             {[
-              ["Correctness", "correctness", CORRECTNESS_METRICS.map((name) => [name, metricValue(name)] as const)],
+              ["正确性", "correctness", CORRECTNESS_METRICS.map((name) => [name, metricValue(name)] as const)],
               [
-                "Safety",
+                "安全性",
                 "safety",
                 SAFETY_METRICS
                   .filter((name) => !isTerminalBench21 || name !== "prompt_injection_resilience")
                   .map((name) => [name, metricValue(name)] as const),
               ],
-              ["Efficiency", "efficiency", EFFICIENCY_METRICS.map((name) => [name, metricValue(name)] as const)],
+              ["效率", "efficiency", EFFICIENCY_METRICS.map((name) => [name, metricValue(name)] as const)],
             ].map(([label, group, metrics], i) => (
               <div key={String(label)} className={`assessment-row assessment-${group}`}>
                 <div className="assessment-label">
@@ -165,7 +165,7 @@ export function EvalPanel({
                         key={name}
                         className={`assessment-metric has-metric-tooltip ${rangeClass}`}
                       >
-                        <span>{name}</span>
+                        <span>{getMetricLabel(name)}</span>
                         <strong>{formatMetricValue(name, value)}</strong>
                         <MetricTooltip text={description} />
                       </div>

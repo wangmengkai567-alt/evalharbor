@@ -848,6 +848,19 @@ async def get_experiment_json(
         experiment, runs, revisions = await _get_experiment_runs_and_revisions(
             session, experiment_rowid
         )
+        trace_projects = dict(
+            (
+                await session.execute(
+                    select(models.Trace.trace_id, models.Project.name)
+                    .select_from(models.ExperimentRun)
+                    .join(models.ExperimentRun.trace)
+                    .join(models.Trace.project)
+                    .where(models.ExperimentRun.experiment_id == experiment_rowid)
+                )
+            )
+            .tuples()
+            .all()
+        )
         records = []
         for run, revision in zip(runs, revisions):
             annotations = []
@@ -879,6 +892,7 @@ async def get_experiment_json(
                 "start_time": run.start_time.isoformat(),
                 "end_time": run.end_time.isoformat(),
                 "trace_id": run.trace_id,
+                "trace_project_name": trace_projects.get(run.trace_id) if run.trace_id else None,
                 "prompt_token_count": run.prompt_token_count,
                 "completion_token_count": run.completion_token_count,
                 "annotations": annotations,

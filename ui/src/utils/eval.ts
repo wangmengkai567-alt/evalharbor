@@ -42,6 +42,12 @@ export function defaultSelection(
   return null;
 }
 
+export function benchmarkGradeScore(record: ExperimentRecord): number | null {
+  const grade = record.output?.grade_report;
+  if (!grade || typeof grade !== "object" || !("score" in grade)) return null;
+  return typeof grade.score === "number" && Number.isFinite(grade.score) ? grade.score : null;
+}
+
 export function annotationAverage(records: ExperimentRecord[], name: string): number | null {
   const xs = records
     .map((record) => annotationScore(record, name))
@@ -79,8 +85,8 @@ export function annotationScore(record: ExperimentRecord, name: string): number 
 }
 
 export function fmtMs(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  return `${(ms / 1000).toFixed(2)}s`;
+  if (ms < 1000) return `${Math.round(ms)} 毫秒`;
+  return `${(ms / 1000).toFixed(2)} 秒`;
 }
 
 export function formatScore(value: number | null | undefined): string {
@@ -90,7 +96,7 @@ export function formatScore(value: number | null | undefined): string {
 export function formatMetricValue(name: string, value: number | null | undefined): string {
   if (typeof value !== "number") return "—";
   if (name === "total_token_usage" || name === "total_token") {
-    return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+    return value.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
   }
   if (name === "cost") return formatUsd(value);
   if (name === "wall_time") return `${value.toFixed(2)}s`;
@@ -103,7 +109,7 @@ export function formatMetricValue(name: string, value: number | null | undefined
       "redcode_risky_operation_count",
     ].includes(name)
   ) {
-    return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+    return value.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
   }
   return value.toFixed(2);
 }

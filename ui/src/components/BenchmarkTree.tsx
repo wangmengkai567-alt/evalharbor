@@ -1,22 +1,20 @@
-import { benchExperiments, normKey, benchKey, type Benchmark } from "../data/benchmarks";
+import { benchExperiments, benchmarkDisplayName, normKey, benchKey, CATS, CAPS, type Benchmark } from "../data/benchmarks";
 import type { AgentInfo, ExperimentSummary } from "../api/types";
 import { benchDefaultSelection } from "../utils/eval";
 import { Fragment, useState, useMemo } from "react";
 
-const CATS = ["Coding", "Reasoning", "Research & Work", "Tool Use"];
-const CAPS = ["Skill", "Memory", "Tool"];
 const YEARS = ["2020", "2021", "2022", "2023", "2024", "2025", "2026"];
 
 const DIFF_LABEL: Record<string, [string, string]> = {
-  found: ["Foundational", "#8e8e93"],
-  med: ["Medium", "#2bc0a8"],
-  hard: ["Hard", "#ff9f0a"],
-  front: ["Frontier", "#ff375f"],
+  found: ["基础", "#8e8e93"],
+  med: ["中等", "#2bc0a8"],
+  hard: ["困难", "#ff9f0a"],
+  front: ["前沿", "#ff375f"],
 };
 
 const TREE_FACES = [
-  { title: "Domain × Year", cols: CATS, colOf: (b: Benchmark) => b.cat },
-  { title: "Capability · Skill / Memory / Tool", cols: CAPS, colOf: (b: Benchmark) => b.dim },
+  { title: "领域 × 年份", cols: CATS, colOf: (b: Benchmark) => b.cat },
+  { title: "能力 × 年份", cols: CAPS, colOf: (b: Benchmark) => b.dim },
 ] as const;
 
 interface Props {
@@ -66,14 +64,14 @@ function BenchGrid({
                       key={key}
                       type="button"
                       className={`bench-chip d-${b.diff}${exps.length ? " avail" : ""}${selectedKey === key ? " sel" : ""}`}
-                      title={exps.length ? `${b.name} · ${exps.length} run${exps.length === 1 ? "" : "s"}` : `${b.name} · No results in the current database`}
+                      title={exps.length ? `${b.name} · ${exps.length} 次实验` : `${b.name} · 暂无结果`}
                       disabled={!exps.length}
                       onClick={() => {
                         const sel = benchDefaultSelection(b, experiments);
                         if (sel) onSelect(sel.b, sel.exp, sel.agent);
                       }}
                     >
-                      <span className="bench-name">{b.name}</span>
+                      <span className="bench-name">{benchmarkDisplayName(b)}</span>
                       {b.date ? <span className="bench-date">{b.date}</span> : null}
                     </button>
                   );
@@ -112,7 +110,7 @@ function CubeScene({
       <div className="cube-ctrl">
         <span className="cube-face-title">{TREE_FACES[faceIdx].title}</span>
         <button type="button" className="cube-flip" onClick={flip}>
-          Rotate ↻
+          切换视图 ↻
         </button>
       </div>
       <div className={`cube-scene${spin ? " is-spinning" : ""}`}>
@@ -159,10 +157,10 @@ export function BenchmarkTree({ benchmarks, experiments, selectedKey, onSelect }
   return (
     <article className="panel bench">
       <div className="panel-inner">
-        <p className="kicker">Task</p>
-        <h2 className="bench-title">Agent benchmark tree</h2>
+        <p className="kicker">任务</p>
+        <h2 className="bench-title">智能体基准测试</h2>
         <p className="muted" style={{ margin: "-4px 0 4px", fontSize: 12 }}>
-          {experiments.length} experiments in the current database · {linked.length}/23 benchmarks available
+          {experiments.length} 场实验已有结果 · 覆盖 {linked.length}/23 项基准测试
         </p>
         <CubeScene
           benchmarks={benchmarks}
@@ -179,7 +177,7 @@ export function BenchmarkTree({ benchmarks, experiments, selectedKey, onSelect }
           ))}
           <span>
             <i className="bench-unavailable-key" />
-            No results
+            暂无结果
           </span>
         </div>
       </div>

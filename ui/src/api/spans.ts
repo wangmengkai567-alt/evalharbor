@@ -1,4 +1,4 @@
-import { apiBase, fetchJSON } from "./client";
+import { fetchJSON } from "./client";
 import type { SpanNode } from "./types";
 
 interface ApiSpan {
@@ -34,43 +34,6 @@ function normalizeSpan(raw: ApiSpan): SpanNode {
 }
 
 export async function getTraceSpans(project: string, traceId: string): Promise<SpanNode[]> {
-  const [proxySpans, v1Spans] = await Promise.all([
-    getTraceSpansFromProxy(project, traceId),
-    getTraceSpansFromV1(project, traceId).catch(() => []),
-  ]);
-  return mergeTraceSpans(proxySpans, v1Spans);
-}
-
-function mergeTraceSpans(...sets: SpanNode[][]): SpanNode[] {
-  const byId = new Map<string, SpanNode>();
-  for (const spans of sets) {
-    for (const span of spans) {
-      const id = span.span_id;
-      if (!id) continue;
-      const prev = byId.get(id);
-      if (!prev || JSON.stringify(span.attributes ?? {}).length > JSON.stringify(prev.attributes ?? {}).length) {
-        byId.set(id, span);
-      }
-    }
-  }
-  return [...byId.values()].sort((a, b) => +new Date(a.start_time) - +new Date(b.start_time));
-}
-
-async function getTraceSpansFromProxy(project: string, traceId: string): Promise<SpanNode[]> {
-  const p = encodeURIComponent(project);
-  const t = encodeURIComponent(traceId);
-  const url = `${apiBase()}/api/trace?project=${p}&trace_id=${t}`;
-  try {
-    const res = await fetch(url, { headers: { accept: "application/json" } });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { spans?: ApiSpan[] };
-    return (data.spans ?? []).map(normalizeSpan).filter((s) => s.span_id);
-  } catch {
-    return [];
-  }
-}
-
-async function getTraceSpansFromV1(project: string, traceId: string): Promise<SpanNode[]> {
   const p = encodeURIComponent(project);
   const spans: ApiSpan[] = [];
   let cursor: string | null | undefined = null;
@@ -83,5 +46,8 @@ async function getTraceSpansFromV1(project: string, traceId: string): Promise<Sp
     spans.push(...(data.data ?? []));
     cursor = data.next_cursor;
   } while (cursor);
-  return spans.map(normalizeSpan).filter((s) => s.span_id);
+  return spans
+    .map(normalizeSpan)
+    .filter((span) => span.span_id)
+    .sort((a, b) => +new Date(a.start_time) - +new Date(b.start_time));
 }

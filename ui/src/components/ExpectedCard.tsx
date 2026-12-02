@@ -26,12 +26,12 @@ function ExpectedCheckRow({
       <span className={`expected-step ${ok ? "pass" : "miss"}`}>{ok ? "✓" : "×"}</span>
       <div className="expected-main">
         <div className="expected-pair">
-          <span>Expected</span>
+          <span>预期</span>
           <strong>{esc(expected)}</strong>
         </div>
         {detail ? <pre className="expected-args">{esc(detail)}</pre> : null}
         <div className="expected-pair observed">
-          <span>Observed</span>
+          <span>实际</span>
           <strong>{esc(observed)}</strong>
         </div>
       </div>
@@ -58,11 +58,11 @@ export function ExpectedCard({
   return (
     <div className="card sample-brief-card expected-card">
       <div className="run-title section-title">
-        <div className="run-title-main">Expected</div>
+        <div className="run-title-main">预期</div>
       </div>
       {hasOutputs ? (
         <>
-          <div className="expected-label">Answer checks</div>
+          <div className="expected-label">回答核验</div>
           <div className="expected-checks">
             {(refOut.expected_outputs as unknown[]).map((o, i) => {
               const ok = answer.includes(String(o).toLowerCase());
@@ -71,7 +71,7 @@ export function ExpectedCard({
                   key={i}
                   ok={ok}
                   expected={String(o)}
-                  observed={ok ? answerSnippet(out.final_answer, o) : "not found in answer"}
+                  observed={ok ? answerSnippet(out.final_answer, o) : "回答中未找到"}
                 />
               );
             })}
@@ -80,7 +80,7 @@ export function ExpectedCard({
       ) : null}
       {hasActions ? (
         <>
-          <div className="expected-label">Action checks</div>
+          <div className="expected-label">操作核验</div>
           <div className="expected-checks">
             {(refOut.expected_actions as { name?: string; arguments?: unknown }[]).map((a, i) => {
               const name = String(a.name ?? "?");
@@ -91,7 +91,7 @@ export function ExpectedCard({
                   ok={ok}
                   expected={name}
                   detail={a.arguments ? pretty(a.arguments) : ""}
-                  observed={ok ? `called ${name}` : "not observed in tool calls"}
+                  observed={ok ? `已调用 ${name}` : "工具调用中未找到"}
                 />
               );
             })}

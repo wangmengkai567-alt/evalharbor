@@ -118,12 +118,16 @@ function uniq(xs: (string | undefined | null)[]): string[] {
   return out;
 }
 
-async function observedModelsFromTraceSpans(projectName: string | undefined, records: ExperimentRecord[]): Promise<string[]> {
-  if (!projectName) return [];
-  const traceIds = uniq(records.map((r) => r.trace_id)).slice(0, 6);
-  if (!traceIds.length) return [];
+async function observedModelsFromTraceSpans(records: ExperimentRecord[]): Promise<string[]> {
+  const traceProjects = new Map<string, string>();
+  for (const record of records) {
+    if (record.trace_id && record.trace_project_name) {
+      traceProjects.set(record.trace_id, record.trace_project_name);
+      if (traceProjects.size === 6) break;
+    }
+  }
   const spanSets = await Promise.all(
-    traceIds.map((traceId) => getTraceSpans(projectName, traceId).catch(() => [])),
+    Array.from(traceProjects, ([traceId, projectName]) => getTraceSpans(projectName, traceId).catch(() => [])),
   );
   return dbModelNamesFromSpans(spanSets.flat());
 }
@@ -166,7 +170,7 @@ export async function getExperimentContext(
     const spanModels =
       metadataModels.length || recordModels.length
         ? []
-        : await observedModelsFromTraceSpans(exp.project_name, records);
+        : await observedModelsFromTraceSpans(records);
     const modelNames = uniqStrings([...metadataModels, ...recordModels, ...spanModels]);
     return {
       available: true,

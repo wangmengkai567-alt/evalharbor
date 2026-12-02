@@ -595,9 +595,11 @@ def main() -> int:
     print("✓ experiment finished")
     print(f"  run_id: {identity.run_id}")
     if isinstance(ran, dict):
-        print(f"  experiment_id: {ran.get('experiment_id', '')}")
+        experiment_id = ran.get("experiment_id", "")
+        print(f"  experiment_id: {experiment_id}")
         print(f"  dataset_version_id: {ran.get('dataset_version_id', '')}")
-    print(f"  open http://localhost:6006/datasets — '{ds_name}'")
+        if experiment_id:
+            print(f"  open {client.experiments.get_experiment_url(a2e_dataset.id, experiment_id)}")
     print(f"  benchmark grader: {grader_spec.id}")
 
     provider.force_flush(timeout_millis=8000)

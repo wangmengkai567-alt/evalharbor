@@ -29,13 +29,15 @@ export interface Annotation {
 }
 
 export interface ExperimentRecord {
-  id?: string;
+  example_id: string;
+  repetition_number: number;
   input?: Record<string, unknown>;
   output?: Record<string, unknown>;
   reference_output?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
   annotations?: Annotation[];
-  trace_id?: string;
+  trace_id: string | null;
+  trace_project_name: string | null;
   latency_ms?: number;
   prompt_token_count?: number;
   completion_token_count?: number;

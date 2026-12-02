@@ -12,9 +12,11 @@ import {
   isTraceRootNode,
   kindColor,
   kindSummary,
+  messageRoleLabel,
   normalizeVisibleSpans,
   semanticSpanKind,
   spanId,
+  spanKindLabel,
   tokenTotal,
   toTime,
   trunc,
@@ -35,10 +37,10 @@ function SpanDetail({ span }: { span: SpanNode }) {
     <div>
       {showsInputMessages ? (
         <div className="detail-sec">
-          <p className="card-label">Input messages</p>
+          <p className="card-label">输入消息</p>
           {inMsgs.map((m, i) => (
             <div key={i} className="msg">
-              <div className="msg-role">{m.role || "message"}</div>
+              <div className="msg-role">{messageRoleLabel(m.role)}</div>
               <div className="msg-content">{trunc(prettyReadable(m.content ?? m))}</div>
             </div>
           ))}
@@ -46,10 +48,10 @@ function SpanDetail({ span }: { span: SpanNode }) {
       ) : null}
       {showsOutputMessages ? (
         <div className="detail-sec">
-          <p className="card-label">Output messages</p>
+          <p className="card-label">输出消息</p>
           {outMsgs.map((m, i) => (
             <div key={i} className="msg">
-              <div className="msg-role">{m.role || "message"}</div>
+              <div className="msg-role">{messageRoleLabel(m.role)}</div>
               <div className="msg-content">{trunc(prettyReadable(m.content ?? m))}</div>
             </div>
           ))}
@@ -59,13 +61,13 @@ function SpanDetail({ span }: { span: SpanNode }) {
         <>
           {inp != null ? (
             <div className="detail-sec">
-              <p className="card-label">Input</p>
+              <p className="card-label">输入</p>
               <pre className="json">{trunc(prettyReadable(inp))}</pre>
             </div>
           ) : null}
           {outp != null ? (
             <div className="detail-sec">
-              <p className="card-label">Output</p>
+              <p className="card-label">输出</p>
               <pre className="json">{trunc(prettyReadable(outp))}</pre>
             </div>
           ) : null}
@@ -73,7 +75,7 @@ function SpanDetail({ span }: { span: SpanNode }) {
       ) : null}
       <div className="detail-sec">
         <details className="raw">
-          <summary>All attributes</summary>
+          <summary>全部属性</summary>
           <pre className="json">{prettyReadable(a)}</pre>
         </details>
       </div>
@@ -130,7 +132,7 @@ function TraceNodeRow({
         </div>
         <div className="trace-node-body">
           <div className="trace-node-top">
-            <span className="trace-kind">{kind}</span>
+            <span className="trace-kind">{spanKindLabel(kind)}</span>
             <span className="trace-node-name">{displaySpanName(s)}</span>
           </div>
         </div>
@@ -138,11 +140,11 @@ function TraceNodeRow({
           <div className="trace-time-meta">
             <span className="trace-node-meta">
               {fmtMs(durMs)}
-              {tokens ? ` · ${tokens} tok` : ""}
+              {tokens ? ` · ${tokens} 个词元` : ""}
             </span>
-            {isErr ? <span className="trace-status err">ERROR</span> : null}
+            {isErr ? <span className="trace-status err">出错</span> : null}
             {!isErr && String(s.status_code).toUpperCase() === "OK" ? (
-              <span className="trace-status ok">OK</span>
+              <span className="trace-status ok">成功</span>
             ) : null}
           </div>
           <div className="trace-mini-track">
@@ -152,6 +154,7 @@ function TraceNodeRow({
         <button
           type="button"
           className={`trace-twist${hasKids ? "" : " hidden"}${kidsCollapsed ? " collapsed" : ""}`}
+          aria-label={kidsCollapsed ? "展开子节点" : "收起子节点"}
           onClick={(e) => {
             e.stopPropagation();
             onToggleKids();
@@ -241,9 +244,9 @@ function GlobalTraceAxis({ spans, t0, total }: { spans: SpanNode[]; t0: number; 
     .sort((a, b) => a.start - b.start);
 
   return (
-    <div className="trace-global-axis" aria-label="Full trace execution timeline">
+    <div className="trace-global-axis" aria-label="完整执行时间轴">
       <div className="trace-global-meta">
-        <span>0ms</span>
+        <span>0 毫秒</span>
         <span>{fmtMs(total)}</span>
       </div>
       <div className="trace-global-track">
@@ -256,7 +259,7 @@ function GlobalTraceAxis({ spans, t0, total }: { spans: SpanNode[]; t0: number; 
             <span
               key={item.id}
               className="trace-global-seg"
-              title={`${kind} · ${displaySpanName(item.span)} · ${fmtMs(item.end - item.start)}`}
+              title={`${spanKindLabel(kind)} · ${displaySpanName(item.span)} · ${fmtMs(item.end - item.start)}`}
               style={{
                 left: `${left}%`,
                 width: `${width}%`,
@@ -274,15 +277,15 @@ export function SpanTree({ spans }: { spans: SpanNode[] }) {
   const realVisible = normalizeVisibleSpans(spans, { filterInternal: false });
   const expanded = expandCompactTraceSpans(spans);
   const visible = normalizeVisibleSpans(expanded, { filterInternal: false });
-  if (!realVisible.length) return <p className="muted">No trace available</p>;
+  if (!realVisible.length) return <p className="muted">暂无执行轨迹</p>;
   const { roots, t0, total } = buildTree(visible);
   const syntheticCount = Math.max(0, visible.length - realVisible.length);
   return (
     <div className="trace-flow">
       <div className="trace-flow-head">
-        <div className="trace-flow-title">Agent Run</div>
+        <div className="trace-flow-title">智能体执行过程</div>
         <div className="trace-flow-sub">
-          {realVisible.length} spans{syntheticCount ? ` · ${syntheticCount} message nodes` : ""} · total {fmtMs(total)} · {kindSummary(realVisible)}
+          {realVisible.length} 个轨迹节点{syntheticCount ? ` · ${syntheticCount} 个消息节点` : ""} · 总耗时 {fmtMs(total)} · {kindSummary(realVisible)}
         </div>
       </div>
       <GlobalTraceAxis spans={realVisible} t0={t0} total={total} />

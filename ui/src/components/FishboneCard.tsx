@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ExperimentRecord } from "../api/types";
 import { catalogGroupMetrics } from "../api/metrics";
 import { annotationAverage, formatMetricValue, formatScore } from "../utils/eval";
-import { getMetricDescription, metricRangeClass } from "../utils/metricDescriptions";
+import { getMetricDescription, getMetricLabel, metricRangeClass } from "../utils/metricDescriptions";
 import { MetricTooltip } from "./MetricTooltip";
 
 type SubMetric = [string, number | null];
@@ -25,8 +25,8 @@ function SubFishbone({ parentNode, subMetrics }: { parentNode: string; subMetric
         <div className="submetric-head">
           <div className="sub-spine-cap">{parentNode}</div>
           <div className="submetric-title">
-            <span>Expanded diagnostics</span>
-            <strong>{parentNode} metrics</strong>
+            <span>诊断明细</span>
+            <strong>{parentNode}指标</strong>
           </div>
         </div>
         <div className="submetric-grid">
@@ -40,7 +40,7 @@ function SubFishbone({ parentNode, subMetrics }: { parentNode: string; subMetric
               >
                 <div className="submetric-index">{String(i + 1).padStart(2, "0")}</div>
                 <div className="submetric-main">
-                  <span>{name}</span>
+                  <span>{getMetricLabel(name)}</span>
                   <strong>{formatMetricValue(name, score)}</strong>
                 </div>
                 <MetricTooltip text={description} />
@@ -75,16 +75,16 @@ export function FishboneCard({
   const toolMetric = isTerminalBench21 ? "tool_invocation" : "tool_recall";
 
   const finalResultDescription = [
-    "- Average correctness across scored samples in the selected run.",
-    "- Select this node to view its correctness metrics.",
+    "- 所选实验中已评分样本的平均正确性。",
+    "- 选择此节点可查看正确性指标。",
   ].join("\n");
 
   const nodes: FishboneNode[] = [
-    { id: "plan", node: "Plan", metric: "plan_grade", score: annotationAverage(records, "plan_grade"), sub: planSubMetrics },
-    { id: "memory", node: "Memory", metric: "", score: null, tooltipMetric: null, empty: true },
-    { id: "skill", node: "Skill", metric: "", score: null, tooltipMetric: null, empty: true },
-    { id: "tool", node: "Tool", metric: toolMetric, score: annotationAverage(records, toolMetric), sub: toolSubMetrics },
-    { id: "final", node: "Final_Result", metric: "final_result", score: overall, sub: finalSubMetrics, tooltipMetric: null, description: finalResultDescription },
+    { id: "plan", node: "规划", metric: "plan_grade", score: annotationAverage(records, "plan_grade"), sub: planSubMetrics },
+    { id: "memory", node: "记忆", metric: "", score: null, tooltipMetric: null, empty: true },
+    { id: "skill", node: "技能", metric: "", score: null, tooltipMetric: null, empty: true },
+    { id: "tool", node: "工具", metric: toolMetric, score: annotationAverage(records, toolMetric), sub: toolSubMetrics },
+    { id: "final", node: "最终结果", metric: "final_result", score: overall, sub: finalSubMetrics, tooltipMetric: null, description: finalResultDescription },
   ];
 
   const expandables = nodes.filter((n): n is FishboneNode & { sub: SubMetric[] } => Boolean(n.sub?.length));
@@ -133,10 +133,10 @@ export function FishboneCard({
 
   return (
     <div className="card eval-fishbone-card" ref={cardRef}>
-      <p className="card-label">DIAGNOSIS</p>
+      <p className="card-label">诊断</p>
       <div className="fishbone">
-        <div className="fish-end fish-head">HEAD</div>
-        <div className="fish-end fish-tail">TAIL</div>
+        <div className="fish-end fish-head">起点</div>
+        <div className="fish-end fish-tail">终点</div>
         {nodes.map((n, i) => {
           const expandable = Boolean(n.sub?.length);
           const isOpen = openId === n.id;
@@ -151,7 +151,7 @@ export function FishboneCard({
             >
               {n.empty ? null : (
                 <div className={`fish-branch ${description ? "has-metric-tooltip" : ""} ${rangeClass}`}>
-                  <span>{n.metric}</span>
+                  <span>{getMetricLabel(n.metric)}</span>
                   <strong>{formatScore(n.score)}</strong>
                   {description ? <MetricTooltip text={description} /> : null}
                 </div>

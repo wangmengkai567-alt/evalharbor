@@ -50,6 +50,25 @@ function normId(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
+const AGENT_DISPLAY_NAMES: Record<string, string> = {
+  "langgraph": "图式编排",
+  "langchain": "链式编排",
+  "crewai": "多角色智能体协作",
+  "autogen-agentchat": "多智能体对话",
+  "autogen": "多智能体对话",
+  "google-adk": "谷歌智能体开发套件",
+  "openai-agents": "开放人工智能智能体套件",
+  "claude-sdk": "克劳德智能体开发套件",
+  "claude-agent-sdk": "克劳德智能体开发套件",
+  "agno": "轻量智能体框架",
+  "llama-index": "知识检索框架",
+  "smolagents": "精简代码智能体",
+};
+
+export function agentDisplayName(value: string): string {
+  return AGENT_DISPLAY_NAMES[normId(value)] ?? value;
+}
+
 function cleanString(value: unknown): string {
   if (typeof value === "string") return value.trim();
   if (typeof value === "number" || typeof value === "boolean") return String(value);

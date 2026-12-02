@@ -18,44 +18,20 @@ A<sup>2</sup>E supports:
 
 ## Start A<sup>2</sup>E Server
 
-Before running evaluations, start the server (same default endpoint as the root README):
-
-```bash
-# from repo root
-bash scripts/start.sh                 # → http://localhost:6006
-```
-
-Or start the API only:
-
-```bash
-cd server
-uv run a2e serve                     # → http://localhost:6006
-```
-
-The server exposes experiment data through:
-
-```text
-HTTP endpoint: http://localhost:6006
-```
+Start the server from the repository root using the Windows PowerShell or Linux / macOS instructions in the quick start. The default endpoint is [http://localhost:6006](http://localhost:6006). [English quick start](../README.md#1-quick-start) · [中文快速开始](../README_zh.md#1-快速开始)
 
 ## Run All Evaluations
 
-To evaluate an experiment across all supported metrics:
+To evaluate an experiment across all supported metrics, run the following command from the repository root.
 
-```bash
-cd server
-
-uv run python ../eval/scripts/run_eval.py \
-  --base-url http://localhost:6006 \
-  --experiment-id <experiment_id> \
-  --part all
+```text
+uv run --project server --frozen --no-sync --env-file .env python eval/scripts/run_eval.py --base-url http://localhost:6006 --experiment-id YOUR_EXPERIMENT_ID --part all
 ```
 
-The `<experiment_id>` should correspond to an existing experiment stored in the
-A<sup>2</sup>E database.
+Replace `YOUR_EXPERIMENT_ID` with the ID of an experiment on the results page.
 
 `--part all` also writes four extra Jev scores (`*_jev`) next to the original
-LLM annotations. Export `OPENROUTER_API_KEY` or `A2E_JEV_API_KEY` first. See
+LLM annotations. Set `OPENROUTER_API_KEY` or `A2E_JEV_API_KEY` in `.env` first. See
 [Jev as judge](#jev-as-judge).
 
 ## Run Specific Evaluations
@@ -73,13 +49,8 @@ A<sup>2</sup>E supports evaluation across multiple dimensions of agent behavior:
 
 For example, to evaluate only the planning capability:
 
-```bash
-cd server
-
-uv run python ../eval/scripts/run_eval.py \
-  --base-url http://localhost:6006 \
-  --experiment-id <experiment_id> \
-  --part plan
+```text
+uv run --project server --frozen --no-sync --env-file .env python eval/scripts/run_eval.py --base-url http://localhost:6006 --experiment-id YOUR_EXPERIMENT_ID --part plan
 ```
 
 ## Supported Evaluation Parts
@@ -119,21 +90,12 @@ Terminal-Bench 2.1 experiment means for `gpt-5.6-sol` are in `metrics_catalog.js
 
 ### How to use
 
-Jev is not a separate runner. Start the A<sup>2</sup>E server, export a key that can call OpenRouter System One (`jev-latest`), then use the same `run_eval.py` command as above.
-
-```bash
-export OPENROUTER_API_KEY=...   # or A2E_JEV_API_KEY
-```
+Start the A<sup>2</sup>E server and set `OPENROUTER_API_KEY` or `A2E_JEV_API_KEY` in `.env` to a key that can call OpenRouter System One (`jev-latest`). Then use the `run_eval.py` command above.
 
 `--part all` attaches the four `*_jev` names automatically. `--part plan` and `--part tool` attach the matching twins (`plan_constraint_adherence_jev`, `tool_invocation_jev`, `repeated_tool_call_rate_jev`). To score only Jev:
 
-```bash
-cd server
-
-uv run python ../eval/scripts/run_eval.py \
-  --base-url http://localhost:6006 \
-  --experiment-id <experiment_id> \
-  --metrics tool_invocation_jev,tool_selection_jev,plan_constraint_adherence_jev,repeated_tool_call_rate_jev
+```text
+uv run --project server --frozen --no-sync --env-file .env python eval/scripts/run_eval.py --base-url http://localhost:6006 --experiment-id YOUR_EXPERIMENT_ID --metrics tool_invocation_jev,tool_selection_jev,plan_constraint_adherence_jev,repeated_tool_call_rate_jev
 ```
 
 Each finished run stores a second annotation under `<metric>_jev`. The original LLM annotation is unchanged. Without a key, the `*_jev` metrics fail. `A2E_JEV_URL` overrides the default `https://openrouter.ai/api/v1/systemone`.

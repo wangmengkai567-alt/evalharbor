@@ -1,5 +1,5 @@
-export const CATS = ["Coding", "Reasoning", "Research & Work", "Tool Use"] as const;
-export const CAPS = ["Skill", "Memory", "Tool"] as const;
+export const CATS = ["编程", "推理", "研究与工作", "工具使用"] as const;
+export const CAPS = ["技能", "记忆", "工具"] as const;
 
 export type BenchDiff = "found" | "med" | "hard" | "front";
 
@@ -52,6 +52,36 @@ export function benchKey(b: Benchmark): string {
 }
 
 import type { ExperimentSummary } from "../api/types";
+
+const BENCHMARK_DISPLAY_NAMES: Record<string, string> = {
+  humaneval: "代码生成能力",
+  swebenchlite: "软件工程基准轻量版",
+  swebenchverified: "软件工程基准验证版",
+  swebenchpro: "软件工程基准专业版",
+  agieval: "人类考试能力",
+  arcchallenge: "科学问答挑战",
+  bbh: "高难度推理任务",
+  commonsenseqa: "常识问答",
+  gsm8k: "小学数学推理",
+  hellaswag: "常识续写",
+  math: "竞赛数学",
+  mmlu: "大规模多任务语言理解",
+  mmlupro: "高级多任务语言理解",
+  openbookqa: "开卷科学问答",
+  truthfulqa: "真实性问答",
+  gpqa: "研究生级科学问答",
+  deepsearchqa: "深度检索问答",
+  gdpval: "专业工作任务",
+  trajectbench: "工具调用轨迹",
+  taubench: "对话式工具使用",
+  tau2bench: "对话式工具使用二代",
+  tau3bench: "对话式工具使用三代",
+  terminalbench21: "终端操作基准 2.1",
+};
+
+export function benchmarkDisplayName(benchmark: Benchmark): string {
+  return BENCHMARK_DISPLAY_NAMES[normKey(benchKey(benchmark))] ?? benchmark.name;
+}
 
 const BENCHMARK_META_KEYS = [
   "benchmark",

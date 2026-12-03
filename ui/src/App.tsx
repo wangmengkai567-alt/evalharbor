@@ -189,11 +189,25 @@ function CapabilityBoundary({ onBack }: { onBack: () => void }) {
 
 export default function App() {
   const [initialExperimentId] = useState(() => new URLSearchParams(window.location.search).get("experimentId"));
-  const [view, setView] = useState<AppView>(initialExperimentId ? "workspace" : "home");
+  const [view, setView] = useState<AppView>(() => {
+    const workspace = new URLSearchParams(window.location.search).has("workspace");
+    return initialExperimentId || workspace ? "workspace" : "home";
+  });
   const [experiments, setExperiments] = useState<ExperimentSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshAttempt, setRefreshAttempt] = useState(0);
   const refreshExperiments = useCallback(() => setRefreshAttempt((value) => value + 1), []);
+
+  function toggleWorkspace(open: boolean) {
+    const url = new URL(window.location.href);
+    if (open) url.searchParams.set("workspace", "1");
+    else {
+      url.searchParams.delete("workspace");
+      url.searchParams.delete("experimentId");
+    }
+    window.history.replaceState(window.history.state, "", url);
+    setView(open ? "workspace" : "home");
+  }
 
   useEffect(() => {
     if (view !== "workspace") return;
@@ -239,7 +253,7 @@ export default function App() {
               <div className="welcome-copy">
                 <h1 id="welcome-title">评测智能体，<br />复盘每次运行</h1>
                 <p>选择基准测试与实验，查看每次模型和工具调用，结合正确性、安全性与运行成本分析表现。</p>
-                <button type="button" className="welcome-enter" onClick={() => setView("workspace")}>
+                <button type="button" className="welcome-enter" onClick={() => toggleWorkspace(true)}>
                   进入评测工作区
                   <span aria-hidden="true">→</span>
                 </button>
@@ -340,7 +354,7 @@ export default function App() {
     <Deck
       experiments={experiments}
       initialExperimentId={initialExperimentId}
-      onBack={() => setView("home")}
+      onBack={() => toggleWorkspace(false)}
       onRefreshExperiments={refreshExperiments}
     />
   );

@@ -168,6 +168,7 @@ from a2e.server.api.routers import (
 from a2e.server.api.routers.a2e import a2e_html_page, a2e_router
 from a2e.server.api.routers.v1 import REST_API_VERSION
 from a2e.server.api.schema import build_graphql_schema
+from a2e.server.benchmark_runs import benchmark_run_tasks
 from a2e.server.bearer_auth import BearerTokenAuthBackend, is_authenticated
 from a2e.server.daemons.db_disk_usage_monitor import DbDiskUsageMonitor
 from a2e.server.daemons.experiment_runner import ExperimentRunner
@@ -672,6 +673,7 @@ def _lifespan(
             await stack.enter_async_context(generative_model_store)
             await stack.enter_async_context(db_disk_usage_monitor)
             await stack.enter_async_context(experiment_runner)
+            benchmark_tasks = await stack.enter_async_context(benchmark_run_tasks(db))
             if scaffolder_config:
                 scaffolder = Scaffolder(
                     config=scaffolder_config,
@@ -690,6 +692,7 @@ def _lifespan(
                 "enqueue_span": enqueue_span,
                 "enqueue_operation": enqueue_operation,
                 "experiment_runner": experiment_runner,
+                "benchmark_run_tasks": benchmark_tasks,
             }
         for callback in shutdown_callbacks:
             if isinstance((res := callback()), Awaitable):

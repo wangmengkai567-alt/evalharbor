@@ -3794,16 +3794,25 @@ pre.json {
   padding: 12px 0;
   border-block: 1px solid var(--hair);
 }
-.bench-run-setup div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-.bench-run-setup dt {
+.bench-run-setup label,
+.bench-run-history label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
   color: var(--text-2);
 }
-.bench-run-setup dd {
-  margin: 0;
+.bench-run-setup {
+  min-width: 0;
+  border-inline: 0;
+}
+.bench-run-dialog select,
+.bench-run-dialog input {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
 }
 .bench-run-error {
   color: var(--red);
@@ -3814,7 +3823,8 @@ pre.json {
   justify-content: flex-end;
   gap: 8px;
 }
-.bench-run-actions button {
+.bench-run-dialog button,
+.benchmark-run-list button {
   border: 1px solid var(--hair);
   border-radius: 8px;
   padding: 7px 12px;
@@ -3830,4 +3840,41 @@ pre.json {
 .bench-run-actions button:disabled {
   opacity: 0.55;
   cursor: wait;
+}
+
+.benchmark-run-list {
+  margin-bottom: 12px;
+  padding: 14px 16px;
+}
+.benchmark-run-list h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+.benchmark-run-list ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.benchmark-run-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+.bench-run-detail,
+.bench-run-history {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.bench-run-detail button,
+.bench-run-history button {
+  justify-self: start;
+}
+.bench-run-detail p {
+  margin: 0;
 }

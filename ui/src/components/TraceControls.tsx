@@ -18,7 +18,7 @@ function displayExperimentId(value: string): string {
   }
 }
 
-function runLabel(experiment: ExperimentSummary): string {
+export function runLabel(experiment: ExperimentSummary): string {
   const id = displayExperimentId(experiment.id);
   const date = new Date(experiment.created_at ?? "");
   const time = Number.isFinite(date.getTime()) ? runTimeFormat.format(date) : "时间未知";

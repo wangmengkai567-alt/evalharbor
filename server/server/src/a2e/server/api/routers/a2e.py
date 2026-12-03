@@ -1,78 +1,34 @@
-"""Routes for submitting and tracking running experiments from the A²E UI."""
+"""Routes for submitting and tracking benchmark experiments."""
 
 from __future__ import annotations
 
-import json
-import logging
-import os
-import shutil
 import subprocess
-import tempfile
-import threading
-import uuid
-from pathlib import Path
-from typing import Any, Dict, Literal, Optional
+from typing import Annotated
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse
-from pydantic import BaseModel, PositiveInt
 
-logger = logging.getLogger(__name__)
-
+from a2e.server.authorization import is_not_locked
+from a2e.server.benchmark_runs import (
+    WORKSPACE_RUN_OPTIONS,
+    RunRequest,
+    read_jobs,
+    read_registry,
+    register_job,
+    serialize_job,
+)
 
 a2e_router = APIRouter(prefix="/v1/a2e", tags=["A2E"])
 
 
-# ─── job table (in-memory; resets when A2E restarts) ──────────────────────
-
-
-_jobs: Dict[str, Dict[str, Any]] = {}
-_jobs_lock = threading.Lock()
-
-
-def _new_job(meta: Dict[str, Any]) -> str:
-    job_id = uuid.uuid4().hex[:12]
-    with _jobs_lock:
-        _jobs[job_id] = {"id": job_id, "status": "pending", **meta}
-    return job_id
-
-
-def _set_job(job_id: str, **patch: Any) -> None:
-    with _jobs_lock:
-        if job_id in _jobs:
-            _jobs[job_id].update(patch)
-
-
-# ─── request / response models ────────────────────────────────────────────────
-
-
-class RunRequest(BaseModel):
-    dataset: str
-    agent: str
-    n: PositiveInt | Literal["all"] = 1
-    domain: Optional[str] = None
-    model: Optional[str] = None
-    api_base: Optional[str] = None
-    api_key: Optional[str] = None
-
-
-class RunResponse(BaseModel):
-    job_id: str
-    status: str
-    detail: str
-
-
-# ─── routes ───────────────────────────────────────────────────────────────────
-
+# ─── routes ─────────────────────────────────────────────────────────────
 
 @a2e_router.get("/registry")
 def get_registry() -> JSONResponse:
-    """Read the registry from the same environment that runs the experiments."""
     try:
-        completed = _run_task_command("--list", timeout=45)
-        if completed.returncode:
-            raise HTTPException(status_code=503, detail=_runner_error(completed.stderr))
-        return JSONResponse(json.loads(completed.stdout))
+        return JSONResponse(read_registry())
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except subprocess.TimeoutExpired as exc:
@@ -81,25 +37,46 @@ def get_registry() -> JSONResponse:
         raise HTTPException(status_code=503, detail="无法读取 task 环境中的评测选项。") from exc
 
 
-@a2e_router.post("/run-experiment")
-def run_experiment(req: RunRequest, background: BackgroundTasks) -> RunResponse:
-    job_id = _new_job({"dataset": req.dataset, "agent": req.agent, "n": req.n})
-    background.add_task(_run_experiment_worker, job_id, req)
-    return RunResponse(job_id=job_id, status="pending", detail="实验已提交")
+@a2e_router.get("/run-options")
+def get_workspace_run_options() -> dict[str, list[str]]:
+    return WORKSPACE_RUN_OPTIONS
+
+
+@a2e_router.post("/run-experiment", dependencies=[Depends(is_not_locked)])
+async def run_experiment(
+    request: Request,
+    req: RunRequest,
+    idempotency_key: Annotated[UUID | None, Header()] = None,
+) -> JSONResponse:
+    db = request.app.state.db
+    job_id = (idempotency_key or uuid4()).hex
+    try:
+        job, created = await register_job(db, job_id, req)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if created:
+        request.state.benchmark_run_tasks.start(job_id, req)
+    else:
+        job = (await read_jobs(db, job_id=job_id))[0]
+    payload = serialize_job(job)
+    payload.update(job_id=job_id, detail=job.message)
+    return JSONResponse(jsonable_encoder(payload))
 
 
 @a2e_router.get("/jobs/{job_id}")
-def get_job(job_id: str) -> JSONResponse:
-    with _jobs_lock:
-        if job_id not in _jobs:
-            raise HTTPException(status_code=404, detail="未找到该任务")
-        return JSONResponse(dict(_jobs[job_id]))
+async def get_job(request: Request, job_id: str) -> JSONResponse:
+    jobs = await read_jobs(request.app.state.db, job_id=job_id)
+    if not jobs:
+        raise HTTPException(status_code=404, detail="未找到该任务")
+    return JSONResponse(jsonable_encoder(serialize_job(jobs[0])))
 
 
 @a2e_router.get("/jobs")
-def list_jobs() -> JSONResponse:
-    with _jobs_lock:
-        return JSONResponse({"jobs": list(_jobs.values())})
+async def list_jobs(
+    request: Request, limit: Annotated[int | None, Query(ge=1, le=100)] = None
+) -> JSONResponse:
+    jobs = await read_jobs(request.app.state.db, limit=limit)
+    return JSONResponse(jsonable_encoder({"jobs": [serialize_job(job) for job in jobs]}))
 
 
 # ─── HTML form (no React build needed) ────────────────────────────────────────
@@ -200,7 +177,7 @@ _HTML_PAGE = """<!DOCTYPE html>
   .pill.pending { background:#fef3c7; color:var(--warn); }
   .pill.running { background:var(--accent-soft); color:var(--accent); }
   .pill.done { background:#d1fae5; color:var(--ok); }
-  .pill.error { background:#fee2e2; color:var(--err); }
+  .pill.error, .pill.interrupted { background:#fee2e2; color:var(--err); }
   .log { background:var(--surface-soft); border:1px solid var(--border); border-radius:8px;
     padding:14px 16px; font-size:12px; font-family:"Geist Mono",monospace; line-height:1.6;
     max-height:380px; overflow:auto; white-space:pre-wrap; color:#1e293b; }
@@ -447,7 +424,7 @@ async function pollJob() {
     window._last_msg = j.message;
     appendLog(j.message);
   }
-  if (j.status === "done" || j.status === "error") {
+  if (j.status === "done" || j.status === "error" || j.status === "interrupted") {
     clearInterval(pollHandle); $("run").disabled = false;
     if (j.status === "done") {
       appendLog("✓ 实验已完成", "ok");
@@ -489,97 +466,3 @@ def aep_root() -> JSONResponse:
 
 def a2e_html_page() -> HTMLResponse:
     return HTMLResponse(_HTML_PAGE)
-
-
-# ─── background worker ────────────────────────────────────────────────────────
-
-
-def _run_task_command(
-    *args: str, overrides: dict[str, str] | None = None, timeout: int | None = None
-) -> subprocess.CompletedProcess[str]:
-    uv = shutil.which(os.environ.get("UV", "uv"))
-    if uv is None:
-        raise RuntimeError("找不到 uv，请确认启动 A²E 的环境可以执行 uv。")
-
-    script = Path("task/examples/run_experiment.py")
-    root = next(
-        (parent for parent in Path(__file__).resolve().parents if (parent / script).is_file()),
-        None,
-    )
-    if root is None:
-        raise RuntimeError("找不到实验运行器，请从 A²E 仓库启动服务。")
-
-    command = [uv, "run", "--project", "task", "--frozen", "--no-sync"]
-    if (root / ".env").is_file():
-        command.extend(["--env-file", ".env"])
-    command.extend(["python", str(script), *args])
-    return subprocess.run(
-        command,
-        cwd=root,
-        env={**os.environ, "PYTHONUTF8": "1", **(overrides or {})},
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-        check=False,
-    )
-
-
-def _runner_error(output: str) -> str:
-    diagnostic = output.lower()
-    if "failed to spawn" in diagnostic or "modulenotfounderror" in diagnostic:
-        return "评测环境缺少依赖，请在仓库根目录执行 uv sync --project task --frozen --all-packages。"
-    if "unknown dataset" in diagnostic or "unknown agent" in diagnostic:
-        return "评测环境中没有注册所选的基准测试或智能体框架。"
-    if "huggingface" in diagnostic:
-        return "无法加载基准数据，请检查 Hugging Face 的连接或本地数据缓存。"
-    if any(hint in diagnostic for hint in ("authenticationerror", "error code: 401", "status code: 401", "api_key client option")):
-        return "模型接口认证失败，请检查服务端的模型密钥和接口地址。"
-    return "评测运行器执行失败，请查看 A²E 的服务日志。"
-
-
-def _run_experiment_worker(job_id: str, req: RunRequest) -> None:
-    _set_job(job_id, status="running", message="正在加载基准、运行智能体并计算评分。")
-    try:
-        with tempfile.TemporaryDirectory(prefix="a2e-run-") as work:
-            result_file = Path(work) / "result.json"
-            args = [
-                f"--dataset={req.dataset}",
-                f"--agent={req.agent}",
-                f"--n={req.n}",
-                f"--result-file={result_file}",
-            ]
-            if req.domain:
-                args.append(f"--domain={req.domain}")
-            if req.model:
-                args.append(f"--model={req.model}")
-            overrides = {}
-            if req.api_base:
-                overrides["OPENAI_API_BASE"] = req.api_base
-            if req.api_key:
-                overrides["OPENAI_API_KEY"] = req.api_key
-
-            completed = _run_task_command(*args, overrides=overrides)
-            if completed.returncode:
-                logger.warning("Experiment job %s exited with code %s", job_id, completed.returncode)
-                _set_job(job_id, status="error", message=_runner_error(completed.stderr))
-                return
-            result = json.loads(result_file.read_text(encoding="utf-8"))
-
-        experiment_id = result["experiment_id"]
-        experiment_url = f"/?experimentId={experiment_id}"
-        if result["error"]:
-            _set_job(
-                job_id, status="error", message=result["error"],
-                experiment_id=experiment_id, experiment_url=experiment_url,
-            )
-            return
-        _set_job(
-            job_id, status="done", message="实验已完成。",
-            experiment_id=experiment_id, experiment_url=experiment_url,
-        )
-    except RuntimeError as exc:
-        _set_job(job_id, status="error", message=str(exc))
-    except (OSError, ValueError, KeyError):
-        logger.exception("Could not load results for experiment job %s", job_id)
-        _set_job(job_id, status="error", message="无法读取评测运行器返回的实验结果。")

@@ -1,117 +1,132 @@
-import { useEffect, useRef, useState } from "react";
-import { getBenchmarkRun, startBenchmarkRun, type ExperimentJob } from "../api/benchmarkRuns";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  benchmarkRunStatusLabels,
+  isBenchmarkRunActive,
+  startBenchmarkRun,
+  type BenchmarkRun,
+  type BenchmarkRunRequest,
+} from "../api/benchmarkRuns";
+import type { ExperimentSummary } from "../api/types";
+import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
+import { runLabel } from "./TraceControls";
 
 interface Props {
-  open: boolean;
+  dataset: string;
   benchmarkName: string;
-  experimentCount: number;
+  agents: string[];
+  experiments: ExperimentSummary[];
+  run: BenchmarkRun | undefined;
   onClose: () => void;
-  onComplete: (experimentId: string) => void;
-  onViewResult: (experimentId?: string) => void;
+  onSubmitted: (run: BenchmarkRun) => void;
+  onViewResult: (experimentId: string, panel: 1 | 2) => void;
 }
 
-export function BenchmarkRunDialog({ open, benchmarkName, experimentCount, onClose, onComplete, onViewResult }: Props) {
+function createSubmissionId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function BenchmarkRunDialog({
+  dataset, benchmarkName, agents, experiments, run, onClose, onSubmitted, onViewResult,
+}: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const attempt = useRef<{ request: BenchmarkRunRequest; id: string } | null>(null);
+  const submittingRef = useRef(false);
+  const [agent, setAgent] = useState(run && agents.includes(run.agent) ? run.agent : (agents[0] ?? ""));
+  const [n, setN] = useState(typeof run?.n === "number" ? String(run.n) : "1");
+  const [historyId, setHistoryId] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [jobId, setJobId] = useState<string | null>(null);
-  const [job, setJob] = useState<ExperimentJob | null>(null);
   const [submitError, setSubmitError] = useState("");
-  const [pollError, setPollError] = useState("");
-  const [pollAttempt, setPollAttempt] = useState(0);
-  const busy = submitting || job?.status === "pending" || job?.status === "running";
+  const busy = submitting || Boolean(run && isBenchmarkRunActive(run));
+  const selectedHistory = experiments.find(({ id }) => id === historyId) ?? experiments[0];
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
 
-  useEffect(() => {
-    if (!jobId) return;
-    const controller = new AbortController();
-    let timer: number | undefined;
+  async function start(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || submittingRef.current) return;
+    const sampleCount = Number(n);
+    if (!Number.isSafeInteger(sampleCount) || sampleCount < 1 || !agents.includes(agent)) return;
 
-    async function poll(id: string) {
-      try {
-        const current = await getBenchmarkRun(id, controller.signal);
-        if (controller.signal.aborted) return;
-        setJob(current);
-        if (current.status === "done") onComplete(current.experiment_id);
-        else if (current.status !== "error") timer = window.setTimeout(() => void poll(id), 1500);
-      } catch (error) {
-        if (!controller.signal.aborted) setPollError(`查询实验状态失败。${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
+    const request = { dataset, agent, n: sampleCount };
+    const previous = attempt.current;
+    const sameRequest = previous?.request.agent === agent && previous.request.n === sampleCount;
+    const submission = sameRequest ? previous : { request, id: createSubmissionId() };
+    attempt.current = submission;
 
-    void poll(jobId);
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [jobId, onComplete, pollAttempt]);
-
-  async function start() {
+    submittingRef.current = true;
     setSubmitting(true);
     setSubmitError("");
-    setPollError("");
-    setJobId(null);
     try {
-      const submitted = await startBenchmarkRun();
-      setJob({ status: "pending" });
-      setJobId(submitted.job_id);
+      const submitted = await startBenchmarkRun(request, submission.id);
+      attempt.current = null;
+      onSubmitted(submitted);
     } catch (error) {
       setSubmitError(`提交实验失败。${error instanceof Error ? error.message : String(error)}`);
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
 
-  function close() {
-    if (job?.status === "error" || job?.status === "done") {
-      setJobId(null);
-      setJob(null);
-    }
-    setSubmitError("");
-    onClose();
-  }
-
-  const status = submitting ? "正在提交实验…" : {
-    pending: "实验已提交，正在排队…",
-    running: "正在运行实验…",
-    done: "实验已完成，正在打开评估…",
-    error: "",
-  }[job?.status ?? "error"];
-
   return (
-    <dialog ref={dialogRef} className="bench-run-dialog" aria-labelledby="bench-run-title" onClose={close}>
-      <h2 id="bench-run-title">新建实验</h2>
+    <dialog ref={dialogRef} className="bench-run-dialog" aria-labelledby="bench-run-title" onClose={onClose}>
+      <h2 id="bench-run-title">{run ? "实验任务" : "新建实验"}</h2>
       <p className="bench-run-name">{benchmarkName}</p>
-      <p className="muted">{experimentCount ? `已有 ${experimentCount} 次实验` : "暂无实验"}</p>
-      <dl className="bench-run-setup">
-        <div><dt>智能体框架</dt><dd>轻量智能体框架（Agno）</dd></div>
-        <div><dt>样本数</dt><dd>1 道题</dd></div>
-      </dl>
-      {status ? <p role="status">{status}</p> : null}
-      {submitError || pollError || job?.status === "error" ? (
-        <p className="bench-run-error" role="alert">
-          {submitError || pollError || (job?.status === "error" ? job.message : "")}
-        </p>
+      {run ? (
+        <div className="bench-run-detail" role={run.status === "error" ? "alert" : "status"}>
+          <strong>{benchmarkRunStatusLabels[run.status]}</strong>
+          <span>{agentDisplayName(run.agent)} · {run.n === "all" ? "全部样本" : `${run.n} 道题`}</span>
+          <p>{run.message}</p>
+          {run.experiment_id ? (
+            <button type="button" onClick={() => onViewResult(run.experiment_id!, run.status === "done" ? 2 : 1)}>
+              {run.status === "done" ? "查看评估" : "查看轨迹"}
+            </button>
+          ) : null}
+        </div>
       ) : null}
-      <div className="bench-run-actions">
-        <button type="button" onClick={() => dialogRef.current?.close()}>关闭</button>
-        {job?.status === "error" && job.experiment_id ? (
-          <button type="button" onClick={() => onViewResult(job.experiment_id)}>查看失败轨迹</button>
-        ) : experimentCount ? (
-          <button type="button" onClick={() => onViewResult()}>查看最近实验</button>
+      {selectedHistory ? (
+        <div className="bench-run-history">
+          <label>
+            历史实验
+            <select value={selectedHistory.id} onChange={(event) => setHistoryId(event.currentTarget.value)}>
+              {experiments.map((experiment) => {
+                const framework = dbAgentFromExperiment(experiment);
+                return <option key={experiment.id} value={experiment.id}>
+                  {runLabel(experiment)}{framework ? ` · ${agentDisplayName(framework.label)}` : ""}
+                </option>;
+              })}
+            </select>
+          </label>
+          <button type="button" onClick={() => onViewResult(selectedHistory.id, 2)}>查看历史实验</button>
+        </div>
+      ) : <p className="muted">暂无历史实验</p>}
+      <form onSubmit={(event) => void start(event)}>
+        {agents.length ? (
+          <fieldset className="bench-run-setup" disabled={busy}>
+            <label>智能体框架
+              <select value={agent} onChange={(event) => setAgent(event.currentTarget.value)}>
+                {agents.map((id) => <option key={id} value={id}>{agentDisplayName(id)}（{id}）</option>)}
+              </select>
+            </label>
+            <label>样本数
+              <input type="number" min={1} step={1} required value={n} onChange={(event) => setN(event.currentTarget.value)} />
+            </label>
+          </fieldset>
         ) : null}
-        {pollError ? (
-          <button type="button" onClick={() => { setPollError(""); setPollAttempt((value) => value + 1); }}>重新查询</button>
-        ) : null}
-        <button type="button" className="bench-run-start" disabled={busy || job?.status === "done"} onClick={() => void start()}>
-          开始实验
-        </button>
-      </div>
+        {submitError ? <p className="bench-run-error" role="alert">{submitError}</p> : null}
+        <div className="bench-run-actions">
+          <button type="button" onClick={() => dialogRef.current?.close()}>关闭</button>
+          {agents.length ? (
+            <button type="submit" className="bench-run-start" disabled={busy}>
+              {submitting ? "正在提交…" : "开始实验"}
+            </button>
+          ) : null}
+        </div>
+      </form>
     </dialog>
   );
 }

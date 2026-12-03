@@ -1,4 +1,3 @@
-import { QUICK_RUN_BENCHMARK } from "../api/benchmarkRuns";
 import { benchExperiments, benchmarkDisplayName, normKey, benchKey, CATS, CAPS, type Benchmark } from "../data/benchmarks";
 import type { AgentInfo, ExperimentSummary } from "../api/types";
 import { benchDefaultSelection } from "../utils/eval";
@@ -22,7 +21,8 @@ interface Props {
   benchmarks: Benchmark[];
   experiments: ExperimentSummary[];
   selectedKey: string | null;
-  onQuickRun: () => void;
+  runnableBenchmarks: ReadonlySet<string>;
+  onStartBenchmark: (key: string) => void;
   onSelect: (b: Benchmark, exp: ExperimentSummary, agent: AgentInfo | null) => void;
 }
 
@@ -32,7 +32,8 @@ function BenchGrid({
   years,
   experiments,
   selectedKey,
-  onQuickRun,
+  runnableBenchmarks,
+  onStartBenchmark,
   onSelect,
 }: {
   face: (typeof TREE_FACES)[number];
@@ -40,7 +41,8 @@ function BenchGrid({
   years: string[];
   experiments: ExperimentSummary[];
   selectedKey: string | null;
-  onQuickRun: Props["onQuickRun"];
+  runnableBenchmarks: Props["runnableBenchmarks"];
+  onStartBenchmark: Props["onStartBenchmark"];
   onSelect: Props["onSelect"];
 }) {
   return (
@@ -63,17 +65,17 @@ function BenchGrid({
                 {benchmarks.filter((b) => face.colOf(b) === ci && b.year === y).map((b) => {
                   const exps = benchExperiments(b, experiments);
                   const key = normKey(benchKey(b));
-                  const quickRun = benchKey(b) === QUICK_RUN_BENCHMARK;
+                  const runnable = runnableBenchmarks.has(benchKey(b));
                   return (
                     <button
                       key={key}
                       type="button"
-                      className={`bench-chip d-${b.diff}${exps.length ? " avail" : ""}${quickRun ? " run-ready" : ""}${selectedKey === key ? " sel" : ""}`}
+                      className={`bench-chip d-${b.diff}${exps.length ? " avail" : ""}${runnable ? " run-ready" : ""}${selectedKey === key ? " sel" : ""}`}
                       title={exps.length ? `${b.name} · ${exps.length} 次实验` : `${b.name} · 暂无结果`}
-                      disabled={!exps.length && !quickRun}
+                      disabled={!exps.length && !runnable}
                       onClick={() => {
-                        if (quickRun) {
-                          onQuickRun();
+                        if (runnable) {
+                          onStartBenchmark(benchKey(b));
                           return;
                         }
                         const sel = benchDefaultSelection(b, experiments);
@@ -81,7 +83,7 @@ function BenchGrid({
                       }}
                     >
                       <span className="bench-name">{benchmarkDisplayName(b)}</span>
-                      {quickRun && !exps.length ? <span className="bench-run-availability">可运行 · 暂无实验</span> : null}
+                      {runnable && !exps.length ? <span className="bench-run-availability">可运行 · 暂无实验</span> : null}
                       {b.date ? <span className="bench-date">{b.date}</span> : null}
                     </button>
                   );
@@ -99,7 +101,8 @@ function CubeScene({
   benchmarks,
   experiments,
   selectedKey,
-  onQuickRun,
+  runnableBenchmarks,
+  onStartBenchmark,
   onSelect,
 }: Props) {
   const [faceIdx, setFaceIdx] = useState(0);
@@ -132,7 +135,8 @@ function CubeScene({
             years={years}
             experiments={experiments}
             selectedKey={selectedKey}
-            onQuickRun={onQuickRun}
+            runnableBenchmarks={runnableBenchmarks}
+            onStartBenchmark={onStartBenchmark}
             onSelect={onSelect}
           />
         </div>
@@ -152,7 +156,8 @@ function CubeScene({
                 years={years}
                 experiments={experiments}
                 selectedKey={selectedKey}
-                onQuickRun={onQuickRun}
+                runnableBenchmarks={runnableBenchmarks}
+                onStartBenchmark={onStartBenchmark}
                 onSelect={onSelect}
               />
               </div>
@@ -164,7 +169,7 @@ function CubeScene({
   );
 }
 
-export function BenchmarkTree({ benchmarks, experiments, selectedKey, onQuickRun, onSelect }: Props) {
+export function BenchmarkTree({ benchmarks, experiments, selectedKey, runnableBenchmarks, onStartBenchmark, onSelect }: Props) {
   const linked = benchmarks.filter((b) => benchExperiments(b, experiments).length).map((b) => b.name);
 
   return (
@@ -179,7 +184,8 @@ export function BenchmarkTree({ benchmarks, experiments, selectedKey, onQuickRun
           benchmarks={benchmarks}
           experiments={experiments}
           selectedKey={selectedKey}
-          onQuickRun={onQuickRun}
+          runnableBenchmarks={runnableBenchmarks}
+          onStartBenchmark={onStartBenchmark}
           onSelect={onSelect}
         />
         <div className="bench-legend">

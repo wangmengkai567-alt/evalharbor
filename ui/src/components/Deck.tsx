@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { QUICK_RUN_BENCHMARK } from "../api/benchmarkRuns";
+import { isBenchmarkRunActive, type BenchmarkRun } from "../api/benchmarkRuns";
 import { getExperimentContext, getExperimentJson } from "../api/experiments";
 import type { AgentInfo, ExperimentContext, ExperimentRecord, ExperimentSummary } from "../api/types";
 import { benchmarksFromExperiments, benchExperiments, benchmarkDisplayName, benchKey, normKey } from "../data/benchmarks";
+import { useBenchmarkRuns } from "../hooks/useBenchmarkRuns";
 import { useDeck } from "../hooks/useDeck";
 import { defaultSelection } from "../utils/eval";
 import { applyModelPricing } from "../utils/pricing";
@@ -11,6 +12,7 @@ import {
   dbTestedAgentModelNamesForSelection,
 } from "../utils/dbIdentity";
 import { BenchmarkRunDialog } from "./BenchmarkRunDialog";
+import { BenchmarkRunList } from "./BenchmarkRunList";
 import { BenchmarkTree } from "./BenchmarkTree";
 import { DatasetWorkshop } from "./DatasetWorkshop";
 import { EvalPanel } from "./EvalPanel";
@@ -46,10 +48,13 @@ export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperi
   } | null>(null);
   const [toast, setToast] = useState("");
   const [activeSample, setActiveSample] = useState(0);
-  const [runOpen, setRunOpen] = useState(false);
+  const { options, optionsError, runs, runsError, track } = useBenchmarkRuns();
+  const runnableBenchmarks = useMemo(() => new Set(Object.keys(options)), [options]);
+  const [runDialog, setRunDialog] = useState<{ dataset: string; jobId?: string } | null>(null);
+  const [autoOpenJobId, setAutoOpenJobId] = useState<string | null>(null);
   const [requestedResult, setRequestedResult] = useState<{ id: string; panel: 1 | 2 } | null>(null);
-  const runBenchmark = benchmarks.find((benchmark) => benchKey(benchmark) === QUICK_RUN_BENCHMARK);
-  const runExperiments = runBenchmark ? benchExperiments(runBenchmark, benchmarkExperiments) : [];
+  const runBenchmark = benchmarks.find((benchmark) => benchKey(benchmark) === runDialog?.dataset);
+  const selectedJob = runs.find(({ id }) => id === runDialog?.jobId);
 
   const selectedExp = availableExperiments.find((exp) => exp.id === selectedId) ?? null;
   const selectedBench = benchmarks.find((b) => selectedId && b.experimentIds?.includes(selectedId)) ?? null;
@@ -91,16 +96,29 @@ export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperi
     [setPanel],
   );
 
-  const onNewRun = useCallback((id: string) => {
-    setRequestedResult({ id, panel: 2 });
+  const viewResult = useCallback((id: string, panel: 1 | 2) => {
+    setRequestedResult({ id, panel });
     onRefreshExperiments();
   }, [onRefreshExperiments]);
+
+  function onNewRun(run: BenchmarkRun) {
+    track(run);
+    setRunDialog({ dataset: run.dataset, jobId: run.id });
+    setAutoOpenJobId(run.id);
+  }
+
+  useEffect(() => {
+    const run = runs.find(({ id }) => id === autoOpenJobId);
+    if (!run || isBenchmarkRunActive(run)) return;
+    setAutoOpenJobId(null);
+    if (run.status === "done" && run.experiment_id) viewResult(run.experiment_id, 2);
+  }, [autoOpenJobId, runs, viewResult]);
 
   useEffect(() => {
     if (!requestedResult || !availableExperiments.some((experiment) => experiment.id === requestedResult.id)) return;
     selectExperiment(requestedResult.id, false);
     setPanel(requestedResult.panel);
-    setRunOpen(false);
+    setRunDialog(null);
     setRequestedResult(null);
   }, [availableExperiments, requestedResult, selectExperiment, setPanel]);
 
@@ -190,11 +208,18 @@ export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperi
 
       <main className="workspace-content">
         <section id="workspace-view-0" className="workspace-view" aria-label="任务" hidden={activePanel !== 0}>
+          <BenchmarkRunList
+            runs={runs}
+            benchmarks={benchmarks}
+            error={runsError || optionsError}
+            onOpen={(run) => setRunDialog({ dataset: run.dataset, jobId: run.id })}
+          />
           <BenchmarkTree
             benchmarks={benchmarks}
             experiments={benchmarkExperiments}
             selectedKey={selectedBench ? normKey(benchKey(selectedBench)) : null}
-            onQuickRun={() => setRunOpen(true)}
+            runnableBenchmarks={runnableBenchmarks}
+            onStartBenchmark={(dataset) => setRunDialog({ dataset })}
             onSelect={(_, exp) => selectExperiment(exp.id, true)}
           />
         </section>
@@ -226,18 +251,17 @@ export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperi
         </section>
       </main>
 
-      {runBenchmark ? (
+      {runDialog ? (
         <BenchmarkRunDialog
-          open={runOpen}
-          benchmarkName={benchmarkDisplayName(runBenchmark)}
-          experimentCount={runExperiments.length}
-          onClose={() => setRunOpen(false)}
-          onComplete={onNewRun}
-          onViewResult={(id = runExperiments[0]?.id) => {
-            if (!id) return;
-            setRequestedResult({ id, panel: 1 });
-            onRefreshExperiments();
-          }}
+          key={runDialog.dataset}
+          dataset={runDialog.dataset}
+          benchmarkName={runBenchmark ? benchmarkDisplayName(runBenchmark) : runDialog.dataset}
+          agents={options[runDialog.dataset] ?? []}
+          experiments={runBenchmark ? benchExperiments(runBenchmark, benchmarkExperiments) : []}
+          run={selectedJob}
+          onClose={() => setRunDialog(null)}
+          onSubmitted={onNewRun}
+          onViewResult={viewResult}
         />
       ) : null}
 

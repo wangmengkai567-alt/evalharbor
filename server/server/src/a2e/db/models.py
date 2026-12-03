@@ -647,6 +647,21 @@ class Base(DeclarativeBase):
     }
 
 
+class BenchmarkRunJob(Base):
+    __tablename__ = "benchmark_run_jobs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    request_fingerprint: Mapped[str] = mapped_column(String(64))
+    dataset: Mapped[str] = mapped_column(String)
+    agent: Mapped[str] = mapped_column(String)
+    n: Mapped[int | str] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String)
+    message: Mapped[str] = mapped_column(String)
+    experiment_id: Mapped[Optional[str]] = mapped_column(String)
+    lease_expires_at: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
 class HasId(Base):
     __abstract__ = True
     id: Mapped[int] = mapped_column(primary_key=True)

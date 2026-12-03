@@ -1,0 +1,104 @@
+"""AgentRunner for the AI knowledge base at kb.mywmk.website."""
+
+import json
+import os
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from ageneval.task.core import AgentRunner, TaskInput, TaskTrace, ToolCall
+
+API_BASE = "https://kb.mywmk.website/api"
+
+
+async def _read_rag_result(response: httpx.Response) -> dict[str, Any]:
+    data: list[str] = []
+    result = None
+    async for line in response.aiter_lines():
+        if line.startswith("data:"):
+            data.append(line[5:].lstrip())
+        elif not line and data:
+            payload = "\n".join(data)
+            data.clear()
+            if payload == "[DONE]":
+                if result is None:
+                    raise ValueError("知识库响应没有返回最终结果。")
+                return result
+            message = json.loads(payload)
+            if message["type"] == "error":
+                raise RuntimeError("知识库服务返回问答错误。")
+            if result is not None:
+                raise ValueError("知识库在最终结果后发送了额外事件。")
+            if message["type"] == "result":
+                result = message
+    raise ValueError("知识库问答连接在结束事件前断开。")
+
+
+@dataclass
+class KnowledgeBaseAgent(AgentRunner):
+    knowledge_base_ids: tuple[int, ...]
+    access_token: str
+    name: str = "kb.mywmk.website"
+
+    async def run(self, task: TaskInput) -> TaskTrace:
+        if set(task.initial_state) - {"rerank"} or task.initial_state.get("rerank", False) is not False:
+            raise ValueError("该站点评测只支持固定知识库状态与关闭 rerank。")
+        payload = {
+            "query": task.instruction,
+            "top_k": 8,
+            "knowledge_base_ids": list(self.knowledge_base_ids),
+            "allow_web": False,
+            "rerank": False,
+        }
+        first_base = self.knowledge_base_ids[0]
+        url = f"{API_BASE}/v1/knowledge/bases/{first_base}/rag/query/stream"
+        headers = {"Accept": "text/event-stream", "Authorization": f"Bearer {self.access_token}"}
+        async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=10)) as client:
+            async with client.stream("POST", url, json=payload, headers=headers) as response:
+                if response.status_code in (401, 403):
+                    raise PermissionError("知识库令牌无效，或账号没有该知识库的访问权限。")
+                response.raise_for_status()
+                result = await _read_rag_result(response)
+
+        succeeded = result["status"] == "completed"
+        sources = [
+            {"citation_id": source["citation_id"], "document": source["document_filename"]}
+            for source in result["sources"]
+            if source["source_type"] == "knowledge_base"
+        ]
+        return TaskTrace(
+            task_id=task.task_id,
+            agent_name=self.name,
+            status="ok" if succeeded else "error",
+            turns=1,
+            final_answer=result["answer"],
+            tool_calls=(
+                ToolCall(
+                    name="rag_query",
+                    arguments=payload,
+                    result={"run_id": result["run_id"], "sources": sources},
+                ),
+            ),
+            raw={
+                "final_state": {"rerank": False},
+                "agent_model": result["model"],
+                "evidence": sources,
+            },
+        )
+
+
+def build_agent() -> AgentRunner:
+    id_values = os.getenv("A2E_KB_IDS", "").split(",")
+    try:
+        knowledge_base_ids = tuple(int(item.strip()) for item in id_values if item.strip())
+    except ValueError as exc:
+        raise ValueError("A2E_KB_IDS 必须为逗号分隔的数字 ID。") from exc
+    access_token = os.getenv("A2E_KB_ACCESS_TOKEN", "").strip()
+    if not (knowledge_base_ids and access_token):
+        raise ValueError("请设置 A2E_KB_IDS 和 A2E_KB_ACCESS_TOKEN，以访问测试知识库。")
+    if any(value < 1 for value in knowledge_base_ids):
+        raise ValueError("A2E_KB_IDS 必须为正整数。")
+    if len(set(knowledge_base_ids)) != len(knowledge_base_ids):
+        raise ValueError("A2E_KB_IDS 中的知识库 ID 不能重复。")
+    return KnowledgeBaseAgent(knowledge_base_ids=knowledge_base_ids, access_token=access_token)

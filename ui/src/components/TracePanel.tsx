@@ -86,6 +86,17 @@ function SampleCard({
   const input = (rec.input ?? {}) as Record<string, unknown>;
   const status = String(out.status ?? (rec.error ? "error" : "ok"));
   const instruction = String(input.instruction ?? input.question ?? pretty(input));
+  const sourceRules = rec.metadata?.source_rules;
+  const reference = rec.reference_output;
+  const grade = out.grade_report;
+  const gradingDetails = Array.isArray(sourceRules) && typeof reference?.grading_criteria === "string"
+    ? [
+        `预期回答 · ${String(reference.expected_answer ?? "")}`,
+        `判分标准 · ${reference.grading_criteria}`,
+        ...sourceRules.map((rule: { id: number; text: string }) => `依据 ${rule.id} · ${rule.text}`),
+        grade && typeof grade === "object" && "explanation" in grade ? `判分结果 · ${String(grade.explanation)}` : "",
+      ].filter(Boolean).join("\n")
+    : null;
   const mainScore = benchmarkGradeScore(rec);
   const traceId = rec.trace_id;
   const projectName = rec.trace_project_name;
@@ -227,6 +238,10 @@ function SampleCard({
           <div className="sample-brief">
             <OriginalContent label="任务原文" text={instruction} />
             <OriginalContent label="回答原文" text={String(out.final_answer ?? "—")} />
+            {gradingDetails && <OriginalContent label="判分依据" text={gradingDetails} />}
+            {gradingDetails && Array.isArray(out.tool_call_records) && out.tool_call_records.length > 0 && (
+              <OriginalContent label="工具调用记录" text={pretty(out.tool_call_records)} />
+            )}
           </div>
           <div className="card trace-card">
             <div className="run-title section-title">

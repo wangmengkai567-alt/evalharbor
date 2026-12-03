@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-const PANELS = ["任务", "轨迹", "评估"] as const;
+const PANELS = ["任务", "轨迹", "评估", "生成测试集"] as const;
 
 export function useDeck() {
   const [activePanel, setPanel] = useState(0);

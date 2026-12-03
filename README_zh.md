@@ -198,6 +198,18 @@ cd task
 bash task/run_sandbox_experiment.sh <cached_instance_id>
 ```
 
+### 生成自己的测试集
+
+在评测工作区选择 **生成测试集**。填写 Agent 项目说明、工具和可核对的业务规则或参考事实。生成后可以逐条编辑、移除用例并保存。每次保存会创建一个具名数据集及其版本，可用同一版本比较多次实验。
+
+在服务端配置 `A2E_DATASET_GENERATOR_MODEL`、`OPENAI_API_BASE` 和 `OPENAI_API_KEY`。生成模型需要支持 Chat Completions 的 JSON 对象输出。自由回答需要另外配置一个支持工具调用的 `A2E_DATASET_JUDGE_MODEL`。固定答案、必调工具、禁调工具和预期状态由程序判分。
+
+在「已保存的测试集」中查看运行命令。用 `--agent` 指定一个已经安装在 task 环境的 Python `模块:工厂函数`。工厂函数返回 `AgentRunner`，每条用例单独创建一个实例。`TaskInput` 提供用户任务和初始状态，`TaskTrace` 提供实际回答和工具调用。需要校验状态时，适配器通过 `TaskTrace.raw["final_state"]` 返回最终状态。
+
+评测 `kb.mywmk.website` 时，可将 `--agent` 指定为 `kb_mywmk_agent:build_agent`。在本地配置 `A2E_KB_ACCESS_TOKEN` 和用逗号分隔的 `A2E_KB_IDS`。适配器会在同一次请求中查询所选知识库，并固定发送 `rerank: false` 与 `allow_web: false`。该站点的用例应根据已入库文档出题，初始状态填写 `{}` 或 `{"rerank": false}`。
+
+实验结束后，在「生成测试集」页点击对应的评测结果，查看执行轨迹、出题依据和评分。
+
 ## 3. 捕获轨迹
 
 实验运行时，**Monitor** 会自动打桩：LLM 调用、tool 调用及相关 span 以

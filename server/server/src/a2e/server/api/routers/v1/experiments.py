@@ -2,6 +2,7 @@ import json
 from datetime import datetime
 from random import getrandbits
 from typing import Any, Optional
+from urllib.parse import quote
 
 import pandas as pd
 import sqlalchemy as sa
@@ -886,6 +887,7 @@ async def get_experiment_json(
                 "repetition_number": run.repetition_number,
                 "input": revision.input,
                 "reference_output": revision.output,
+                "metadata": revision.metadata_,
                 "output": run.output["task_output"],
                 "error": run.error,
                 "latency_ms": run.latency_ms,
@@ -901,7 +903,7 @@ async def get_experiment_json(
 
         return Response(
             content=json.dumps(records, ensure_ascii=False, indent=2),
-            headers={"content-disposition": f'attachment; filename="{experiment.name}.json"'},
+            headers={"content-disposition": f"attachment; filename*=UTF-8''{quote(experiment.name, safe='')}.json"},
             media_type="application/json",
         )
 
@@ -979,7 +981,7 @@ async def get_experiment_csv(
         return Response(
             content=csv_content,
             headers={
-                "content-disposition": f'attachment; filename="{experiment.name}.csv"',
+                "content-disposition": f"attachment; filename*=UTF-8''{quote(experiment.name, safe='')}.csv",
                 "content-type": "text/csv",
             },
         )

@@ -10,6 +10,7 @@ import {
   dbTestedAgentModelNamesForSelection,
 } from "../utils/dbIdentity";
 import { BenchmarkTree } from "./BenchmarkTree";
+import { DatasetWorkshop } from "./DatasetWorkshop";
 import { EvalPanel } from "./EvalPanel";
 import { TraceControls } from "./TraceControls";
 import { TracePanel } from "./TracePanel";
@@ -27,7 +28,12 @@ function runCount(experiment: ExperimentSummary) {
 export function Deck({ experiments, initialExperimentId, onBack }: Props) {
   const { activePanel, setPanel, panels } = useDeck();
   const availableExperiments = useMemo(() => experiments.filter((exp) => runCount(exp) > 0), [experiments]);
-  const benchmarks = useMemo(() => benchmarksFromExperiments(availableExperiments), [availableExperiments]);
+  const benchmarkExperiments = useMemo(
+    () => availableExperiments.filter((exp) => exp.metadata?.dataset_source !== "generated"),
+    [availableExperiments],
+  );
+  const generatedExperiments = availableExperiments.filter((exp) => exp.metadata?.dataset_source === "generated");
+  const benchmarks = useMemo(() => benchmarksFromExperiments(benchmarkExperiments), [benchmarkExperiments]);
   const [selection, setSelection] = useState<{ experimentId: string } | null>(null);
   const selectedId = selection?.experimentId ?? null;
   const [result, setResult] = useState<{
@@ -166,7 +172,7 @@ export function Deck({ experiments, initialExperimentId, onBack }: Props) {
         <section id="workspace-view-0" className="workspace-view" aria-label="任务" hidden={activePanel !== 0}>
           <BenchmarkTree
             benchmarks={benchmarks}
-            experiments={availableExperiments}
+            experiments={benchmarkExperiments}
             selectedKey={selectedBench ? normKey(benchKey(selectedBench)) : null}
             onSelect={(_, exp) => selectExperiment(exp.id, true)}
           />
@@ -188,6 +194,13 @@ export function Deck({ experiments, initialExperimentId, onBack }: Props) {
             experimentDatasetName={selectedExp?.dataset_name}
             projectName={selectedExp?.project_name}
             testedAgentModel={testedAgentModels.join("、")}
+          />
+        </section>
+        <section id="workspace-view-3" className="workspace-view" aria-label="生成测试集" hidden={activePanel !== 3}>
+          <DatasetWorkshop
+            active={activePanel === 3}
+            experiments={generatedExperiments}
+            onExperimentSelect={(id) => selectExperiment(id, true)}
           />
         </section>
       </main>

@@ -10,6 +10,7 @@ from .documents import router as documents_router
 from .experiment_evaluations import router as experiment_evaluations_router
 from .experiment_runs import router as experiment_runs_router
 from .experiments import router as experiments_router
+from .generated_datasets import router as generated_datasets_router
 from .projects import router as projects_router
 from .prompts import router as prompts_router
 from .secrets import router as secrets_router
@@ -78,6 +79,7 @@ def create_v1_router(authentication_enabled: bool) -> APIRouter:
     router.include_router(annotation_configs_router)
     router.include_router(annotations_router)
     router.include_router(datasets_router)
+    router.include_router(generated_datasets_router)
     router.include_router(experiments_router)
     router.include_router(experiment_runs_router)
     router.include_router(experiment_evaluations_router)

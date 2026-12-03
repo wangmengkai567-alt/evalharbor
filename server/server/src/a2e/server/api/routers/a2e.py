@@ -1,61 +1,24 @@
-"""A2E — Agent Evaluation Platform UI-trigger routes.
-
-Endpoints exposed to the browser:
-
-* ``GET  /v1/a2e/registry``     — list available datasets, agents, and graders
-* ``POST /v1/a2e/run-experiment`` — launch an A2E experiment in a background
-  worker; returns immediately with a job id + experiment id.
-* ``GET  /v1/a2e/jobs/{job_id}`` — poll job status
-* ``GET  /a2e/run``             — self-contained HTML form (no React build
-  required) that drives the two endpoints above; useful as an MVP page.
-
-The handlers import ``ageneval.task.runners`` lazily so that this router
-file can ship inside A2E without making A2E's task layer a hard dep.
-"""
+"""Routes for submitting and tracking running experiments from the A²E UI."""
 
 from __future__ import annotations
 
-import asyncio
+import json
 import logging
 import os
+import shutil
+import subprocess
+import tempfile
 import threading
 import uuid
-from typing import Any, Dict, Optional, Union
+from pathlib import Path
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, PositiveInt
 
 logger = logging.getLogger(__name__)
 
-
-def _autoload_aep_env() -> None:
-    """Load ``A2E/.env`` into ``os.environ`` so UI-triggered experiments have
-    LLM credentials (``OPENAI_API_KEY`` / ``OPENAI_API_BASE`` / ``A2E_MODEL`` /
-    ``ANTHROPIC_*``) even when ``a2e serve`` was started from a shell that
-    never sourced the env file. Shell-exported variables win (``setdefault``).
-    """
-    from pathlib import Path
-
-    for parent in Path(__file__).resolve().parents:
-        # A2E repo root is the only ancestor with both a pyproject.toml and a
-        # uv.lock; load the .env that sits beside them, if present.
-        if (parent / "pyproject.toml").is_file() and (parent / "uv.lock").is_file():
-            env_file = parent / ".env"
-            if env_file.is_file():
-                for raw in env_file.read_text(encoding="utf-8").splitlines():
-                    line = raw.strip()
-                    if not line or line.startswith("#") or "=" not in line:
-                        continue
-                    key, _, value = line.partition("=")
-                    os.environ.setdefault(
-                        key.strip(), value.strip().strip('"').strip("'")
-                    )
-                logger.info("A2E: loaded credentials from %s", env_file)
-            return
-
-
-_autoload_aep_env()
 
 a2e_router = APIRouter(prefix="/v1/a2e", tags=["A2E"])
 
@@ -86,10 +49,7 @@ def _set_job(job_id: str, **patch: Any) -> None:
 class RunRequest(BaseModel):
     dataset: str
     agent: str
-    # Accept either a positive integer (e.g. 1, 50) or the literal "all" to
-    # let the loader decide based on dataset size. The worker normalizes
-    # "all" → None before invoking the loader.
-    n: Union[int, str] = 1
+    n: PositiveInt | Literal["all"] = 1
     domain: Optional[str] = None
     model: Optional[str] = None
     api_base: Optional[str] = None
@@ -107,41 +67,24 @@ class RunResponse(BaseModel):
 
 @a2e_router.get("/registry")
 def get_registry() -> JSONResponse:
-    """Return every dataset, agent, and benchmark-owned grader known to A2E."""
+    """Read the registry from the same environment that runs the experiments."""
     try:
-        from ageneval.task.runners import list_registries  # type: ignore
-    except ImportError as exc:
-        raise HTTPException(status_code=503, detail=f"评测组件尚未安装。{exc}")
-    return JSONResponse(list_registries())
+        completed = _run_task_command("--list", timeout=45)
+        if completed.returncode:
+            raise HTTPException(status_code=503, detail=_runner_error(completed.stderr))
+        return JSONResponse(json.loads(completed.stdout))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(status_code=503, detail="读取评测选项超时。") from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="无法读取 task 环境中的评测选项。") from exc
 
 
 @a2e_router.post("/run-experiment")
 def run_experiment(req: RunRequest, background: BackgroundTasks) -> RunResponse:
-    """Kick off an experiment in a background thread and return immediately."""
-    try:
-        from ageneval.task.runners import (  # type: ignore
-            AGENTS,
-            DATASETS,
-            grader_for_dataset,
-        )
-    except ImportError as exc:
-        raise HTTPException(status_code=503, detail=f"评测组件尚未安装。{exc}")
-
-    if req.dataset not in DATASETS:
-        raise HTTPException(status_code=400, detail=f"未注册数据集 {req.dataset}")
-    if req.agent not in AGENTS:
-        raise HTTPException(status_code=400, detail=f"未注册智能体框架 {req.agent}")
-    grader_spec = grader_for_dataset(req.dataset)
-
-    job_id = _new_job(
-        {
-            "dataset": req.dataset,
-            "agent": req.agent,
-            "grader": grader_spec.id,
-            "n": req.n,
-        }
-    )
-    background.add_task(_run_experiment_worker, job_id, req.model_dump())
+    job_id = _new_job({"dataset": req.dataset, "agent": req.agent, "n": req.n})
+    background.add_task(_run_experiment_worker, job_id, req)
     return RunResponse(job_id=job_id, status="pending", detail="实验已提交")
 
 
@@ -474,7 +417,7 @@ async function startRun() {
     domain: $("domain").value || null, model: $("model").value || null,
     api_base: $("api_base").value || null, api_key: $("api_key").value || null,
   };
-  $("log").innerHTML = "<span class=\\"ts\\">→</span> POST /v1/a2e/run-experiment\\n" + JSON.stringify(payload, null, 2);
+  $("log").innerHTML = "<span class=\\"ts\\">→</span> POST /v1/a2e/run-experiment\\n" + JSON.stringify({ dataset: payload.dataset, agent: payload.agent, n: payload.n }, null, 2);
   $("run").disabled = true;
   $("result-links").style.display = "none";
   setStatus("pending");
@@ -551,243 +494,92 @@ def a2e_html_page() -> HTMLResponse:
 # ─── background worker ────────────────────────────────────────────────────────
 
 
-def _run_experiment_worker(job_id: str, payload: Dict[str, Any]) -> None:
-    """Runs the experiment to completion inside a worker thread."""
-    from ageneval.task.core import (  # type: ignore
-        SandboxScoringRunner,
-        TaskInput,
-        platform_evaluator,
-        setup_instrumentation,
+def _run_task_command(
+    *args: str, overrides: dict[str, str] | None = None, timeout: int | None = None
+) -> subprocess.CompletedProcess[str]:
+    uv = shutil.which(os.environ.get("UV", "uv"))
+    if uv is None:
+        raise RuntimeError("找不到 uv，请确认启动 A²E 的环境可以执行 uv。")
+
+    script = Path("task/examples/run_experiment.py")
+    root = next(
+        (parent for parent in Path(__file__).resolve().parents if (parent / script).is_file()),
+        None,
     )
-    from ageneval.task.runners import (  # type: ignore
-        AGENTS,
-        DATASETS,
-        apply_run_settings,
-        framework_for_agent,
-        grader_for_dataset,
-        resolve_run_settings,
-        wrap_agent_for_dataset,
+    if root is None:
+        raise RuntimeError("找不到实验运行器，请从 A²E 仓库启动服务。")
+
+    command = [uv, "run", "--project", "task", "--frozen", "--no-sync"]
+    if (root / ".env").is_file():
+        command.extend(["--env-file", ".env"])
+    command.extend(["python", str(script), *args])
+    return subprocess.run(
+        command,
+        cwd=root,
+        env={**os.environ, "PYTHONUTF8": "1", **(overrides or {})},
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        check=False,
     )
 
+
+def _runner_error(output: str) -> str:
+    diagnostic = output.lower()
+    if "failed to spawn" in diagnostic or "modulenotfounderror" in diagnostic:
+        return "评测环境缺少依赖，请在仓库根目录执行 uv sync --project task --frozen --all-packages。"
+    if "unknown dataset" in diagnostic or "unknown agent" in diagnostic:
+        return "评测环境中没有注册所选的基准测试或智能体框架。"
+    if "huggingface" in diagnostic:
+        return "无法加载基准数据，请检查 Hugging Face 的连接或本地数据缓存。"
+    if any(hint in diagnostic for hint in ("authenticationerror", "error code: 401", "status code: 401", "api_key client option")):
+        return "模型接口认证失败，请检查服务端的模型密钥和接口地址。"
+    return "评测运行器执行失败，请查看 A²E 的服务日志。"
+
+
+def _run_experiment_worker(job_id: str, req: RunRequest) -> None:
+    _set_job(job_id, status="running", message="正在加载基准、运行智能体并计算评分。")
     try:
-        # Preflight: catch obvious agent × env mismatches early.
-        if payload["agent"] == "claude-sdk" and not os.environ.get("ANTHROPIC_API_KEY"):
+        with tempfile.TemporaryDirectory(prefix="a2e-run-") as work:
+            result_file = Path(work) / "result.json"
+            args = [
+                f"--dataset={req.dataset}",
+                f"--agent={req.agent}",
+                f"--n={req.n}",
+                f"--result-file={result_file}",
+            ]
+            if req.domain:
+                args.append(f"--domain={req.domain}")
+            if req.model:
+                args.append(f"--model={req.model}")
+            overrides = {}
+            if req.api_base:
+                overrides["OPENAI_API_BASE"] = req.api_base
+            if req.api_key:
+                overrides["OPENAI_API_KEY"] = req.api_key
+
+            completed = _run_task_command(*args, overrides=overrides)
+            if completed.returncode:
+                logger.warning("Experiment job %s exited with code %s", job_id, completed.returncode)
+                _set_job(job_id, status="error", message=_runner_error(completed.stderr))
+                return
+            result = json.loads(result_file.read_text(encoding="utf-8"))
+
+        experiment_id = result["experiment_id"]
+        experiment_url = f"/?experimentId={experiment_id}"
+        if result["error"]:
             _set_job(
-                job_id,
-                status="error",
-                message=(
-                    "claude-sdk 需要在 A2E 服务上设置 ANTHROPIC_API_KEY，并确保 PATH 中有 claude 命令。"
-                    "使用兼容 OpenAI 的接口时，请选择 langgraph。"
-                ),
+                job_id, status="error", message=result["error"],
+                experiment_id=experiment_id, experiment_url=experiment_url,
             )
             return
-
-        _set_job(job_id, status="running", message="正在配置轨迹采集")
-
-        framework = framework_for_agent(payload["agent"])
-        provider = setup_instrumentation(
-            project_name=f"a2e-{payload['dataset']}-{payload['agent']}",
-            framework=framework,
-        )
-
-        # Load dataset + binding
-        ds_entry = DATASETS[payload["dataset"]]
-        grader_spec = grader_for_dataset(payload["dataset"])
-        run_settings = resolve_run_settings(ds_entry)
-        apply_run_settings(run_settings)
-        # Normalize n: accept int, "all", or numeric strings; "all" → None
-        # (let the loader return its full default split).
-        _raw_n = payload.get("n", 1)
-        if isinstance(_raw_n, str):
-            _raw_n_stripped = _raw_n.strip().lower()
-            n_value: Optional[int]
-            if _raw_n_stripped in ("all", "*", ""):
-                n_value = None
-            else:
-                try:
-                    n_value = int(_raw_n_stripped)
-                except ValueError:
-                    n_value = 1
-        else:
-            n_value = int(_raw_n) if _raw_n is not None else None
-        load_kwargs: Dict[str, Any] = {"n": n_value}
-        bind_kwargs: Dict[str, Any] = {}
-        if payload["dataset"] in (
-            "tau-bench",
-            "tau2",
-            "tau3",
-            "tau3bench",
-            "tau3-bench",
-        ):
-            domain = payload.get("domain") or "retail"
-            load_kwargs["domain"] = domain
-            bind_kwargs["domain"] = domain
-        dataset = ds_entry["load"](**load_kwargs)
-        binding = ds_entry["bind"](**bind_kwargs)
-        _set_job(job_id, message=f"已加载数据集 {dataset.name}，共 {len(dataset)} 项任务")
-
-        # Build agent with env override for API base/key
-        agent_kwargs: Dict[str, Any] = {"binding": binding}
-        if payload.get("model"):
-            agent_kwargs["model"] = payload["model"]
-        for env_key, override in [("OPENAI_API_BASE", "api_base"), ("OPENAI_API_KEY", "api_key")]:
-            if payload.get(override):
-                os.environ[env_key] = payload[override]
-                agent_kwargs[override] = payload[override]
-        for key, value in (ds_entry.get("agent_overrides") or {}).items():
-            agent_kwargs.setdefault(key, value)
-        agent_kwargs.setdefault("max_turns", run_settings["max_turns"])
-        agent_kwargs.setdefault("max_steps", run_settings["max_turns"])
-        agent = AGENTS[payload["agent"]]["build"](**agent_kwargs)
-        runner: Any = wrap_agent_for_dataset(payload["dataset"], agent)
-        is_sandbox = ds_entry.get("kind") == "sandbox"
-        if is_sandbox:
-            runner = SandboxScoringRunner(
-                inner=agent,
-                grader=grader_spec,
-                setup_fn=ds_entry.get("setup"),
-            )
-        _set_job(job_id, message=f"智能体 {agent.name} 已就绪")
-
-        # Upload dataset to a2e
-        from a2e.client import Client  # type: ignore
-
-        client = Client()
-        # Include the task count in the A2E dataset name so a different N
-        # produces a distinct dataset instead of silently reusing an older,
-        # smaller one (which would cap runCount below the requested N).
-        ds_name = f"a2e-{dataset.name}-n{len(dataset)}"
-        examples = [
-            {
-                "input": {"instruction": t.instruction, "initial_state": dict(t.initial_state)},
-                "output": {
-                    "expected_outputs": list(t.expected_outputs),
-                    "expected_actions": list(t.expected_actions),
-                },
-                "metadata": {
-                    "task_id": t.task_id,
-                    **dict(t.metadata),
-                    "_expected_outputs": list(t.expected_outputs),
-                    "_expected_actions": list(t.expected_actions),
-                    **({"sandbox": dict(t.sandbox)} if t.sandbox is not None else {}),
-                },
-            }
-            for t in dataset.tasks
-        ]
-        try:
-            a2e_dataset = client.datasets.create_dataset(
-                name=ds_name,
-                examples=examples,
-                dataset_description=f"A2E via UI: {dataset.name}",
-            )
-        except Exception:
-            a2e_dataset = client.datasets.get_dataset(dataset=ds_name)
-        _set_job(job_id, message=f"A2E 数据集 {ds_name} 已就绪")
-
-        # Sandbox graders run inline while their environment is alive; posthoc
-        # graders run through the platform adapter after this task returns.
-        def task_fn(input: dict, metadata: dict) -> dict:
-            t = TaskInput(
-                task_id=metadata.get("task_id", "?"),
-                instruction=input.get("instruction", ""),
-                initial_state=input.get("initial_state", {}),
-                expected_actions=metadata.get("_expected_actions") or [],
-                expected_outputs=metadata.get("_expected_outputs") or [],
-                metadata=metadata,
-                sandbox=metadata.get("sandbox"),
-            )
-            trace = asyncio.run(runner.run(t))
-            output = {
-                "final_answer": trace.final_answer or "",
-                "tool_calls": [tc.name for tc in trace.tool_calls],
-                "tool_call_records": [
-                    {
-                        "name": tc.name,
-                        "arguments": dict(tc.arguments),
-                        "result": tc.result,
-                        "error": tc.error,
-                    }
-                    for tc in trace.tool_calls
-                ],
-                "status": trace.status,
-                "turns": trace.turns,
-                "trace_id": trace.trace_id,
-                "error": trace.error,
-            }
-            grade_report = dict(trace.raw).get("grade_report")
-            if isinstance(grade_report, dict):
-                output["grade_report"] = grade_report
-            return output
-
-        from a2e.client.experiments import run_experiment as a2e_run_experiment  # type: ignore
-
-        grader_runtime = None
-        if grader_spec.factory is not None:
-            from a2e.evals.llm import LLM
-
-            use_anthropic = payload["agent"] == "claude-sdk"
-            grader_kwargs: Dict[str, Any] = {
-                "provider": "anthropic" if use_anthropic else "openai",
-                "model": payload.get("model")
-                or os.environ.get("A2E_GRADER_MODEL")
-                or ("claude-sonnet-4-5" if use_anthropic else "gpt-4o-mini"),
-                "api_key": payload.get("api_key")
-                or os.environ.get(
-                    "ANTHROPIC_API_KEY" if use_anthropic else "OPENAI_API_KEY",
-                    "",
-                ),
-            }
-            if payload.get("api_base"):
-                grader_kwargs["base_url"] = payload["api_base"]
-            grader_runtime = LLM(**grader_kwargs)
-
-        _set_job(job_id, message="正在运行实验…")
-        ran = a2e_run_experiment(
-            dataset=a2e_dataset,
-            task=task_fn,
-            # Compatibility bridge for the existing a2e-client annotation API;
-            # grader selection and score semantics remain benchmark-owned.
-            evaluators=[platform_evaluator(grader_spec, grader_runtime)],
-            experiment_name=f"{payload['dataset']}-{payload['agent']}",
-        )
-        # ``RanExperiment`` is a TypedDict — read the keys directly so we
-        # produce a deep-link to the experiment-compare page.
-        exp_id = (ran.get("experiment_id") if isinstance(ran, dict) else None) or ""
-        ds_id = (
-            (ran.get("dataset_id") if isinstance(ran, dict) else None)
-            or getattr(a2e_dataset, "id", None)
-            or ""
-        )
-        if ds_id and exp_id:
-            url = f"/datasets/{ds_id}/compare?experimentId={exp_id}"
-        elif ds_id:
-            url = f"/datasets/{ds_id}/experiments"
-        else:
-            url = "/experiments"
-
-        provider.force_flush(timeout_millis=5000)
         _set_job(
-            job_id,
-            status="done",
-            message=f"实验已完成，结果页面 {url}",
-            experiment_url=url,
+            job_id, status="done", message="实验已完成。",
+            experiment_id=experiment_id, experiment_url=experiment_url,
         )
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("A2E run-experiment worker failed")
-        raw = f"{type(exc).__name__}: {exc}"
-        hint = ""
-        if "ProcessError" in raw or "claude-agent-sdk" in raw or "Command failed" in raw:
-            hint = (
-                "无法启动 Claude Code CLI。请确认已安装 claude 命令，并为 A2E 服务设置 ANTHROPIC_API_KEY。"
-                "使用兼容 OpenAI 的接口时，请选择 langgraph。"
-            )
-        elif "datasets" in raw and "huggingface" in raw.lower():
-            hint = (
-                "无法从 Hugging Face 下载数据集。请检查 huggingface.co 的连接，"
-                "或用 huggingface-cli download <id> 提前下载。"
-            )
-        elif "openai" in raw.lower() and ("api_key" in raw.lower() or "auth" in raw.lower()):
-            hint = (
-                "模型接口认证失败。请确认 OPENAI_API_KEY 有效，且可访问 OPENAI_API_BASE 指定的地址。"
-            )
-        _set_job(job_id, status="error", message=(raw + ("\n" + hint if hint else ""))[:1200])
+    except RuntimeError as exc:
+        _set_job(job_id, status="error", message=str(exc))
+    except (OSError, ValueError, KeyError):
+        logger.exception("Could not load results for experiment job %s", job_id)
+        _set_job(job_id, status="error", message="无法读取评测运行器返回的实验结果。")

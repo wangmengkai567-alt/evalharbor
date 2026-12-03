@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { QUICK_RUN_BENCHMARK } from "../api/benchmarkRuns";
 import { getExperimentContext, getExperimentJson } from "../api/experiments";
 import type { AgentInfo, ExperimentContext, ExperimentRecord, ExperimentSummary } from "../api/types";
 import { benchmarksFromExperiments, benchExperiments, benchmarkDisplayName, benchKey, normKey } from "../data/benchmarks";
@@ -9,6 +10,7 @@ import {
   dbAgentFromExperiment,
   dbTestedAgentModelNamesForSelection,
 } from "../utils/dbIdentity";
+import { BenchmarkRunDialog } from "./BenchmarkRunDialog";
 import { BenchmarkTree } from "./BenchmarkTree";
 import { DatasetWorkshop } from "./DatasetWorkshop";
 import { EvalPanel } from "./EvalPanel";
@@ -19,13 +21,14 @@ interface Props {
   experiments: ExperimentSummary[];
   initialExperimentId: string | null;
   onBack: () => void;
+  onRefreshExperiments: () => void;
 }
 
 function runCount(experiment: ExperimentSummary) {
   return (experiment.successful_run_count ?? 0) + (experiment.failed_run_count ?? 0);
 }
 
-export function Deck({ experiments, initialExperimentId, onBack }: Props) {
+export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperiments }: Props) {
   const { activePanel, setPanel, panels } = useDeck();
   const availableExperiments = useMemo(() => experiments.filter((exp) => runCount(exp) > 0), [experiments]);
   const benchmarkExperiments = useMemo(
@@ -43,6 +46,10 @@ export function Deck({ experiments, initialExperimentId, onBack }: Props) {
   } | null>(null);
   const [toast, setToast] = useState("");
   const [activeSample, setActiveSample] = useState(0);
+  const [runOpen, setRunOpen] = useState(false);
+  const [requestedResult, setRequestedResult] = useState<{ id: string; panel: 1 | 2 } | null>(null);
+  const runBenchmark = benchmarks.find((benchmark) => benchKey(benchmark) === QUICK_RUN_BENCHMARK);
+  const runExperiments = runBenchmark ? benchExperiments(runBenchmark, benchmarkExperiments) : [];
 
   const selectedExp = availableExperiments.find((exp) => exp.id === selectedId) ?? null;
   const selectedBench = benchmarks.find((b) => selectedId && b.experimentIds?.includes(selectedId)) ?? null;
@@ -83,6 +90,19 @@ export function Deck({ experiments, initialExperimentId, onBack }: Props) {
     },
     [setPanel],
   );
+
+  const onNewRun = useCallback((id: string) => {
+    setRequestedResult({ id, panel: 2 });
+    onRefreshExperiments();
+  }, [onRefreshExperiments]);
+
+  useEffect(() => {
+    if (!requestedResult || !availableExperiments.some((experiment) => experiment.id === requestedResult.id)) return;
+    selectExperiment(requestedResult.id, false);
+    setPanel(requestedResult.panel);
+    setRunOpen(false);
+    setRequestedResult(null);
+  }, [availableExperiments, requestedResult, selectExperiment, setPanel]);
 
   useEffect(() => {
     if (selectedId) return;
@@ -174,6 +194,7 @@ export function Deck({ experiments, initialExperimentId, onBack }: Props) {
             benchmarks={benchmarks}
             experiments={benchmarkExperiments}
             selectedKey={selectedBench ? normKey(benchKey(selectedBench)) : null}
+            onQuickRun={() => setRunOpen(true)}
             onSelect={(_, exp) => selectExperiment(exp.id, true)}
           />
         </section>
@@ -204,6 +225,21 @@ export function Deck({ experiments, initialExperimentId, onBack }: Props) {
           />
         </section>
       </main>
+
+      {runBenchmark ? (
+        <BenchmarkRunDialog
+          open={runOpen}
+          benchmarkName={benchmarkDisplayName(runBenchmark)}
+          experimentCount={runExperiments.length}
+          onClose={() => setRunOpen(false)}
+          onComplete={onNewRun}
+          onViewResult={(id = runExperiments[0]?.id) => {
+            if (!id) return;
+            setRequestedResult({ id, panel: 1 });
+            onRefreshExperiments();
+          }}
+        />
+      ) : null}
 
       <div className={`toast${toast ? " show" : ""}`} role="status">{toast}</div>
     </div>

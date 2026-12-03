@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { listExperiments } from "./api/experiments";
 import type { ExperimentSummary } from "./api/types";
 import { Deck } from "./components/Deck";
@@ -193,6 +193,7 @@ export default function App() {
   const [experiments, setExperiments] = useState<ExperimentSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshAttempt, setRefreshAttempt] = useState(0);
+  const refreshExperiments = useCallback(() => setRefreshAttempt((value) => value + 1), []);
 
   useEffect(() => {
     if (view !== "workspace") return;
@@ -340,6 +341,7 @@ export default function App() {
       experiments={experiments}
       initialExperimentId={initialExperimentId}
       onBack={() => setView("home")}
+      onRefreshExperiments={refreshExperiments}
     />
   );
 }

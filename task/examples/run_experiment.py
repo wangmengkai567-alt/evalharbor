@@ -212,13 +212,10 @@ def main() -> int:
     parser.add_argument("--agent", default="agno", help=f"one of {sorted(AGENTS)}")
     parser.add_argument(
         "--n",
-        type=int,
-        default=DEFAULT_SAMPLE_SIZE,
-        help=(
-            f"number of cases to sample (default: {DEFAULT_SAMPLE_SIZE}); "
-            "fails if the dataset has fewer candidates"
-        ),
+        default=str(DEFAULT_SAMPLE_SIZE),
+        help=f"number of cases to sample, or all (default: {DEFAULT_SAMPLE_SIZE})",
     )
+    parser.add_argument("--result-file", type=Path, help="write the experiment result as JSON")
     parser.add_argument(
         "--sample-seed",
         type=int,
@@ -314,8 +311,14 @@ def main() -> int:
         parser.error(f"unknown dataset: {args.dataset}. Available: {sorted(DATASETS)}")
     if args.agent not in AGENTS:
         parser.error(f"unknown agent: {args.agent}. Available: {sorted(AGENTS)}")
-    if args.n <= 0:
-        parser.error("--n must be a positive integer")
+    sample_size = None
+    if args.n != "all":
+        try:
+            sample_size = int(args.n)
+        except ValueError:
+            parser.error("--n must be a positive integer or all")
+        if sample_size <= 0:
+            parser.error("--n must be a positive integer or all")
     if args.concurrency <= 0:
         parser.error("--concurrency must be a positive integer")
     if args.timeout is not None and args.timeout <= 0:
@@ -380,7 +383,7 @@ def main() -> int:
     # set. Passing n=None then randomly sampling (as we do for HF QA) would
     # pick an uncached image and docker pull through a dead proxy.
     if ds_entry.get("kind") == "sandbox":
-        load_kwargs["n"] = args.n
+        load_kwargs["n"] = sample_size
     if args.exclude_category:
         if args.dataset != "terminal-bench-2.1":
             parser.error("--exclude-category is currently supported only by terminal-bench-2.1")
@@ -392,7 +395,7 @@ def main() -> int:
     dataset = ds_entry["load"](**load_kwargs)
     dataset, selection = sample_dataset(
         dataset,
-        n=args.n,
+        n=sample_size,
         seed=args.sample_seed,
     )
     binding = ds_entry["bind"](**bind_kwargs)
@@ -603,6 +606,25 @@ def main() -> int:
     print(f"  benchmark grader: {grader_spec.id}")
 
     provider.force_flush(timeout_millis=8000)
+    if args.result_file:
+        completed = any(
+            not run.get("error")
+            and isinstance(run["output"], dict)
+            and run["output"].get("status") == "ok"
+            for run in ran["task_runs"]
+        )
+        error = None
+        if not completed:
+            error = "没有样本成功作答。请检查服务端模型配置，并在轨迹中查看样本错误。"
+        elif not any(
+            isinstance(score.result, dict) and score.result.get("score") is not None
+            for score in ran["evaluation_runs"]
+        ):
+            error = "实验已执行，但基准评分未成功写入。"
+        args.result_file.write_text(
+            json.dumps({"experiment_id": ran["experiment_id"], "error": error}, ensure_ascii=False),
+            encoding="utf-8",
+        )
     if model_runtime is not None:
         model_runtime.close()
     return 0

@@ -6,6 +6,7 @@ export type BenchmarkRunStatus = "pending" | "running" | "done" | "error" | "int
 export interface BenchmarkRun {
   id: string;
   dataset: string;
+  version_id: string | null;
   agent: string;
   n: number | "all";
   created_at: string;
@@ -14,10 +15,13 @@ export interface BenchmarkRun {
   experiment_id: string | null;
 }
 
-export interface BenchmarkRunRequest {
-  dataset: string;
-  agent: string;
-  n: number;
+export type BenchmarkRunRequest =
+  | { dataset: string; agent: string; n: number }
+  | { dataset: string; agent: string; n: "all"; version_id: string };
+
+export interface RunAgentOption {
+  id: string;
+  label: string;
 }
 
 export const benchmarkRunStatusLabels: Record<BenchmarkRunStatus, string> = {
@@ -34,6 +38,10 @@ export function isBenchmarkRunActive(run: BenchmarkRun): boolean {
 
 export function getBenchmarkRunOptions(signal: AbortSignal): Promise<BenchmarkRunOptions> {
   return fetchJSON("/v1/a2e/run-options", { signal });
+}
+
+export function listGeneratedAdapters(signal: AbortSignal): Promise<RunAgentOption[]> {
+  return fetchJSON("/v1/a2e/generated-adapters", { signal });
 }
 
 export async function listBenchmarkRuns(signal: AbortSignal): Promise<BenchmarkRun[]> {

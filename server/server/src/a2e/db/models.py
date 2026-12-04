@@ -653,6 +653,7 @@ class BenchmarkRunJob(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     request_fingerprint: Mapped[str] = mapped_column(String(64))
     dataset: Mapped[str] = mapped_column(String)
+    dataset_version_id: Mapped[Optional[str]] = mapped_column(String)
     agent: Mapped[str] = mapped_column(String)
     n: Mapped[int | str] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String)

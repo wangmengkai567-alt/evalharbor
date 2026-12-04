@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from importlib import import_module
+from pathlib import Path
 from typing import Any
 
 from a2e.client import AsyncClient
@@ -161,15 +162,37 @@ async def _run(args: argparse.Namespace) -> None:
         experiment_metadata={
             "dataset_source": "generated",
             "experiment_label": experiment_name,
-            "agent": project_name,
-            "agent_entrypoint": args.agent,
+            "agent": args.adapter_label or project_name,
+            **({"agent_adapter_id": args.adapter_id} if args.adapter_id else {}),
             **({"judge_model": judge.model} if judge is not None else {}),
         },
         concurrency=1,
         timeout=120,
         retries=0,
     )
-    if not any(run.get("output") is not None for run in experiment["task_runs"]):
+    has_outputs = any(run.get("output") is not None for run in experiment["task_runs"])
+    if args.result_file:
+        has_score = any(
+            isinstance(score.result, dict) and score.result.get("score") is not None
+            for score in experiment["evaluation_runs"]
+        )
+        error = None
+        if not has_outputs:
+            error = "智能体未返回可评测的回答，请查看轨迹中的样本错误。"
+        elif not has_score:
+            error = "实验已执行，但没有生成评分，请查看轨迹和评分说明。"
+        args.result_file.write_text(
+            json.dumps(
+                {
+                    "experiment_id": experiment["experiment_id"],
+                    "dataset_version_id": experiment["dataset_version_id"],
+                    "error": error,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+    elif not has_outputs:
         raise RuntimeError(f"实验 {experiment['experiment_id']} 中没有可评测的回答。")
 
 
@@ -181,6 +204,9 @@ def main() -> None:
     parser.add_argument("--version-id", required=True)
     parser.add_argument("--agent", required=True, help="Local Python module:factory")
     parser.add_argument("--name", help="Experiment name for this run")
+    parser.add_argument("--adapter-id", help="Registered server adapter identifier")
+    parser.add_argument("--adapter-label", help="Registered server adapter display name")
+    parser.add_argument("--result-file", type=Path, help="write the experiment result as JSON")
     parser.add_argument("--base-url", help="A2E server URL")
     args = parser.parse_args()
     asyncio.run(_run(args))

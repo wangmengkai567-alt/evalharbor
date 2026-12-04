@@ -18,6 +18,7 @@ interface DatasetRow {
 interface ExperimentRow {
   id: string;
   dataset_id: string;
+  dataset_version_id?: string;
   name?: string;
   created_at?: string;
   example_count?: number;
@@ -58,6 +59,7 @@ export async function listExperiments(): Promise<ExperimentSummary[]> {
       out.push({
         id: exp.id,
         dataset_id: exp.dataset_id,
+        dataset_version_id: exp.dataset_version_id,
         name: exp.name,
         dataset_name: ds.name ?? ds.id,
         created_at: exp.created_at,

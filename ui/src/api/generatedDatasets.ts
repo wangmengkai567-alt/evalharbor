@@ -50,6 +50,36 @@ export function listGeneratedDatasets(signal: AbortSignal) {
   return fetchJSON<PublishedDataset[]>(PATH, { signal });
 }
 
+export interface SavedDatasetVersion {
+  version_id: string;
+  created_at: string;
+}
+
+export async function listSavedDatasetVersions(datasetId: string, signal: AbortSignal) {
+  const versions: SavedDatasetVersion[] = [];
+  let cursor: string | null = null;
+  do {
+    const params = new URLSearchParams({ limit: "100" });
+    if (cursor) params.set("cursor", cursor);
+    const page: { data: SavedDatasetVersion[]; next_cursor: string | null } = await fetchJSON(
+      `/v1/datasets/${encodeURIComponent(datasetId)}/versions?${params}`, { signal },
+    );
+    versions.push(...page.data);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return versions;
+}
+
+export function datasetVersionLabel(id: string): string {
+  try {
+    const decoded = atob(id).match(/^DatasetVersion:(\d+)$/)?.[1];
+    if (decoded) return `版本 #${decoded}`;
+  } catch {
+    return `版本 ${id}`;
+  }
+  return `版本 ${id}`;
+}
+
 export function generateDatasetDraft(project: AgentProject, categories: CaseCategory[], count: number) {
   return fetchJSON<DatasetDraft>(`${PATH}/draft`, {
     method: "POST",

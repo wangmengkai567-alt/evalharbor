@@ -1,10 +1,13 @@
+import type { BenchmarkRun } from "../api/benchmarkRuns";
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  CASE_CATEGORIES, generateDatasetDraft, listGeneratedDatasets, publishGeneratedDataset,
+  CASE_CATEGORIES,
+  datasetVersionLabel, generateDatasetDraft, listGeneratedDatasets, publishGeneratedDataset,
   type AgentProject, type CaseCategory, type GeneratedCase, type PublishedDataset,
 } from "../api/generatedDatasets";
 import type { ExperimentSummary } from "../api/types";
 import "../styles/datasetWorkshop.css";
+import { BenchmarkRunList } from "./BenchmarkRunList";
 
 type DraftCase = Omit<GeneratedCase, "initial_state" | "expected_state" | "required_tools" | "forbidden_tools" | "rule_ids"> & {
   key: number;
@@ -24,6 +27,10 @@ interface Review {
 interface Props {
   active: boolean;
   experiments: ExperimentSummary[];
+  runs: BenchmarkRun[];
+  runsError: string;
+  agentName: (id: string) => string;
+  onRun: (dataset: string, name: string, jobId?: string) => void;
   onExperimentSelect: (id: string) => void;
 }
 
@@ -98,7 +105,7 @@ function CaseEditor({ item, rules, onChange, onRemove }: {
   );
 }
 
-export function DatasetWorkshop({ active, experiments, onExperimentSelect }: Props) {
+export function DatasetWorkshop({ active, experiments, runs, runsError, agentName, onRun, onExperimentSelect }: Props) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [tools, setTools] = useState("");
@@ -112,6 +119,10 @@ export function DatasetWorkshop({ active, experiments, onExperimentSelect }: Pro
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const datasetNameForRun = (id: string) =>
+    datasets?.find((entry) => entry.dataset_id === id)?.name
+    ?? experiments.find((entry) => entry.dataset_id === id)?.dataset_name
+    ?? id;
 
   useEffect(() => {
     if (!active) return;
@@ -244,25 +255,36 @@ export function DatasetWorkshop({ active, experiments, onExperimentSelect }: Pro
             {listError && <p role="alert" className="dataset-error">{listError}</p>}
             {!listError && datasets === null && <p>正在加载…</p>}
             {datasets?.length === 0 && <p>审查并保存用例后，版本会出现在这里。</p>}
-            {datasets?.map((item) => (
-              <details key={item.dataset_id} className="dataset-case">
-                <summary>{item.name}</summary>
-                <div className="dataset-run-instructions">
-                  <p>{item.project_name}</p>
-                  <p>在仓库根目录运行，替换命令中的 Agent 适配器入口。</p>
-                  <code>uv run --project task --frozen --no-sync --env-file .env python task/examples/run_generated_experiment.py --dataset-id {item.dataset_id} --version-id {item.version_id} --agent your_agent:build_agent</code>
-                </div>
-              </details>
-            ))}
+            <ul className="dataset-runs">
+              {datasets?.map((item) => (
+                <li className="dataset-saved" key={item.dataset_id}>
+                  <div>
+                    <strong>{item.name}</strong>
+                    <small>{item.project_name}</small>
+                  </div>
+                  <button type="button" className="dataset-secondary" onClick={() => onRun(item.dataset_id, item.name)}>
+                    运行评测
+                  </button>
+                </li>
+              ))}
+            </ul>
           </section>
+          <BenchmarkRunList
+            runs={runs}
+            error={runsError}
+            datasetName={datasetNameForRun}
+            agentName={agentName}
+            onOpen={(run) => onRun(run.dataset, datasetNameForRun(run.dataset), run.id)}
+          />
           {experiments.length > 0 && <section className="dataset-card">
             <h3>生成测试集的评测结果</h3>
             <ul className="dataset-runs">
               {experiments.map((experiment) => <li key={experiment.id}>
                 <button type="button" className="dataset-secondary" onClick={() => onExperimentSelect(experiment.id)}>
-                  {typeof experiment.metadata?.experiment_label === "string"
+                  <span>{typeof experiment.metadata?.experiment_label === "string"
                     ? experiment.metadata.experiment_label
-                    : experiment.dataset_name}
+                    : experiment.dataset_name}</span>
+                  {experiment.dataset_version_id ? <small>{datasetVersionLabel(experiment.dataset_version_id)}</small> : null}
                 </button>
               </li>)}
             </ul>

@@ -3,13 +3,17 @@ import {
   getBenchmarkRunOptions,
   isBenchmarkRunActive,
   listBenchmarkRuns,
+  listGeneratedAdapters,
   type BenchmarkRun,
   type BenchmarkRunOptions,
+  type RunAgentOption,
 } from "../api/benchmarkRuns";
 
 export function useBenchmarkRuns() {
   const [options, setOptions] = useState<BenchmarkRunOptions>({});
   const [optionsError, setOptionsError] = useState("");
+  const [adapters, setAdapters] = useState<RunAgentOption[] | null>(null);
+  const [adaptersError, setAdaptersError] = useState("");
   const [runs, setRuns] = useState<BenchmarkRun[]>([]);
   const [runsError, setRunsError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -19,6 +23,9 @@ export function useBenchmarkRuns() {
     void getBenchmarkRunOptions(controller.signal)
       .then((value) => { if (!controller.signal.aborted) setOptions(value); })
       .catch((error: Error) => { if (!controller.signal.aborted) setOptionsError(error.message); });
+    void listGeneratedAdapters(controller.signal)
+      .then((value) => { if (!controller.signal.aborted) setAdapters(value); })
+      .catch((error: Error) => { if (!controller.signal.aborted) setAdaptersError(error.message); });
     return () => controller.abort();
   }, []);
 
@@ -55,5 +62,5 @@ export function useBenchmarkRuns() {
     setRefresh((value) => value + 1);
   }
 
-  return { options, optionsError, runs, runsError, track };
+  return { options, optionsError, adapters, adaptersError, runs, runsError, track };
 }

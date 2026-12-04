@@ -1,3 +1,4 @@
+import { datasetVersionLabel } from "../api/generatedDatasets";
 import type { AgentInfo, ExperimentContext, ExperimentRecord } from "../api/types";
 import { benchmarkDisplayName, benchKey, CATS, normKey, type Benchmark } from "../data/benchmarks";
 import {
@@ -24,6 +25,7 @@ interface Props {
   context: ExperimentContext | null;
   agent: AgentInfo | null;
   experimentDatasetName?: string;
+  datasetVersionId?: string;
   projectName?: string;
   testedAgentModel?: string;
 }
@@ -43,6 +45,7 @@ export function EvalPanel({
   context,
   agent,
   experimentDatasetName,
+  datasetVersionId,
   projectName,
   testedAgentModel,
 }: Props) {
@@ -83,7 +86,7 @@ export function EvalPanel({
   return (
     <article className="panel eval">
       <div className="panel-inner" id="eval-body">
-        <p className="kicker">评估 · {benchmarkName} 实验结果</p>
+        <p className="kicker">评估 · {benchmarkName} 实验结果{datasetVersionId ? ` · ${datasetVersionLabel(datasetVersionId)}` : ""}</p>
 
         <div className="card eval-summary-card">
           <p className="card-label">结果概览</p>

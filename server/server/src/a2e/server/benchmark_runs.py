@@ -12,17 +12,19 @@ import subprocess
 import tempfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
 from time import time
 from typing import Any, Literal
 
-from pydantic import BaseModel, PositiveInt
+from pydantic import BaseModel, ConfigDict, PositiveInt
 from sqlalchemy import select, update
 
 from a2e.datetime_utils import normalize_datetime
 from a2e.db.insertion.helpers import OnConflict, insert_on_conflict
 from a2e.db.models import BenchmarkRunJob
+from a2e.server.generated_adapters import GeneratedAdapter
 from a2e.server.types import DbSessionFactory
 
 logger = logging.getLogger(__name__)
@@ -35,6 +37,8 @@ _INTERRUPTED_MESSAGE = "服务停止，实验已中断。可以重新发起实�
 
 
 class RunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     dataset: str
     agent: str
     n: PositiveInt | Literal["all"] = 1
@@ -44,10 +48,59 @@ class RunRequest(BaseModel):
     api_key: str | None = None
 
 
+class GeneratedRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dataset: str
+    agent: str
+    version_id: str
+    n: Literal["all"] = "all"
+
+
+ExperimentRunRequest = RunRequest | GeneratedRunRequest
+
+
+@dataclass(frozen=True)
+class ExperimentCommand:
+    script: str
+    arguments: tuple[str, ...]
+    overrides: dict[str, str] = field(default_factory=dict)
+    version_id: str | None = None
+
+
+def benchmark_command(request: RunRequest) -> ExperimentCommand:
+    args = [f"--dataset={request.dataset}", f"--agent={request.agent}", f"--n={request.n}"]
+    if request.domain:
+        args.append(f"--domain={request.domain}")
+    if request.model:
+        args.append(f"--model={request.model}")
+    overrides = {}
+    if request.api_base:
+        overrides["OPENAI_API_BASE"] = request.api_base
+    if request.api_key:
+        overrides["OPENAI_API_KEY"] = request.api_key
+    return ExperimentCommand("run_experiment.py", tuple(args), overrides)
+
+
+def generated_command(request: GeneratedRunRequest, adapter: GeneratedAdapter) -> ExperimentCommand:
+    return ExperimentCommand(
+        "run_generated_experiment.py",
+        (
+            f"--dataset-id={request.dataset}",
+            f"--version-id={request.version_id}",
+            f"--agent={adapter.entrypoint}",
+            f"--adapter-id={request.agent}",
+            f"--adapter-label={adapter.label}",
+        ),
+        version_id=request.version_id,
+    )
+
+
 def serialize_job(job: BenchmarkRunJob) -> dict[str, Any]:
     return {
         "id": job.id,
         "dataset": job.dataset,
+        "version_id": job.dataset_version_id,
         "agent": job.agent,
         "n": job.n,
         "status": job.status,
@@ -59,7 +112,7 @@ def serialize_job(job: BenchmarkRunJob) -> dict[str, Any]:
 
 
 async def register_job(
-    db: DbSessionFactory, job_id: str, configuration: RunRequest
+    db: DbSessionFactory, job_id: str, configuration: ExperimentRunRequest
 ) -> tuple[BenchmarkRunJob, bool]:
     fingerprint = sha256(configuration.model_dump_json().encode()).hexdigest()
     statement = insert_on_conflict(
@@ -67,6 +120,7 @@ async def register_job(
             "id": job_id,
             "request_fingerprint": fingerprint,
             "dataset": configuration.dataset,
+            "dataset_version_id": configuration.version_id if isinstance(configuration, GeneratedRunRequest) else None,
             "agent": configuration.agent,
             "n": configuration.n,
             "status": "pending",
@@ -139,8 +193,8 @@ class BenchmarkRunTasks:
         self._db = db
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
-    def start(self, job_id: str, configuration: RunRequest) -> None:
-        task = asyncio.create_task(_execute_job(self._db, job_id, configuration))
+    def start(self, job_id: str, command: ExperimentCommand) -> None:
+        task = asyncio.create_task(_execute_job(self._db, job_id, command))
         self._tasks[job_id] = task
         task.add_done_callback(lambda _: self._tasks.pop(job_id, None))
 
@@ -164,11 +218,11 @@ async def benchmark_run_tasks(db: DbSessionFactory) -> AsyncIterator[BenchmarkRu
         await runs.stop()
 
 
-def _task_command(args: tuple[str, ...]) -> tuple[list[str], Path]:
+def _task_command(script_name: str, args: tuple[str, ...]) -> tuple[list[str], Path]:
     uv = shutil.which(os.environ.get("UV", "uv"))
     if uv is None:
         raise RuntimeError("找不到 uv，请确认启动 A²E 的环境可以执行 uv。")
-    script = Path("task/examples/run_experiment.py")
+    script = Path("task/examples") / script_name
     root = next(
         (parent for parent in Path(__file__).resolve().parents if (parent / script).is_file()),
         None,
@@ -182,7 +236,7 @@ def _task_command(args: tuple[str, ...]) -> tuple[list[str], Path]:
 
 
 def read_registry() -> dict[str, Any]:
-    command, root = _task_command(("--list",))
+    command, root = _task_command("run_experiment.py", ("--list",))
     completed = subprocess.run(
         command,
         cwd=root,
@@ -206,6 +260,10 @@ def _runner_error(output: str) -> str:
         return "评测环境中没有注册所选的基准测试或智能体框架。"
     if "requested" in diagnostic and "contains only" in diagnostic:
         return "样本数超过了这项基准可用的题目数。"
+    if "a2e_dataset_judge_model must differ" in diagnostic:
+        return "判分模型须与测试集生成模型不同。请修改 A2E_DATASET_JUDGE_MODEL。"
+    if "rubric grading requires a2e_dataset_judge_model" in diagnostic:
+        return "此版本包含自由回答用例，请在服务端配置独立的判分模型。"
     if "huggingface" in diagnostic:
         return "无法加载基准数据，请检查 Hugging Face 的连接或本地数据缓存。"
     auth_errors = ("authenticationerror", "error code: 401", "status code: 401", "api_key client option")
@@ -239,13 +297,13 @@ async def _stop_process(process: asyncio.subprocess.Process) -> None:
 
 
 async def _run_process(
-    db: DbSessionFactory, job_id: str, args: list[str], overrides: dict[str, str]
+    db: DbSessionFactory, job_id: str, spec: ExperimentCommand, result_file: Path
 ) -> bool:
-    command, root = _task_command(tuple(args))
+    command, root = _task_command(spec.script, (*spec.arguments, f"--result-file={result_file}"))
     process = await asyncio.create_subprocess_exec(
         *command,
         cwd=root,
-        env={**os.environ, "PYTHONUTF8": "1", **overrides},
+        env={**os.environ, "PYTHONUTF8": "1", **spec.overrides},
         stdout=subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=os.name == "posix",
@@ -269,37 +327,24 @@ async def _run_process(
             await asyncio.gather(communication, return_exceptions=True)
 
 
-async def _execute_job(db: DbSessionFactory, job_id: str, req: RunRequest) -> None:
+async def _execute_job(db: DbSessionFactory, job_id: str, command: ExperimentCommand) -> None:
     try:
         if not await _update_active(
             db,
             job_id,
             status="running",
-            message="正在加载基准、运行智能体并计算评分。",
+            message="正在加载测试用例、运行智能体并计算评分。",
             lease_expires_at=time() + _LEASE_SECONDS,
         ):
             return
         with tempfile.TemporaryDirectory(prefix="a2e-run-") as work:
             result_file = Path(work) / "result.json"
-            args = [
-                f"--dataset={req.dataset}",
-                f"--agent={req.agent}",
-                f"--n={req.n}",
-                f"--result-file={result_file}",
-            ]
-            if req.domain:
-                args.append(f"--domain={req.domain}")
-            if req.model:
-                args.append(f"--model={req.model}")
-            overrides = {}
-            if req.api_base:
-                overrides["OPENAI_API_BASE"] = req.api_base
-            if req.api_key:
-                overrides["OPENAI_API_KEY"] = req.api_key
-
-            if not await _run_process(db, job_id, args, overrides):
+            if not await _run_process(db, job_id, command, result_file):
                 return
             result = json.loads(result_file.read_text(encoding="utf-8"))
+
+        if command.version_id is not None and result["dataset_version_id"] != command.version_id:
+            raise RuntimeError("实验使用的测试集版本与提交的版本不一致。")
 
         await _update_active(
             db, job_id,

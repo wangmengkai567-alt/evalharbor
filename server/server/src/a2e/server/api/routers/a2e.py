@@ -9,16 +9,27 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse
+from sqlalchemy import select
+from strawberry.relay import GlobalID
 
+from a2e.db.models import Dataset, DatasetVersion
+from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.authorization import is_not_locked
 from a2e.server.benchmark_runs import (
     WORKSPACE_RUN_OPTIONS,
-    RunRequest,
+    ExperimentCommand,
+    ExperimentRunRequest,
+    GeneratedRunRequest,
+    benchmark_command,
+    generated_command,
     read_jobs,
     read_registry,
     register_job,
     serialize_job,
 )
+from a2e.server.generated_adapters import generated_adapters
+
+from .v1.datasets import DATASET_NODE_NAME, DATASET_VERSION_NODE_NAME
 
 a2e_router = APIRouter(prefix="/v1/a2e", tags=["A2E"])
 
@@ -42,12 +53,63 @@ def get_workspace_run_options() -> dict[str, list[str]]:
     return WORKSPACE_RUN_OPTIONS
 
 
+async def _generated_dataset_command(
+    request: Request, selection: GeneratedRunRequest
+) -> ExperimentCommand:
+    try:
+        adapter = generated_adapters().get(selection.agent)
+    except ValueError as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
+    if adapter is None:
+        raise HTTPException(422, detail="所选适配器尚未在服务端注册。")
+
+    try:
+        dataset_id = from_global_id_with_expected_type(
+            GlobalID.from_id(selection.dataset), DATASET_NODE_NAME
+        )
+        version_id = from_global_id_with_expected_type(
+            GlobalID.from_id(selection.version_id), DATASET_VERSION_NODE_NAME
+        )
+    except ValueError as exc:
+        raise HTTPException(422, detail="测试集或版本编号无效。") from exc
+
+    async with request.app.state.db() as session:
+        version = await session.scalar(
+            select(DatasetVersion.id)
+            .join(Dataset, Dataset.id == DatasetVersion.dataset_id)
+            .where(
+                DatasetVersion.id == version_id,
+                DatasetVersion.dataset_id == dataset_id,
+                Dataset.metadata_["source"].as_string() == "generated",
+            )
+        )
+    if version is None:
+        raise HTTPException(404, detail="在该自定义测试集中找不到所选版本。")
+    return generated_command(selection, adapter)
+
+
+@a2e_router.get("/generated-adapters")
+def list_generated_adapters() -> list[dict[str, str]]:
+    try:
+        return [
+            {"id": adapter_id, "label": adapter.label}
+            for adapter_id, adapter in generated_adapters().items()
+        ]
+    except ValueError as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
+
+
 @a2e_router.post("/run-experiment", dependencies=[Depends(is_not_locked)])
 async def run_experiment(
     request: Request,
-    req: RunRequest,
+    req: ExperimentRunRequest,
     idempotency_key: Annotated[UUID | None, Header()] = None,
 ) -> JSONResponse:
+    command = (
+        await _generated_dataset_command(request, req)
+        if isinstance(req, GeneratedRunRequest)
+        else benchmark_command(req)
+    )
     db = request.app.state.db
     job_id = (idempotency_key or uuid4()).hex
     try:
@@ -55,7 +117,7 @@ async def run_experiment(
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if created:
-        request.state.benchmark_run_tasks.start(job_id, req)
+        request.state.benchmark_run_tasks.start(job_id, command)
     else:
         job = (await read_jobs(db, job_id=job_id))[0]
     payload = serialize_job(job)

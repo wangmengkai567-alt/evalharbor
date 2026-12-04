@@ -11,6 +11,7 @@ declare global {
 export interface ExperimentSummary {
   id: string;
   dataset_id: string;
+  dataset_version_id?: string;
   name?: string;
   dataset_name: string;
   created_at?: string;

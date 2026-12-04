@@ -208,11 +208,15 @@ bash task/run_sandbox_experiment.sh <cached_instance_id>
 
 在服务端配置 `A2E_DATASET_GENERATOR_MODEL`、`OPENAI_API_BASE` 和 `OPENAI_API_KEY`。生成模型需要支持 Chat Completions 的 JSON 对象输出。自由回答需要另外配置一个支持工具调用的 `A2E_DATASET_JUDGE_MODEL`。固定答案、必调工具、禁调工具和预期状态由程序判分。
 
-在「已保存的测试集」中查看运行命令。用 `--agent` 指定一个已经安装在 task 环境的 Python `模块:工厂函数`。工厂函数返回 `AgentRunner`，每条用例单独创建一个实例。`TaskInput` 提供用户任务和初始状态，`TaskTrace` 提供实际回答和工具调用。需要校验状态时，适配器通过 `TaskTrace.raw["final_state"]` 返回最终状态。
+在服务端的 `.env` 中通过 `A2E_GENERATED_DATASET_ADAPTERS` 注册可以运行的适配器。每项包含显示名称和已经安装在 task 环境中的 Python `模块:工厂函数`。工厂函数返回 `AgentRunner`，每条用例会单独创建一个实例。 `TaskInput` 提供用户任务和初始状态，`TaskTrace` 提供实际回答和工具调用。需要校验状态时，适配器通过 `TaskTrace.raw["final_state"]` 返回最终状态。
 
-评测 `kb.mywmk.website` 时，可将 `--agent` 指定为 `kb_mywmk_agent:build_agent`。在本地配置 `A2E_KB_ACCESS_TOKEN` 和用逗号分隔的 `A2E_KB_IDS`。适配器会在同一次请求中查询所选知识库，并固定发送 `rerank: false` 与 `allow_web: false`。该站点的用例应根据已入库文档出题，初始状态填写 `{}` 或 `{"rerank": false}`。
+```dotenv
+A2E_GENERATED_DATASET_ADAPTERS='{"kb-mywmk":{"label":"知识库问答","entrypoint":"kb_mywmk_agent:build_agent"}}'
+```
 
-实验结束后，在「生成测试集」页点击对应的评测结果，查看执行轨迹、出题依据和评分。
+上面的知识库适配器需要配置 `A2E_KB_ACCESS_TOKEN` 和用逗号分隔的 `A2E_KB_IDS`。它会查询所选知识库，并固定发送 `rerank: false` 与 `allow_web: false`。该站点的用例应根据已入库文档出题，初始状态填写 `{}` 或 `{"rerank": false}`。
+
+保存测试集后，在「已保存的测试集」中点「运行评测」，选定**版本和智能体适配器**，再点「开始实验」。该版本的所有用例都会参与评测。可在同页的「实验任务」中查看状态，或在「评估」和「轨迹」中查看评分、实际运行的版本及执行过程。
 
 ## 3. 捕获轨迹
 

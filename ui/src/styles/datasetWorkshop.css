@@ -9,8 +9,7 @@
 
 .dataset-sidebar,
 .dataset-card,
-.dataset-fields,
-.dataset-run-instructions {
+.dataset-fields {
   display: grid;
   gap: 16px;
   min-width: 0;
@@ -184,17 +183,25 @@
   overflow-wrap: anywhere;
 }
 
-.dataset-run-instructions {
+.dataset-saved {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: 8px;
 }
 
-.dataset-run-instructions code {
-  padding: 8px;
-  border-radius: 6px;
-  background: var(--card-2);
-  font-size: 12px;
-  line-height: 1.5;
+.dataset-saved strong,
+.dataset-runs small {
+  display: block;
   overflow-wrap: anywhere;
+}
+
+.dataset-runs small {
+  color: var(--text-2);
+}
+
+.dataset-sidebar .benchmark-run-list {
+  margin-bottom: 0;
 }
 
 .dataset-card .dataset-error {

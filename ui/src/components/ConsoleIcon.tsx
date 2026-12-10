@@ -1,0 +1,28 @@
+const paths = {
+  help: "M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20Zm-3-13a3 3 0 1 1 4 2.8c-1 .4-1 1.4-1 2.2m0 3h.01",
+  activity: "M3 17h18l-2-4V9A7 7 0 0 0 5 9v4l-2 4Zm6 3a4 4 0 0 0 6 0",
+  home: "M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z",
+  tasks: "m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5",
+  experiments: "M9 3h6m-5 0v7L4 19a1 1 0 0 0 1 2h14a1 1 0 0 0 1-2l-6-9V3M8 15h8",
+  trace: "M6 9a3 3 0 1 1 0-6 3 3 0 0 1 0 6Zm12 12a3 3 0 1 1 0-6 3 3 0 0 1 0 6ZM6 9v4a5 5 0 0 0 5 5h4M14 6h7m-3-3 3 3-3 3",
+  evaluation: "M4 20V13h3v7H4Zm6 0V8h3v12h-3Zm6 0V4h3v16h-3Z",
+  datasets: "m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 9 9-4m-9 4-9-4m9 4v9",
+  search: "M10 17a7 7 0 1 1 0-14 7 7 0 0 1 0 14Zm5-2 5 5",
+  target: "M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5 8-8m0 0h-4m4 0v4",
+  agent: "M5 8h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Zm7 0V4m-3 9h.01m6 0h.01M3 14H1m20 0h2",
+  plus: "M12 5v14M5 12h14",
+  arrow: "M4 12h15m-6-6 6 6-6 6",
+  close: "m6 6 12 12M18 6 6 18",
+  calendar: "M3 7h18v14H3V7Zm0 5h18M7 4v5m10-5v5",
+  play: "M8 5v14l12-7L8 5Z",
+} as const;
+
+export type ConsoleIconName = keyof typeof paths;
+
+export function ConsoleIcon({ name, size = 20 }: { name: ConsoleIconName; size?: number }) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <path d={paths[name]} />
+    </svg>
+  );
+}

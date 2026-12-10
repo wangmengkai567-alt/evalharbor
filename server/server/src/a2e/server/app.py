@@ -165,7 +165,7 @@ from a2e.server.api.routers import (
     create_v1_router,
     oauth2_router,
 )
-from a2e.server.api.routers.a2e import a2e_html_page, a2e_router
+from a2e.server.api.routers.a2e import a2e_router
 from a2e.server.api.routers.v1 import REST_API_VERSION
 from a2e.server.api.schema import build_graphql_schema
 from a2e.server.benchmark_runs import benchmark_run_tasks
@@ -1199,10 +1199,6 @@ def create_app(
         app.include_router(create_chat_router(authentication_enabled))
     # A2E: free-selection REST + standalone HTML form (no React rebuild needed)
     app.include_router(a2e_router)
-    # `/a2e/run` is now the React route (Routes.tsx → A2ERunPage).
-    # The standalone HTML form is retained at `/a2e/run-classic` as a no-build
-    # fallback (works even if ui/dist is missing).
-    app.add_api_route("/a2e/run-classic", a2e_html_page, include_in_schema=False)
     app.include_router(router)
     app.include_router(graphql_router)
     if authentication_enabled:

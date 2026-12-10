@@ -1,31 +1,29 @@
-# ui — AE2 Experiment Viewer (React + Vite)
+# A2E UI (React + Vite)
 
-An Apple-inspired experiment viewer built as a static SPA and mounted on the AE2 server at `:6006`. React connects directly to the `/v1/*` REST API without a `serve.py` middleware layer.
-
-- **Swipe left or right** → Move between `Task / Trace / Eval` for the same sample
-- **Trace panel** → Expand a sample to inspect its span tree
-- **Eval panel** → Aggregate scores using `eval/metrics_catalog.json`
+The evaluation workspace runs as a React SPA. The A2E server on port 6006 serves both the production build and the REST API.
 
 ## Development
 
 ```bash
-# 1. Start the AE2 server
-cd server && uv run ae2 serve     # http://127.0.0.1:6006
+# 1. Start the A2E server
+uv run --project server --frozen --no-sync --env-file .env a2e serve
 
 # 2. Start the Vite dev server (proxy /v1 → :6006)
-cd ui && pnpm install && pnpm dev   # http://127.0.0.1:5173
+pnpm --dir ui install
+pnpm --dir ui dev
 ```
 
-Alternatively, use `ae2 serve --dev` with Vite HMR, which is already supported by the server templates.
+Alternatively, use `a2e serve --dev` with Vite HMR, which is already supported by the server templates.
 
 ## Production Build
 
 ```bash
-cd ui && pnpm install && pnpm build
-cd server && uv run ae2 serve       # http://127.0.0.1:6006
+pnpm --dir ui install
+pnpm --dir ui build
+uv run --project server --frozen --no-sync --env-file .env a2e serve
 ```
 
-Build artifacts are written to `ui/dist/`. The server reads `ui/dist/.vite/manifest.json`, with `index.tsx` as the entry point.
+Build artifacts are written to `ui/dist/`. The server reads `ui/dist/.vite/manifest.json`, with `src/index.tsx` as the entry point. Restart the running A2E server after building so it reads the new manifest.
 
 ## Direct API Access
 
@@ -36,7 +34,7 @@ The frontend calls the server REST API directly from `src/api/`:
 | Experiment list | `GET /v1/datasets` + `GET /v1/datasets/{id}/experiments` |
 | Sample records | `GET /v1/experiments/{id}/json` |
 | Span tree | `GET /v1/projects/{project}/spans?trace_id=...` |
-| Agent list | `GET /v1/ae2/registry` |
+| Start an evaluation | `POST /v1/a2e/run-experiment` |
 | Metrics catalog | Import `eval/metrics_catalog.json` at build time |
 
 ## Directory Structure
@@ -44,7 +42,6 @@ The frontend calls the server REST API directly from `src/api/`:
 ```
 ui/
   src/           # React source code
-  legacy/        # Legacy vanilla JS reference
   dist/          # pnpm build output (gitignored)
   public/        # Static assets (logos, etc.)
 ```

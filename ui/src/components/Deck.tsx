@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { isBenchmarkRunActive, type BenchmarkRun } from "../api/benchmarkRuns";
 import { datasetVersionLabel } from "../api/generatedDatasets";
-import { getExperimentContext, getExperimentJson } from "../api/experiments";
+import { getExperimentContext, getExperimentJson, type DatasetSummary } from "../api/experiments";
 import type { AgentInfo, ExperimentContext, ExperimentRecord, ExperimentSummary } from "../api/types";
-import { benchmarksFromExperiments, benchExperiments, benchmarkDisplayName, benchKey, normKey } from "../data/benchmarks";
-import { useBenchmarkRuns } from "../hooks/useBenchmarkRuns";
+import { benchExperiments, benchmarkDisplayName, benchKey, normKey, type Benchmark } from "../data/benchmarks";
+import type { useBenchmarkRuns } from "../hooks/useBenchmarkRuns";
 import { useDeck } from "../hooks/useDeck";
-import { defaultSelection } from "../utils/eval";
+import { isResultPage, type Navigate, type WorkspacePage } from "../navigation";
+import { defaultSelection, experimentRunCount } from "../utils/eval";
 import { applyModelPricing } from "../utils/pricing";
 import {
   agentDisplayName,
@@ -15,34 +16,39 @@ import {
 } from "../utils/dbIdentity";
 import { BenchmarkRunDialog } from "./BenchmarkRunDialog";
 import { BenchmarkRunList } from "./BenchmarkRunList";
-import { BenchmarkTree } from "./BenchmarkTree";
+import { BenchmarkCatalog } from "./BenchmarkCatalog";
+import { ConsoleIcon } from "./ConsoleIcon";
+import { ExperimentHistory } from "./ExperimentHistory";
 import { DatasetWorkshop } from "./DatasetWorkshop";
 import { EvalPanel } from "./EvalPanel";
 import { TraceControls } from "./TraceControls";
 import { TracePanel } from "./TracePanel";
 
 interface Props {
+  page: WorkspacePage | null;
+  navigate: Navigate;
+  requestedId: string | null;
+  benchmarkIntent: { id: string } | null;
   experiments: ExperimentSummary[];
-  initialExperimentId: string | null;
-  onBack: () => void;
+  datasets: DatasetSummary[];
+  availableExperiments: ExperimentSummary[];
+  benchmarkExperiments: ExperimentSummary[];
+  benchmarks: Benchmark[];
+  runState: ReturnType<typeof useBenchmarkRuns>;
+  loading: boolean;
   onRefreshExperiments: () => void;
 }
 
-function runCount(experiment: ExperimentSummary) {
-  return (experiment.successful_run_count ?? 0) + (experiment.failed_run_count ?? 0);
-}
-
-export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperiments }: Props) {
-  const { activePanel, setPanel, panels } = useDeck();
-  const availableExperiments = useMemo(() => experiments.filter((exp) => runCount(exp) > 0), [experiments]);
-  const benchmarkExperiments = useMemo(
-    () => availableExperiments.filter((exp) => exp.metadata?.dataset_source !== "generated"),
-    [availableExperiments],
-  );
+export function Deck({
+  page, navigate, requestedId, benchmarkIntent, experiments, datasets, availableExperiments,
+  benchmarkExperiments, benchmarks, runState, loading, onRefreshExperiments,
+}: Props) {
+  useDeck(page, navigate);
   const generatedExperiments = availableExperiments.filter((exp) => exp.metadata?.dataset_source === "generated");
-  const benchmarks = useMemo(() => benchmarksFromExperiments(benchmarkExperiments), [benchmarkExperiments]);
-  const [selection, setSelection] = useState<{ experimentId: string } | null>(null);
-  const selectedId = selection?.experimentId ?? null;
+  const resultPage = isResultPage(page);
+  const [lastExperimentId, setLastExperimentId] = useState<string | null>(null);
+  const selectedId = (resultPage && requestedId) || lastExperimentId
+    || defaultSelection(availableExperiments, benchmarks)?.exp.id || availableExperiments[0]?.id;
   const [result, setResult] = useState<{
     experimentId: string;
     records: ExperimentRecord[];
@@ -50,7 +56,7 @@ export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperi
   } | null>(null);
   const [toast, setToast] = useState("");
   const [activeSample, setActiveSample] = useState(0);
-  const { options, optionsError, adapters, adaptersError, runs, runsError, track } = useBenchmarkRuns();
+  const { options, optionsError, adapters, adaptersError, runs, runsError, track } = runState;
   const runnableBenchmarks = useMemo(() => options && new Set(Object.keys(options)), [options]);
   const [runDialog, setRunDialog] = useState<{ dataset: string; jobId?: string; generatedName?: string } | null>(null);
   const [autoOpenJobId, setAutoOpenJobId] = useState<string | null>(null);
@@ -71,7 +77,7 @@ export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperi
     ? selectedExp.dataset_version_id
     : undefined;
   const selectedDatasetName = selectedBench ? benchmarkDisplayName(selectedBench) : selectedExp?.dataset_name;
-  const selectedRunCount = selectedExp ? runCount(selectedExp) : 0;
+  const selectedRunCount = selectedExp ? experimentRunCount(selectedExp) : 0;
   const activeResult = result?.experimentId === selectedId ? result : null;
   const context = activeResult?.context ?? null;
   const testedAgentModels = dbTestedAgentModelNamesForSelection(selectedExp, context, activeResult?.records ?? []);
@@ -99,15 +105,6 @@ export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperi
     (experiment) => dbAgentFromExperiment(experiment)?.id === selectedAgent?.id,
   );
 
-  const selectExperiment = useCallback(
-    (experimentId: string, navigate: boolean) => {
-      setSelection({ experimentId });
-      setActiveSample(0);
-      if (navigate) setPanel(1);
-    },
-    [setPanel],
-  );
-
   const viewResult = useCallback((id: string, panel: 1 | 2) => {
     setRequestedResult({ id, panel });
     onRefreshExperiments();
@@ -120,53 +117,58 @@ export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperi
   }
 
   useEffect(() => {
+    if (resultPage && requestedId) setLastExperimentId(requestedId);
+  }, [resultPage, requestedId]);
+
+  useEffect(() => {
+    if (benchmarkIntent) setRunDialog({ dataset: benchmarkIntent.id });
+  }, [benchmarkIntent]);
+
+  useEffect(() => {
     const run = runs.find(({ id }) => id === autoOpenJobId);
     if (!run || isBenchmarkRunActive(run)) return;
     setAutoOpenJobId(null);
-    if (run.status === "done" && run.experiment_id) viewResult(run.experiment_id, 2);
-  }, [autoOpenJobId, runs, viewResult]);
+    if (run.status === "done" && run.experiment_id) {
+      if (page && runDialog?.jobId === run.id) viewResult(run.experiment_id, 2);
+      else onRefreshExperiments();
+    }
+  }, [autoOpenJobId, runs, page, runDialog?.jobId, viewResult, onRefreshExperiments]);
 
   useEffect(() => {
     if (!requestedResult || !availableExperiments.some((experiment) => experiment.id === requestedResult.id)) return;
-    selectExperiment(requestedResult.id, false);
-    setPanel(requestedResult.panel);
+    navigate(requestedResult.panel === 1 ? "trace" : "evaluation", requestedResult.id);
     setRunDialog(null);
     setRequestedResult(null);
-  }, [availableExperiments, requestedResult, selectExperiment, setPanel]);
+  }, [availableExperiments, requestedResult, navigate]);
 
   useEffect(() => {
-    if (selectedId) return;
-    const experiment = initialExperimentId
-      ? availableExperiments.find((exp) => exp.id === initialExperimentId)
-      : defaultSelection(availableExperiments, benchmarks)?.exp;
-    if (experiment) selectExperiment(experiment.id, Boolean(initialExperimentId));
-  }, [selectedId, initialExperimentId, availableExperiments, benchmarks, selectExperiment]);
-
-  useEffect(() => {
-    if (!selection || selectedRunCount === 0) return;
-    let cancelled = false;
+    setActiveSample(0);
     setToast("");
+  }, [selectedId]);
+
+  useEffect(() => {
+    if (!resultPage || !selectedId || selectedRunCount === 0) return;
+    const controller = new AbortController();
 
     async function loadResults(experimentId: string) {
+      setToast("");
       try {
-        const records = await getExperimentJson(experimentId);
-        if (cancelled) return;
+        const records = await getExperimentJson(experimentId, controller.signal);
+        if (controller.signal.aborted) return;
         const context = await getExperimentContext(experimentId, records);
-        if (!cancelled) setResult({ experimentId, records, context });
+        if (!controller.signal.aborted) setResult({ experimentId, records, context });
       } catch (e) {
-        if (!cancelled) setToast(`加载实验结果失败。${e instanceof Error ? e.message : String(e)}`);
+        if (!controller.signal.aborted) setToast(`加载实验结果失败。${e instanceof Error ? e.message : String(e)}`);
       }
     }
 
-    void loadResults(selection.experimentId);
-    return () => {
-      cancelled = true;
-    };
-  }, [selection, selectedRunCount]);
+    void loadResults(selectedId);
+    return () => controller.abort();
+  }, [resultPage, selectedId, selectedRunCount]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (activePanel !== 1 || !records.length || e.defaultPrevented) return;
+      if (page !== "trace" || !records.length || e.defaultPrevented || document.querySelector("dialog[open]")) return;
       if (e.target instanceof HTMLElement && e.target.closest("button, select, input, textarea, [contenteditable]")) return;
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       e.preventDefault();
@@ -177,99 +179,92 @@ export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperi
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [activePanel, records.length]);
+  }, [page, records.length]);
+
+  const jobDatasetName = (id: string) => datasets.find((dataset) => dataset.id === id)?.name ?? benchmarkName(id);
+
+  function openJob(run: BenchmarkRun) {
+    const generatedName = run.version_id
+      ? jobDatasetName(run.dataset)
+      : undefined;
+    setRunDialog({ dataset: run.dataset, jobId: run.id, generatedName });
+  }
 
   return (
-    <div className="workspace">
-      <header className="topbar">
-        <div className="topbar-inner">
-          <button type="button" className="topbar-home" onClick={onBack}>
-            <span aria-hidden="true">←</span>
-            首页
-          </button>
-          <div className="topbar-brand">
-            <strong>A²E</strong>
-            <span>智能体评测</span>
+    <main className={resultPage ? "workspace workspace--result" : "workspace"}>
+      {page === "tasks" && (
+        <BenchmarkCatalog benchmarks={benchmarks} experiments={benchmarkExperiments}
+          selectedKey={selectedBench ? normKey(benchKey(selectedBench)) : null}
+          runnable={runnableBenchmarks} optionsError={optionsError}
+          onOpen={(dataset) => setRunDialog({ dataset })} onView={(id) => navigate("evaluation", id)} />
+      )}
+
+      {page === "experiments" && (
+        <div className="console-page">
+          <div className="console-page-heading">
+            <div><h1>实验管理</h1><p>查看运行进度、执行轨迹和历史结果。</p></div>
+            <button type="button" className="console-primary" onClick={() => navigate("tasks")}><ConsoleIcon name="plus" size={18} />新建评测任务</button>
           </div>
-          {selectedExp ? (
-            <TraceControls
-              benchmarkName={selectedVersion
-                ? `${selectedExp.dataset_name} · ${datasetVersionLabel(selectedVersion)}`
-                : selectedDatasetName ?? selectedExp.dataset_name}
+          <BenchmarkRunList runs={runs} datasetName={jobDatasetName}
+            error={runsError} onOpen={openJob} />
+          <ExperimentHistory experiments={experiments} benchmarks={benchmarks} loading={loading} navigate={navigate} />
+        </div>
+      )}
+
+      {resultPage && (
+        <>
+          <div className="workspace-result-header">
+            <div className="console-page-heading">
+              <h1>{page === "trace" ? "执行轨迹" : "评估分析"}</h1>
+              <div className="catalog-actions">
+                <button type="button" className="console-secondary" onClick={() => navigate("experiments")}>实验管理</button>
+                {selectedExp && <button type="button" className="console-link" onClick={() => navigate(page === "trace" ? "evaluation" : "trace", selectedExp.id)}>
+                  {page === "trace" ? "查看结果" : "查看轨迹"} <ConsoleIcon name="arrow" size={16} />
+                </button>}
+              </div>
+            </div>
+            {selectedExp && <TraceControls
+              benchmarkName={selectedVersion ? `${selectedExp.dataset_name} · ${datasetVersionLabel(selectedVersion)}` : selectedDatasetName ?? selectedExp.dataset_name}
               runOptions={runOptions}
               agentOptions={agentOptions}
               selectedAgent={selectedAgent}
               selectedExperimentId={selectedExp.id}
-              onRunChange={(id) => selectExperiment(id, false)}
+              onRunChange={(id) => navigate(page, id)}
+            />}
+          </div>
+          {toast && <p className="console-alert" role="alert">{toast}</p>}
+          {!selectedExp && <p className="console-empty">{loading ? "正在加载实验…" : requestedId ? "找不到这场实验的结果。" : "暂无实验结果，可先运行一项评测。"}</p>}
+          {selectedExp && (page === "trace" ? (
+            <TracePanel records={records}
+              emptyMessage={!activeResult ? toast || "正在加载实验结果…" : undefined}
+              activeSample={activeSample} onActiveSampleChange={setActiveSample} />
+          ) : activeResult ? (
+            <EvalPanel
+              benchmark={selectedBench} records={records} context={context} agent={selectedAgent}
+              experimentDatasetName={selectedExp.dataset_name} datasetVersionId={selectedVersion}
+              projectName={selectedExp.project_name} testedAgentModel={testedAgentModels.join("、")}
             />
-          ) : null}
+          ) : !toast && <p className="console-empty">正在加载实验结果…</p>)}
+        </>
+      )}
+
+      <section className="workspace-view" aria-labelledby="dataset-page-title" hidden={page !== "datasets"}>
+        <div className="workspace-result-header console-page-heading">
+          <h1 id="dataset-page-title">测试集管理</h1>
         </div>
-        <nav className="segmented" aria-label="工作区视图切换">
-          {panels.map((label, index) => (
-            <button
-              key={label}
-              type="button"
-              className={`seg${activePanel === index ? " active" : ""}`}
-              aria-controls={`workspace-view-${index}`}
-              aria-pressed={activePanel === index}
-              onClick={() => setPanel(index)}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
-      </header>
+        <DatasetWorkshop
+          active={page === "datasets"}
+          requestedDatasetId={page === "datasets" ? requestedId : null}
+          experiments={generatedExperiments}
+          runs={runs.filter((run) => Boolean(run.version_id))}
+          runsError={runsError}
+          agentName={generatedAgentName}
+          onRun={(dataset, name, jobId) => setRunDialog({ dataset, generatedName: name, jobId })}
+          onExperimentSelect={(id) => navigate("evaluation", id)}
+        />
+      </section>
 
-      <main className="workspace-content">
-        <section id="workspace-view-0" className="workspace-view" aria-label="任务" hidden={activePanel !== 0}>
-          <BenchmarkRunList
-            runs={runs.filter((run) => !run.version_id)}
-            datasetName={benchmarkName}
-            error={runsError || optionsError}
-            onOpen={(run) => setRunDialog({ dataset: run.dataset, jobId: run.id })}
-          />
-          <BenchmarkTree
-            benchmarks={benchmarks}
-            experiments={benchmarkExperiments}
-            selectedKey={selectedBench ? normKey(benchKey(selectedBench)) : null}
-            runnableBenchmarks={runnableBenchmarks}
-            onOpenBenchmark={(dataset) => setRunDialog({ dataset })}
-          />
-        </section>
-        <section id="workspace-view-1" className="workspace-view" aria-label="轨迹" hidden={activePanel !== 1}>
-          <TracePanel
-            records={records}
-            emptyMessage={selectedId && !activeResult ? "正在加载实验结果…" : undefined}
-            activeSample={activeSample}
-            onActiveSampleChange={setActiveSample}
-          />
-        </section>
-        <section id="workspace-view-2" className="workspace-view" aria-label="评估" hidden={activePanel !== 2}>
-          <EvalPanel
-            benchmark={selectedBench}
-            records={records}
-            context={context}
-            agent={selectedAgent}
-            experimentDatasetName={selectedExp?.dataset_name}
-            datasetVersionId={selectedVersion}
-            projectName={selectedExp?.project_name}
-            testedAgentModel={testedAgentModels.join("、")}
-          />
-        </section>
-        <section id="workspace-view-3" className="workspace-view" aria-label="生成测试集" hidden={activePanel !== 3}>
-          <DatasetWorkshop
-            active={activePanel === 3}
-            experiments={generatedExperiments}
-            runs={runs.filter((run) => Boolean(run.version_id))}
-            runsError={runsError}
-            agentName={generatedAgentName}
-            onRun={(dataset, name, jobId) => setRunDialog({ dataset, generatedName: name, jobId })}
-            onExperimentSelect={(id) => viewResult(id, 2)}
-          />
-        </section>
-      </main>
-
-      {runDialog ? (
+      {page && runDialog ? (
         <BenchmarkRunDialog
           key={runDialog.dataset}
           dataset={runDialog.dataset}
@@ -287,7 +282,6 @@ export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperi
         />
       ) : null}
 
-      <div className={`toast${toast ? " show" : ""}`} role="status">{toast}</div>
-    </div>
+    </main>
   );
 }

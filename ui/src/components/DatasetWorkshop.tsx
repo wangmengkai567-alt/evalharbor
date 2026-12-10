@@ -1,5 +1,5 @@
 import type { BenchmarkRun } from "../api/benchmarkRuns";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   CASE_CATEGORIES,
   datasetVersionLabel, generateDatasetDraft, listGeneratedDatasets, publishGeneratedDataset,
@@ -26,6 +26,7 @@ interface Review {
 
 interface Props {
   active: boolean;
+  requestedDatasetId: string | null;
   experiments: ExperimentSummary[];
   runs: BenchmarkRun[];
   runsError: string;
@@ -105,7 +106,8 @@ function CaseEditor({ item, rules, onChange, onRemove }: {
   );
 }
 
-export function DatasetWorkshop({ active, experiments, runs, runsError, agentName, onRun, onExperimentSelect }: Props) {
+export function DatasetWorkshop({ active, requestedDatasetId, experiments, runs, runsError, agentName, onRun, onExperimentSelect }: Props) {
+  const requestedDataset = useRef<HTMLLIElement>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [tools, setTools] = useState("");
@@ -134,6 +136,15 @@ export function DatasetWorkshop({ active, experiments, runs, runsError, agentNam
     );
     return () => controller.abort();
   }, [active]);
+
+  useEffect(() => {
+    if (!requestedDatasetId || !datasets) return;
+    const frame = window.requestAnimationFrame(() => {
+      requestedDataset.current?.scrollIntoView({ block: "nearest" });
+      requestedDataset.current?.querySelector("button")?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [requestedDatasetId, datasets]);
 
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -257,7 +268,7 @@ export function DatasetWorkshop({ active, experiments, runs, runsError, agentNam
             {datasets?.length === 0 && <p>审查并保存用例后，版本会出现在这里。</p>}
             <ul className="dataset-runs">
               {datasets?.map((item) => (
-                <li className="dataset-saved" key={item.dataset_id}>
+                <li className="dataset-saved" key={item.dataset_id} ref={requestedDatasetId === item.dataset_id ? requestedDataset : undefined}>
                   <div>
                     <strong>{item.name}</strong>
                     <small>{item.project_name}</small>

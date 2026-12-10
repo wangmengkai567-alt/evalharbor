@@ -1,20 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { WORKSPACE_PAGES, type Navigate, type WorkspacePage } from "../navigation";
 
-const PANELS = ["任务", "轨迹", "评估", "生成测试集"] as const;
-
-export function useDeck() {
-  const [activePanel, setPanel] = useState(0);
-
+export function useDeck(page: WorkspacePage | null, navigate: Navigate) {
   useEffect(() => {
+    if (!page) return;
+
     function onKey(event: KeyboardEvent) {
-      if (event.defaultPrevented) return;
-      if (event.target instanceof HTMLElement && event.target.closest("button, select, input, textarea, [contenteditable]")) return;
+      if (!page || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (event.target instanceof HTMLElement && event.target.closest("a, button, select, input, textarea, [contenteditable]")) return;
       const direction = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-      if (direction) setPanel((panel) => Math.max(0, Math.min(PANELS.length - 1, panel + direction)));
+      if (!direction) return;
+      const next = WORKSPACE_PAGES[WORKSPACE_PAGES.indexOf(page) + direction];
+      if (next) navigate(next);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  return { activePanel, setPanel, panels: PANELS };
+  }, [page, navigate]);
 }

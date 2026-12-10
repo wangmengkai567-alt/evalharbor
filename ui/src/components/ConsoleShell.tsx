@@ -1,0 +1,143 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { DatasetSummary } from "../api/experiments";
+import type { ExperimentSummary } from "../api/types";
+import { benchKey, benchmarkDisplayName, type Benchmark } from "../data/benchmarks";
+import { PAGE_LABELS, type ConsolePage, type Navigate } from "../navigation";
+import { ConsoleIcon, type ConsoleIconName } from "./ConsoleIcon";
+import { runLabel } from "./TraceControls";
+
+const NAVIGATION: { page: ConsolePage; icon: ConsoleIconName }[] = [
+  { page: "home", icon: "home" },
+  { page: "tasks", icon: "tasks" },
+  { page: "experiments", icon: "experiments" },
+  { page: "trace", icon: "trace" },
+  { page: "evaluation", icon: "evaluation" },
+  { page: "datasets", icon: "datasets" },
+];
+
+interface Props {
+  page: ConsolePage;
+  navigate: Navigate;
+  benchmarks: Benchmark[];
+  experiments: ExperimentSummary[];
+  datasets: DatasetSummary[];
+  onOpenBenchmark: (id: string) => void;
+  children: ReactNode;
+}
+
+export function ConsoleShell({ page, navigate, benchmarks, experiments, datasets, onOpenBenchmark, children }: Props) {
+  const content = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const guide = useRef<HTMLDialogElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLocaleLowerCase();
+  const hour = new Date().getHours();
+  const greeting = hour < 6 || hour >= 18 ? "晚上好" : hour < 12 ? "上午好" : "下午好";
+
+  useEffect(() => {
+    content.current?.scrollTo(0, 0);
+  }, [page]);
+
+  function openSearch() {
+    if (dialog.current?.open) return;
+    setQuery("");
+    dialog.current?.showModal();
+    search.current?.focus();
+  }
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k") return;
+      if (document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      openSearch();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const matches = (label: string) => label.toLocaleLowerCase().includes(term);
+  const results = [
+    ...benchmarks.filter((item) => matches(`${benchmarkDisplayName(item)} ${benchKey(item)} ${item.name}`)).slice(0, 5).map((item) => ({
+      id: `benchmark-${benchKey(item)}`,
+      icon: "tasks" as const,
+      label: benchmarkDisplayName(item),
+      detail: "基准测试",
+      open: () => onOpenBenchmark(benchKey(item)),
+    })),
+    ...experiments.filter((item) => matches(`${item.dataset_name} ${item.name ?? ""} ${runLabel(item)}`)).slice(0, 4).map((item) => ({
+      id: `experiment-${item.id}`,
+      icon: "experiments" as const,
+      label: item.name || item.dataset_name,
+      detail: runLabel(item),
+      open: () => navigate("evaluation", item.id),
+    })),
+    ...datasets.filter((item) => item.metadata?.source === "generated" && matches(item.name ?? "")).slice(0, 3).map((item) => ({
+      id: `dataset-${item.id}`,
+      icon: "datasets" as const,
+      label: item.name ?? item.id,
+      detail: "生成测试集",
+      open: () => navigate("datasets", item.id),
+    })),
+  ];
+
+  return (
+    <div className="console-shell">
+      <aside className="console-sidebar">
+        <button type="button" className="console-brand" onClick={() => navigate("home")} aria-label="A²E 智能体评测平台首页">
+          <span className="console-brand-mark" aria-hidden="true" />
+          <strong>智能体评测平台</strong>
+        </button>
+        <nav className="console-nav" aria-label="主导航">
+          {NAVIGATION.map(({ page: target, icon }) => (
+            <button key={target} type="button" aria-current={page === target ? "page" : undefined} onClick={() => navigate(target)}>
+              <ConsoleIcon name={icon} />
+              {PAGE_LABELS[target]}
+            </button>
+          ))}
+        </nav>
+        <button type="button" className="console-quick-eval" onClick={() => navigate("tasks")}>
+          <strong>快速评测<br />你的智能体能力</strong><ConsoleIcon name="arrow" />
+        </button>
+      </aside>
+      <div className={`console-main console-main--${page}`}>
+        <header className="console-header">
+          {page === "home" && <div className="console-greeting"><small>{greeting}，</small><strong>欢迎使用 智能体评测平台</strong></div>}
+          <button type="button" className="console-search-trigger" onClick={openSearch} aria-label="搜索基准、实验和测试集">
+            <ConsoleIcon name="search" size={18} />
+            <span>搜索基准、实验和测试集</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <button type="button" className="console-header-action" aria-label="查看实验动态" title="实验动态" onClick={() => navigate("experiments")}><ConsoleIcon name="activity" /></button>
+          <button type="button" className="console-header-action" aria-label="查看使用指南" title="使用指南" onClick={() => guide.current?.showModal()}><ConsoleIcon name="help" /></button>
+        </header>
+        <div ref={content} className="console-content">{children}</div>
+      </div>
+      <dialog ref={guide} className="console-search-dialog console-guide" aria-labelledby="console-guide-title">
+        <h2 id="console-guide-title">开始第一次评测</h2>
+        <ol><li>进入「评测任务」，选一项可运行的基准。</li><li>点击「运行测试」，选择框架和样本数，再开始实验。</li><li>在「实验管理」打开这场实验，查看结果和执行轨迹。</li></ol>
+        <button type="button" className="console-secondary" onClick={() => guide.current?.close()}>关闭</button>
+      </dialog>
+      <dialog ref={dialog} className="console-search-dialog" aria-label="搜索评测工作台">
+        <div className="console-search-field">
+          <ConsoleIcon name="search" size={20} />
+          <input ref={search} aria-label="搜索基准、实验和测试集" value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="搜索基准、实验和测试集" />
+          <button type="button" className="console-icon-button" aria-label="关闭搜索" onClick={() => dialog.current?.close()}><ConsoleIcon name="close" size={18} /></button>
+        </div>
+        <ul className="console-search-results">
+          {results.map((item) => (
+            <li key={item.id}>
+              <button type="button" onClick={() => { dialog.current?.close(); item.open(); }}>
+                <ConsoleIcon name={item.icon} size={18} />
+                <span><strong>{item.label}</strong><small>{item.detail}</small></span>
+                <ConsoleIcon name="arrow" size={16} />
+              </button>
+            </li>
+          ))}
+        </ul>
+        {!results.length && <p className="console-empty">没有找到匹配的项目。</p>}
+      </dialog>
+    </div>
+  );
+}

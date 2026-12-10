@@ -46,7 +46,7 @@
 <html lang="zh-CN">
   <head>
     <title>A2E 智能体评测平台</title>
-    <link rel="icon" href="{{basename}}/favicon.ico" type="image/x-icon"></link>
+    <link rel="icon" href="{{basename}}/ailab-logo.png" type="image/png">
     <meta charset="UTF-8" />
     <meta name="title" content="A2E 智能体评测平台" />
     <meta name="description" content="上海人工智能实验室智能体评测平台" />
@@ -61,10 +61,9 @@
     <link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&family=Geist+Mono:wght@100..900&display=swap" rel="stylesheet">
     {% endif %}
     {% if not is_development -%}
-      {% set _ = collect_assets('index.tsx') -%}
+      {% set _ = collect_assets('src/index.tsx') -%}
       {{- render_css() -}}
     {%- endif -%}
-    <script src="{{basename}}/modernizr.js"></script>
     {% if fullstory_org -%}
     <script>
       window['_fs_host'] = 'fullstory.com';
@@ -125,7 +124,7 @@
         window.__vite_plugin_react_preamble_installed__ = true
       </script>
       <script type="module" src="http://localhost:{{ vite_port }}/@vite/client"></script>
-      <script type="module" src="http://localhost:{{ vite_port }}/index.tsx"></script>
+      <script type="module" src="http://localhost:{{ vite_port }}/src/index.tsx"></script>
     {%- else -%}
       {{- render_js() -}}
     {%- endif -%}

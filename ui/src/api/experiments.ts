@@ -10,9 +10,16 @@ import {
   uniqStrings,
 } from "../utils/dbIdentity";
 
-interface DatasetRow {
+export interface DatasetSummary {
+  created_at?: string;
   id: string;
   name?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface WorkspaceData {
+  datasets: DatasetSummary[];
+  experiments: ExperimentSummary[];
 }
 
 interface ExperimentRow {
@@ -33,27 +40,28 @@ interface Page<T> {
   next_cursor?: string | null;
 }
 
-async function fetchPages<T>(path: string, limit: number): Promise<T[]> {
+async function fetchPages<T>(path: string, limit: number, signal?: AbortSignal): Promise<T[]> {
   const out: T[] = [];
   let cursor: string | null | undefined = null;
   do {
     const params = new URLSearchParams({ limit: String(limit) });
     if (cursor) params.set("cursor", cursor);
     const sep = path.includes("?") ? "&" : "?";
-    const page = await fetchJSON<Page<T>>(`${path}${sep}${params.toString()}`);
+    const page = await fetchJSON<Page<T>>(`${path}${sep}${params.toString()}`, { signal });
     out.push(...(page.data ?? []));
     cursor = page.next_cursor;
   } while (cursor);
   return out;
 }
 
-export async function listExperiments(): Promise<ExperimentSummary[]> {
-  const datasets = await fetchPages<DatasetRow>("/v1/datasets", 100);
+export async function listWorkspaceData(signal?: AbortSignal): Promise<WorkspaceData> {
+  const datasets = await fetchPages<DatasetSummary>("/v1/datasets", 100, signal);
   const out: ExperimentSummary[] = [];
   for (const ds of datasets) {
     const experiments = await fetchPages<ExperimentRow>(
       `/v1/datasets/${encodeURIComponent(ds.id)}/experiments`,
       100,
+      signal,
     );
     for (const exp of experiments) {
       out.push({
@@ -72,12 +80,17 @@ export async function listExperiments(): Promise<ExperimentSummary[]> {
     }
   }
   out.sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
-  return out;
+  return { datasets, experiments: out };
 }
 
-export async function getExperimentJson(experimentId: string): Promise<ExperimentRecord[]> {
+export async function listExperiments(): Promise<ExperimentSummary[]> {
+  return (await listWorkspaceData()).experiments;
+}
+
+export async function getExperimentJson(experimentId: string, signal?: AbortSignal): Promise<ExperimentRecord[]> {
   const data = await fetchJSON<ExperimentRecord[] | { data?: ExperimentRecord[] }>(
     `/v1/experiments/${encodeURIComponent(experimentId)}/json`,
+    { signal },
   );
   if (Array.isArray(data)) return data;
   return data.data ?? [];

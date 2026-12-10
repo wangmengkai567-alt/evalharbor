@@ -2,6 +2,10 @@ import type { AgentInfo, Annotation, ExperimentRecord, ExperimentSummary } from 
 import { benchExperiments, normKey, type Benchmark } from "../data/benchmarks";
 import { dbAgentFromExperiment } from "./dbIdentity";
 
+export function experimentRunCount(experiment: ExperimentSummary): number {
+  return (experiment.successful_run_count ?? 0) + (experiment.failed_run_count ?? 0);
+}
+
 export function agentTokens(agent: AgentInfo): string[] {
   return [agent.id, agent.label, ...(agent.aliases ?? [])].map(normKey).filter(Boolean);
 }

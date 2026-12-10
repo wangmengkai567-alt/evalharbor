@@ -1,6 +1,5 @@
 import { benchExperiments, benchmarkDisplayName, normKey, benchKey, CATS, CAPS, type Benchmark } from "../data/benchmarks";
-import type { AgentInfo, ExperimentSummary } from "../api/types";
-import { benchDefaultSelection } from "../utils/eval";
+import type { ExperimentSummary } from "../api/types";
 import { Fragment, useState, useMemo } from "react";
 
 const YEARS = ["2020", "2021", "2022", "2023", "2024", "2025", "2026"];
@@ -21,9 +20,8 @@ interface Props {
   benchmarks: Benchmark[];
   experiments: ExperimentSummary[];
   selectedKey: string | null;
-  runnableBenchmarks: ReadonlySet<string>;
-  onStartBenchmark: (key: string) => void;
-  onSelect: (b: Benchmark, exp: ExperimentSummary, agent: AgentInfo | null) => void;
+  runnableBenchmarks: ReadonlySet<string> | null;
+  onOpenBenchmark: (key: string) => void;
 }
 
 function BenchGrid({
@@ -33,8 +31,7 @@ function BenchGrid({
   experiments,
   selectedKey,
   runnableBenchmarks,
-  onStartBenchmark,
-  onSelect,
+  onOpenBenchmark,
 }: {
   face: (typeof TREE_FACES)[number];
   benchmarks: Benchmark[];
@@ -42,8 +39,7 @@ function BenchGrid({
   experiments: ExperimentSummary[];
   selectedKey: string | null;
   runnableBenchmarks: Props["runnableBenchmarks"];
-  onStartBenchmark: Props["onStartBenchmark"];
-  onSelect: Props["onSelect"];
+  onOpenBenchmark: Props["onOpenBenchmark"];
 }) {
   return (
     <div className="bench-wrap">
@@ -63,27 +59,23 @@ function BenchGrid({
             {face.cols.map((_, ci) => (
               <div key={`${y}-${ci}`} className="bench-cell">
                 {benchmarks.filter((b) => face.colOf(b) === ci && b.year === y).map((b) => {
-                  const exps = benchExperiments(b, experiments);
-                  const key = normKey(benchKey(b));
-                  const runnable = runnableBenchmarks.has(benchKey(b));
+                  const experimentCount = benchExperiments(b, experiments).length;
+                  const benchmarkId = benchKey(b);
+                  const key = normKey(benchmarkId);
+                  const runnable = runnableBenchmarks?.has(benchmarkId);
                   return (
                     <button
                       key={key}
                       type="button"
-                      className={`bench-chip d-${b.diff}${exps.length ? " avail" : ""}${runnable ? " run-ready" : ""}${selectedKey === key ? " sel" : ""}`}
-                      title={exps.length ? `${b.name} · ${exps.length} 次实验` : `${b.name} · 暂无结果`}
-                      disabled={!exps.length && !runnable}
-                      onClick={() => {
-                        if (runnable) {
-                          onStartBenchmark(benchKey(b));
-                          return;
-                        }
-                        const sel = benchDefaultSelection(b, experiments);
-                        if (sel) onSelect(sel.b, sel.exp, sel.agent);
-                      }}
+                      className={`bench-chip d-${b.diff}${experimentCount ? " avail" : ""}${selectedKey === key ? " sel" : ""}`}
+                      aria-haspopup="dialog"
+                      onClick={() => onOpenBenchmark(benchmarkId)}
                     >
                       <span className="bench-name">{benchmarkDisplayName(b)}</span>
-                      {runnable && !exps.length ? <span className="bench-run-availability">可运行 · 暂无实验</span> : null}
+                      <span className="bench-run-availability">
+                        {runnableBenchmarks ? (runnable ? "可运行 · " : "暂未开放运行 · ") : ""}
+                        {experimentCount ? `${experimentCount} 次实验` : "暂无实验"}
+                      </span>
                       {b.date ? <span className="bench-date">{b.date}</span> : null}
                     </button>
                   );
@@ -102,8 +94,7 @@ function CubeScene({
   experiments,
   selectedKey,
   runnableBenchmarks,
-  onStartBenchmark,
-  onSelect,
+  onOpenBenchmark,
 }: Props) {
   const [faceIdx, setFaceIdx] = useState(0);
   const [spin, setSpin] = useState<{ from: number; to: number; key: number } | null>(null);
@@ -128,7 +119,7 @@ function CubeScene({
         </button>
       </div>
       <div className={`cube-scene${spin ? " is-spinning" : ""}`}>
-        <div className="cube-static" aria-hidden={Boolean(spin)}>
+        <div className="cube-static" inert={Boolean(spin)}>
           <BenchGrid
             face={TREE_FACES[faceIdx]}
             benchmarks={benchmarks}
@@ -136,14 +127,15 @@ function CubeScene({
             experiments={experiments}
             selectedKey={selectedKey}
             runnableBenchmarks={runnableBenchmarks}
-            onStartBenchmark={onStartBenchmark}
-            onSelect={onSelect}
+            onOpenBenchmark={onOpenBenchmark}
           />
         </div>
         {spin ? (
           <div
             key={spin.key}
             className="cube-anim"
+            inert
+            aria-hidden="true"
             onAnimationEnd={(e) => {
               if (e.currentTarget === e.target) setSpin(null);
             }}
@@ -157,8 +149,7 @@ function CubeScene({
                 experiments={experiments}
                 selectedKey={selectedKey}
                 runnableBenchmarks={runnableBenchmarks}
-                onStartBenchmark={onStartBenchmark}
-                onSelect={onSelect}
+                onOpenBenchmark={onOpenBenchmark}
               />
               </div>
           ))}
@@ -169,8 +160,8 @@ function CubeScene({
   );
 }
 
-export function BenchmarkTree({ benchmarks, experiments, selectedKey, runnableBenchmarks, onStartBenchmark, onSelect }: Props) {
-  const linked = benchmarks.filter((b) => benchExperiments(b, experiments).length).map((b) => b.name);
+export function BenchmarkTree({ benchmarks, experiments, selectedKey, runnableBenchmarks, onOpenBenchmark }: Props) {
+  const linkedCount = benchmarks.filter((b) => benchExperiments(b, experiments).length > 0).length;
 
   return (
     <article className="panel bench">
@@ -178,15 +169,14 @@ export function BenchmarkTree({ benchmarks, experiments, selectedKey, runnableBe
         <p className="kicker">任务</p>
         <h2 className="bench-title">智能体基准测试</h2>
         <p className="muted" style={{ margin: "-4px 0 4px", fontSize: 12 }}>
-          {experiments.length} 场实验已有结果 · 覆盖 {linked.length}/23 项基准测试
+          {experiments.length} 场实验已有结果 · 覆盖 {linkedCount}/{benchmarks.length} 项基准测试
         </p>
         <CubeScene
           benchmarks={benchmarks}
           experiments={experiments}
           selectedKey={selectedKey}
           runnableBenchmarks={runnableBenchmarks}
-          onStartBenchmark={onStartBenchmark}
-          onSelect={onSelect}
+          onOpenBenchmark={onOpenBenchmark}
         />
         <div className="bench-legend">
           {Object.values(DIFF_LABEL).map(([label, color]) => (
@@ -195,10 +185,6 @@ export function BenchmarkTree({ benchmarks, experiments, selectedKey, runnableBe
               {label}
             </span>
           ))}
-          <span>
-            <i className="bench-unavailable-key" />
-            暂无结果
-          </span>
         </div>
       </div>
     </article>

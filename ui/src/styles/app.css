@@ -1037,42 +1037,16 @@ body {
   color: var(--text);
   background: var(--card);
   cursor: pointer;
-  opacity: 0.5;
   transition:
     transform 0.15s var(--ease-spring),
-    box-shadow 0.2s,
-    opacity 0.2s;
+    border-color 0.2s,
+    box-shadow 0.2s;
 }
-.bench-chip:not(:disabled):hover {
+.bench-chip:hover {
+  border-color: var(--accent);
   transform: translateY(-1px);
 }
-.bench-chip:disabled {
-  color: color-mix(in srgb, var(--text-2) 82%, transparent);
-  cursor: not-allowed;
-  opacity: 1;
-  box-shadow: none;
-}
-.bench-chip:disabled::after {
-  content: none;
-}
-.bench-chip:disabled.d-found {
-  background: color-mix(in srgb, #8e8e93 5%, var(--card));
-  border-color: color-mix(in srgb, #8e8e93 13%, var(--hair));
-}
-.bench-chip:disabled.d-med {
-  background: color-mix(in srgb, #2bc0a8 5%, var(--card));
-  border-color: color-mix(in srgb, #2bc0a8 13%, var(--hair));
-}
-.bench-chip:disabled.d-hard {
-  background: color-mix(in srgb, #ff9f0a 5%, var(--card));
-  border-color: color-mix(in srgb, #ff9f0a 13%, var(--hair));
-}
-.bench-chip:disabled.d-front {
-  background: color-mix(in srgb, #ff375f 5%, var(--card));
-  border-color: color-mix(in srgb, #ff375f 13%, var(--hair));
-}
 .bench-chip.avail {
-  opacity: 1;
   box-shadow:
     0 6px 18px rgb(0 0 0 / 0.07),
     0 1px 4px rgb(0 0 0 / 0.05);
@@ -1088,7 +1062,8 @@ body {
   background: var(--green);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 18%, transparent);
 }
-.bench-chip.sel {
+.bench-chip.sel,
+.bench-chip:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -1225,11 +1200,6 @@ body {
   width: 13px;
   height: 13px;
   border-radius: 4px;
-}
-.bench-legend .bench-unavailable-key {
-  border: 1px solid var(--hair);
-  background: var(--card-2);
-  opacity: 0.42;
 }
 .skillmem-wrap {
   flex: 1 1 auto;
@@ -3762,10 +3732,8 @@ pre.json {
   cursor: pointer;
 }
 
-.bench-chip.run-ready {
-  opacity: 1;
-}
 .bench-run-availability {
+  margin-top: 3px;
   font-size: 11px;
   color: var(--text-2);
 }

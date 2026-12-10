@@ -49,6 +49,7 @@ export function BenchmarkRunDialog({
   const selectedVersion = versions?.find(({ version_id }) => version_id === versionId) ?? versions?.[0];
   const history = generated ? experiments.filter((entry) => entry.dataset_version_id === selectedVersion?.version_id) : experiments;
   const selectedHistory = history.find(({ id }) => id === historyId) ?? history[0];
+  const showRunForm = generated || Boolean(agents?.length);
   const canRun = Boolean(selectedAgent && (!generated || selectedVersion));
 
   useEffect(() => {
@@ -102,7 +103,7 @@ export function BenchmarkRunDialog({
   const resultId = run?.experiment_id;
   return (
     <dialog ref={dialogRef} className="bench-run-dialog" aria-labelledby="bench-run-title" onClose={onClose}>
-      <h2 id="bench-run-title">{run ? "实验任务" : generated ? "运行评测" : "新建实验"}</h2>
+      <h2 id="bench-run-title">{run ? "实验任务" : generated ? "运行评测" : "基准详情"}</h2>
       <p className="bench-run-name">{name}</p>
       {run ? (
         <div className="bench-run-detail" role={run.status === "error" ? "alert" : "status"}>
@@ -120,28 +121,36 @@ export function BenchmarkRunDialog({
         </div>
       ) : null}
 
+      {!showRunForm && !agentsError ? (
+        <p className="muted" role="status">
+          {agents === null ? "正在查询网页运行状态…" : "此基准暂未开放网页运行。"}
+        </p>
+      ) : null}
+
       <form onSubmit={(event) => void start(event)}>
-        <fieldset className="bench-run-setup" disabled={busy}>
-          {generated ? (
-            <label>测试集版本
-              <select value={selectedVersion?.version_id ?? ""} disabled={!versions?.length} onChange={(event) => setVersionId(event.currentTarget.value)}>
-                {!versions?.length ? <option value="">{versions === null && !versionsError ? "正在加载版本…" : "暂无可用版本"}</option> : null}
-                {versions?.map(({ version_id }) => <option key={version_id} value={version_id}>{datasetVersionLabel(version_id)}</option>)}
+        {showRunForm ? (
+          <fieldset className="bench-run-setup" disabled={busy}>
+            {generated ? (
+              <label>测试集版本
+                <select value={selectedVersion?.version_id ?? ""} disabled={!versions?.length} onChange={(event) => setVersionId(event.currentTarget.value)}>
+                  {!versions?.length ? <option value="">{versions === null && !versionsError ? "正在加载版本…" : "暂无可用版本"}</option> : null}
+                  {versions?.map(({ version_id }) => <option key={version_id} value={version_id}>{datasetVersionLabel(version_id)}</option>)}
+                </select>
+              </label>
+            ) : null}
+            <label>{generated ? "智能体适配器" : "智能体框架"}
+              <select value={selectedAgent?.id ?? ""} disabled={!agents?.length} onChange={(event) => setAgentId(event.currentTarget.value)}>
+                {!agents?.length ? <option value="">{agents === null && !agentsError ? "正在加载适配器…" : "暂无可用选项"}</option> : null}
+                {agents?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
               </select>
             </label>
-          ) : null}
-          <label>{generated ? "智能体适配器" : "智能体框架"}
-            <select value={selectedAgent?.id ?? ""} disabled={!agents?.length} onChange={(event) => setAgentId(event.currentTarget.value)}>
-              {!agents?.length ? <option value="">{agents === null && !agentsError ? "正在加载适配器…" : "暂无可用选项"}</option> : null}
-              {agents?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-            </select>
-          </label>
-          {generated ? null : (
-            <label>样本数
-              <input type="number" min={1} step={1} required value={n} onChange={(event) => setN(event.currentTarget.value)} />
-            </label>
-          )}
-        </fieldset>
+            {generated ? null : (
+              <label>样本数
+                <input type="number" min={1} step={1} required value={n} onChange={(event) => setN(event.currentTarget.value)} />
+              </label>
+            )}
+          </fieldset>
+        ) : null}
         {selectedHistory ? (
           <div className="bench-run-history">
             <label>历史实验
@@ -165,9 +174,11 @@ export function BenchmarkRunDialog({
         ) : null}
         <div className="bench-run-actions">
           <button type="button" onClick={() => dialogRef.current?.close()}>关闭</button>
-          <button type="submit" className="bench-run-start" disabled={busy || !canRun}>
-            {submitting ? "正在提交…" : "开始实验"}
-          </button>
+          {showRunForm ? (
+            <button type="submit" className="bench-run-start" disabled={busy || !canRun}>
+              {submitting ? "正在提交…" : "开始实验"}
+            </button>
+          ) : null}
         </div>
       </form>
     </dialog>

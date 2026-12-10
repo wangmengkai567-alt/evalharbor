@@ -10,7 +10,7 @@ import {
 } from "../api/benchmarkRuns";
 
 export function useBenchmarkRuns() {
-  const [options, setOptions] = useState<BenchmarkRunOptions>({});
+  const [options, setOptions] = useState<BenchmarkRunOptions | null>(null);
   const [optionsError, setOptionsError] = useState("");
   const [adapters, setAdapters] = useState<RunAgentOption[] | null>(null);
   const [adaptersError, setAdaptersError] = useState("");

@@ -51,7 +51,7 @@ export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperi
   const [toast, setToast] = useState("");
   const [activeSample, setActiveSample] = useState(0);
   const { options, optionsError, adapters, adaptersError, runs, runsError, track } = useBenchmarkRuns();
-  const runnableBenchmarks = useMemo(() => new Set(Object.keys(options)), [options]);
+  const runnableBenchmarks = useMemo(() => options && new Set(Object.keys(options)), [options]);
   const [runDialog, setRunDialog] = useState<{ dataset: string; jobId?: string; generatedName?: string } | null>(null);
   const [autoOpenJobId, setAutoOpenJobId] = useState<string | null>(null);
   const [requestedResult, setRequestedResult] = useState<{ id: string; panel: 1 | 2 } | null>(null);
@@ -233,8 +233,7 @@ export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperi
             experiments={benchmarkExperiments}
             selectedKey={selectedBench ? normKey(benchKey(selectedBench)) : null}
             runnableBenchmarks={runnableBenchmarks}
-            onStartBenchmark={(dataset) => setRunDialog({ dataset })}
-            onSelect={(_, exp) => selectExperiment(exp.id, true)}
+            onOpenBenchmark={(dataset) => setRunDialog({ dataset })}
           />
         </section>
         <section id="workspace-view-1" className="workspace-view" aria-label="轨迹" hidden={activePanel !== 1}>
@@ -276,8 +275,8 @@ export function Deck({ experiments, initialExperimentId, onBack, onRefreshExperi
           dataset={runDialog.dataset}
           name={runDialog.generatedName ?? benchmarkName(runDialog.dataset)}
           generated={generatedDialog}
-          agents={generatedDialog ? adapters : (options[runDialog.dataset] ?? []).map((id) => ({ id, label: `${agentDisplayName(id)}（${id}）` }))}
-          agentsError={generatedDialog ? adaptersError : undefined}
+          agents={generatedDialog ? adapters : options && (options[runDialog.dataset] ?? []).map((id) => ({ id, label: `${agentDisplayName(id)}（${id}）` }))}
+          agentsError={generatedDialog ? adaptersError : optionsError}
           experiments={generatedDialog
             ? generatedExperiments.filter((experiment) => experiment.dataset_id === runDialog.dataset)
             : runBenchmark ? benchExperiments(runBenchmark, benchmarkExperiments) : []}

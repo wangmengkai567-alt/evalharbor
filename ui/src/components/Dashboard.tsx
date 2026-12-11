@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { getExperimentJson, type WorkspaceData } from "../api/experiments";
 import { datasetVersionLabel } from "../api/generatedDatasets";
 import type { ExperimentSummary } from "../api/types";
@@ -7,8 +7,10 @@ import type { ConsolePage, Navigate } from "../navigation";
 import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
 import { benchmarkGradeScore, experimentRunCount } from "../utils/eval";
 import { ConsoleIcon, type ConsoleIconName } from "./ConsoleIcon";
+import { HeroApparatus } from "./motion/HeroApparatus";
+import { NumberTicker } from "./motion/NumberTicker";
 import { runLabel } from "./TraceControls";
-import glassLoop from "../assets/dashboard-loop.webp";
+import { useSpotlight } from "../hooks/useSpotlight";
 
 function CountHistory({ dates, label }: { dates: number[]; label: string }) {
   const times = dates.filter(Number.isFinite).sort((a, b) => a - b);
@@ -24,6 +26,33 @@ function CountHistory({ dates, label }: { dates: number[]; label: string }) {
 }
 
 const dateLabel = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit" });
+
+interface StatCardProps {
+  label: string;
+  value: number | string;
+  detail: string;
+  icon: ConsoleIconName;
+  page: ConsolePage;
+  history: { dates: number[]; label: string };
+  navigate: Navigate;
+}
+
+function StatCard({ label, value, detail, icon, page, history, navigate }: StatCardProps) {
+  const ref = useSpotlight<HTMLButtonElement>({ tilt: 2.2, radius: 260 });
+  return (
+    <button ref={ref} type="button" className="dashboard-card dashboard-stat spotlight" onClick={() => navigate(page)}>
+      <span className={`dashboard-icon dashboard-icon--${icon}`}><ConsoleIcon name={icon} size={23} /></span>
+      <span className="dashboard-stat-copy">
+        <span className="dashboard-stat-label">{label}</span>
+        <span className="dashboard-stat-value">
+          <strong><NumberTicker value={value} /></strong>
+          <small>{detail}</small>
+        </span>
+      </span>
+      <CountHistory {...history} />
+    </button>
+  );
+}
 
 interface Props {
   data: WorkspaceData | null;
@@ -78,17 +107,37 @@ function ScoreTrend({ scores }: { scores: ScoredExperiment[] }) {
       <svg viewBox="0 0 320 100" preserveAspectRatio="none" role="img" aria-label={plot.map(({ time, score }) => `${dateLabel.format(time)} 得分 ${score.toFixed(3)}`).join("，")}>
         <defs>
           <linearGradient id="dashboard-score-fill" x2="0" y2="1">
-            <stop offset="0%" stopColor="#7c82f5" stopOpacity=".34" />
-            <stop offset="100%" stopColor="#7c82f5" stopOpacity=".02" />
+            <stop offset="0%" stopColor="#5b57d1" stopOpacity=".18" />
+            <stop offset="100%" stopColor="#5b57d1" stopOpacity=".01" />
           </linearGradient>
         </defs>
-        {[12, 50, 88].map((y) => <line key={y} x1="0" x2="320" y1={y} y2={y} stroke="#d7e1f2" strokeDasharray="3 3" />)}
+        {[12, 50, 88].map((y) => <line key={y} x1="0" x2="320" y1={y} y2={y} stroke="#e3e8f2" strokeDasharray="3 3" />)}
         {plot.length > 1 && <>
-          <polygon points={`${plot[0].x},88 ${series} ${plot[plot.length - 1].x},88`} fill="url(#dashboard-score-fill)" />
-          <polyline points={series} stroke="#5a63e8" strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke" />
+          <polygon className="trend-area" points={`${plot[0].x},88 ${series} ${plot[plot.length - 1].x},88`} fill="url(#dashboard-score-fill)" />
+          <polyline
+            className="trend-line"
+            pathLength={1}
+            points={series}
+            stroke="#5b57d1"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="none"
+            vectorEffect="non-scaling-stroke"
+          />
         </>}
-        {plot.map(({ id, x, y, score, time }) => (
-          <circle key={id} cx={x} cy={y} r="3.8" fill="#5a63e8" stroke="white" strokeWidth="1.5">
+        {plot.map(({ id, x, y, score, time }, index) => (
+          <circle
+            className="trend-point"
+            key={id}
+            cx={x}
+            cy={y}
+            r="3.4"
+            fill="#5b57d1"
+            stroke="white"
+            strokeWidth="1.5"
+            style={{ animationDelay: `${140 + index * 55}ms` }}
+          >
             <title>{dateLabel.format(time)} · {score.toFixed(3)}</title>
           </circle>
         ))}
@@ -103,6 +152,11 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
   const [scoresLoading, setScoresLoading] = useState(false);
   const [scoreError, setScoreError] = useState(false);
   const [selectedCohort, setSelectedCohort] = useState("");
+  const [ringReady, setRingReady] = useState(false);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setRingReady(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const recentIds = JSON.stringify(
     experiments.slice(0, 12).map((experiment) => [experiment.id, experiment.successful_run_count, experiment.failed_run_count]),
   );
@@ -193,7 +247,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
             <button type="button" className="console-secondary" onClick={() => navigate("datasets")}><ConsoleIcon name="tasks" size={18} />生成评测测试集</button>
           </div>
         </div>
-        <img className="dashboard-hero-art" src={glassLoop} alt="" fetchPriority="high" />
+        <HeroApparatus />
         <div className="dashboard-hero-visual">
           <div className="dashboard-hero-links" role="group" aria-label="评测快捷入口">
             {HERO_LINKS.map(({ page, label, icon }) => (
@@ -204,12 +258,8 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
       </section>
 
       <section className="dashboard-stats" aria-label="评测概览">
-        {cards.map(({ label, value, detail, icon, page }) => (
-          <button type="button" key={page} className="dashboard-card dashboard-stat" onClick={() => navigate(page)}>
-            <span className={`dashboard-icon dashboard-icon--${icon}`}><ConsoleIcon name={icon} size={23} /></span>
-            <span className="dashboard-stat-copy"><span className="dashboard-stat-label">{label}</span><strong>{value}</strong> <small>{detail}</small></span>
-            <CountHistory {...history[page]} />
-          </button>
+        {cards.map((card) => (
+          <StatCard key={card.page} {...card} history={history[card.page]} navigate={navigate} />
         ))}
       </section>
 
@@ -247,7 +297,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
                 <li key={experiment.id}>
                   <button type="button" onClick={() => navigate("evaluation", experiment.id)}>
                     <span className="dashboard-icon dashboard-icon--experiments"><ConsoleIcon name="experiments" size={19} /></span>
-                    <span><strong>{experimentTitle(experiment)}</strong><small>{agent ? agentDisplayName(agent.label) + " · " : ""}{runLabel(experiment)}</small></span>
+                    <span><strong title={experimentTitle(experiment)}>{experimentTitle(experiment)}</strong><small title={`${agent ? agentDisplayName(agent.label) + " · " : ""}${runLabel(experiment)}`}>{agent ? agentDisplayName(agent.label) + " · " : ""}{runLabel(experiment)}</small></span>
                     <span className="dashboard-result-status" data-failed={hasFailedSamples}>{hasFailedSamples ? "有失败样本" : "已有结果"}</span>
                     <b>{score === undefined ? "—" : score.toFixed(2)}</b>
                   </button>
@@ -265,7 +315,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
               <li key={id}>
                 <button type="button" onClick={() => navigate("evaluation", id)}>
                   <span className="dashboard-rank">{index + 1}</span>
-                  <span><strong>{label}</strong><span className="dashboard-ranking-track"><i style={{ width: `${Math.max(0, score) / Math.max(1, ranked[0].score) * 100}%` }} /></span></span>
+                  <span><strong title={label}>{label}</strong><span className="dashboard-ranking-track"><i style={{ width: `${Math.max(0, score) / Math.max(1, ranked[0].score) * 100}%` }} /></span></span>
                   <b>{score.toFixed(2)}</b>
                 </button>
               </li>
@@ -282,7 +332,13 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
             <button type="button" className="console-link" onClick={() => navigate("datasets")}>管理 <ConsoleIcon name="arrow" size={15} /></button>
           </div>
           <div className="dashboard-dataset-summary">
-            <div className="dashboard-ring" style={{ background: datasetCount ? `conic-gradient(#25bfcf ${generatedCount / datasetCount * 100}%, #9d91ed 0)` : undefined }}>
+            <div
+              className="dashboard-ring"
+              style={datasetCount ? {
+                background: "conic-gradient(#25bfcf var(--donut), #9d91ed 0)",
+                "--donut": `${ringReady ? generatedCount / datasetCount * 100 : 0}%`,
+              } as CSSProperties : undefined}
+            >
               <span><strong>{data ? datasetCount : "—"}</strong><small>测试集</small></span>
             </div>
             <dl>

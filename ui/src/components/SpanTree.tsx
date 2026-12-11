@@ -175,12 +175,14 @@ function TraceNodeRow({
 function TreeItem({
   node,
   level,
+  index,
   t0,
   total,
   isLast,
 }: {
   node: TreeNode;
   level: number;
+  index: number;
   t0: number;
   total: number;
   isLast: boolean;
@@ -192,7 +194,7 @@ function TreeItem({
   return (
     <li
       className={`trace-flow-item ${level ? "child" : "root"} ${isTraceRootNode(node) ? "flow-root" : ""} ${isLast ? "last" : ""}`}
-      style={{ ["--level" as string]: level }}
+      style={{ ["--level" as string]: level, ["--i" as string]: index }}
     >
       {level > 0 ? (
         <>
@@ -222,6 +224,7 @@ function TreeItem({
               key={spanId(c.span, i)}
               node={c}
               level={level + 1}
+              index={i}
               t0={t0}
               total={total}
               isLast={i === node.children.length - 1}
@@ -295,6 +298,7 @@ export function SpanTree({ spans }: { spans: SpanNode[] }) {
             key={spanId(n.span, i)}
             node={n}
             level={0}
+            index={i}
             t0={t0}
             total={total}
             isLast={i === roots.length - 1}

@@ -22,7 +22,7 @@ const RUN_STATUS_LABELS: Record<string, string> = {
 function statusPill(status: string) {
   const s = String(status || "ok").toLowerCase();
   const cls = s === "error" || s === "failed" ? "bad" : s === "ok" || s === "success" ? "good" : "";
-  return <span className={`pill status ${cls}`}>{RUN_STATUS_LABELS[s] ?? s}</span>;
+  return <span className={`pill status ${cls}`} data-status={s}>{RUN_STATUS_LABELS[s] ?? s}</span>;
 }
 
 const TRACE_METRIC_GROUPS = catalogMetricGroups();

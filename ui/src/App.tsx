@@ -1,15 +1,42 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { listWorkspaceData, type WorkspaceData } from "./api/experiments";
 import { Deck } from "./components/Deck";
 import { ConsoleShell } from "./components/ConsoleShell";
 import { Dashboard } from "./components/Dashboard";
 import { benchmarksFromExperiments } from "./data/benchmarks";
 import { useBenchmarkRuns } from "./hooks/useBenchmarkRuns";
-import { isResultPage, isWorkspacePage, readRoute, type Navigate } from "./navigation";
+import { useReducedMotion } from "./hooks/useReducedMotion";
+import { isResultPage, isWorkspacePage, readRoute, type ConsolePage, type Navigate } from "./navigation";
 import { experimentRunCount } from "./utils/eval";
 
+interface RouteState {
+  page: ConsolePage;
+  targetId: string | null;
+}
+
+/** the subset of ViewTransition we rely on */
+interface ViewTransitionLike {
+  ready: Promise<void>;
+  updateCallbackDone: Promise<void>;
+  finished: Promise<void>;
+  skipTransition: () => void;
+}
+
+type TransitionableElement = HTMLElement & {
+  startViewTransition?: (callback: () => void) => ViewTransitionLike;
+};
+
+/** element-scoped view transitions only — document level would freeze the shell */
+function supportsElementTransition() {
+  return (
+    typeof Element !== "undefined" &&
+    typeof (Element.prototype as TransitionableElement).startViewTransition === "function"
+  );
+}
+
 export default function App() {
-  const [route, setRoute] = useState(readRoute);
+  const [route, setRoute] = useState<RouteState>(readRoute);
   const [data, setData] = useState<WorkspaceData | null>(null);
   const [error, setError] = useState("");
   const [refreshAttempt, setRefreshAttempt] = useState(0);
@@ -26,6 +53,64 @@ export default function App() {
   );
   const benchmarks = useMemo(() => benchmarksFromExperiments(benchmarkExperiments), [benchmarkExperiments]);
 
+  /* ── page transition: element-scoped view transition, with a plain fallback ── */
+  const contentRef = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotion();
+  const [vtSupported, setVtSupported] = useState(supportsElementTransition);
+  const useViewTransition = vtSupported && !reduced;
+  /** every navigation gets a number; only the newest one may commit a route */
+  const navSeq = useRef(0);
+  const activeTransition = useRef<ViewTransitionLike | null>(null);
+
+  const transitionTo = useCallback(
+    (next: RouteState) => {
+      const seq = ++navSeq.current;
+
+      // a newer navigation supersedes whatever is still playing
+      const previous = activeTransition.current;
+      activeTransition.current = null;
+      if (previous) {
+        try {
+          previous.skipTransition();
+        } catch {
+          /* the transition may already be finished */
+        }
+      }
+
+      const el = contentRef.current as TransitionableElement | null;
+      if (!useViewTransition || !el || typeof el.startViewTransition !== "function") {
+        setRoute(next);
+        return;
+      }
+
+      let transition: ViewTransitionLike;
+      try {
+        transition = el.startViewTransition(() => {
+          // the callback can be deferred — drop it if a newer intent exists
+          if (seq !== navSeq.current) return;
+          flushSync(() => setRoute(next));
+          // reset before the new state is captured, otherwise the snapshot keeps the old offset
+          if (contentRef.current) contentRef.current.scrollTop = 0;
+        });
+      } catch {
+        // never let an animation failure block navigation
+        setVtSupported(false);
+        setRoute(next);
+        return;
+      }
+
+      activeTransition.current = transition;
+      transition.ready.catch(() => {});
+      transition.updateCallbackDone.catch(() => {});
+      transition.finished
+        .catch(() => {})
+        .finally(() => {
+          if (activeTransition.current === transition) activeTransition.current = null;
+        });
+    },
+    [useViewTransition],
+  );
+
   const navigate = useCallback<Navigate>((page, id) => {
     const url = new URL(window.location.href);
     const current = readRoute();
@@ -39,15 +124,15 @@ export default function App() {
     if (page === "datasets" && targetId) url.searchParams.set("datasetId", targetId);
     if (url.href !== window.location.href) {
       window.history.pushState(window.history.state, "", url);
-      setRoute({ page, targetId });
+      transitionTo({ page, targetId });
     }
-  }, []);
+  }, [transitionTo]);
 
   useEffect(() => {
-    const restore = () => setRoute(readRoute());
+    const restore = () => transitionTo(readRoute());
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
-  }, []);
+  }, [transitionTo]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -77,7 +162,8 @@ export default function App() {
   const workspacePage = isWorkspacePage(route.page) ? route.page : null;
 
   return (
-    <ConsoleShell page={route.page} navigate={navigate} benchmarks={benchmarks}
+    <ConsoleShell page={route.page} navigate={navigate} contentRef={contentRef} pageEnter={!useViewTransition}
+      benchmarks={benchmarks}
       experiments={availableExperiments} datasets={data?.datasets ?? []}
       onOpenBenchmark={(id) => { navigate("tasks"); setBenchmarkIntent({ id }); }}>
       {error && <div className="console-alert" role="alert">

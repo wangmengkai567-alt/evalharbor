@@ -287,24 +287,6 @@ plan, skill, memory, tool, correct, efficiency, safety
 
 在 [http://localhost:6006](http://localhost:6006) 选择数据集、实验与样本，通过 **任务 / 轨迹 / 评估** 标签查看同一条样本的内容。**轨迹** 中可查看模型与工具的调用树。
 
-### 开发模式（HMR）
-
-安装依赖后，在第一个终端用[快速开始](#1-快速开始)中的命令启动服务。在第二个终端从仓库根目录启动 Vite。
-
-```powershell
-# Windows PowerShell
-pnpm.cmd --dir ui dev
-```
-
-```bash
-# Linux / macOS
-pnpm --dir ui dev
-```
-
-开发页面位于 [http://localhost:5173](http://localhost:5173)，Vite 将 `/v1` 请求转发到 6006 端口。
-
-也可使用 `a2e serve --dev`，通过服务端模板启用 Vite HMR。
-
 ## 项目结构
 
 ```

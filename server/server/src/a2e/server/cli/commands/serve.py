@@ -134,8 +134,6 @@ def _add_server_args(parser: ArgumentParser) -> None:
     parser.add_argument("--read-only", action="store_true", required=False, help=SUPPRESS)
     parser.add_argument("--no-internet", action="store_true", help=SUPPRESS)
     parser.add_argument("--debug", action="store_true", help=SUPPRESS)
-    parser.add_argument("--dev", action="store_true", help=SUPPRESS)
-    parser.add_argument("--dev-vite-port", type=int, default=5173, help=SUPPRESS)
     parser.add_argument("--no-ui", action="store_true", help=SUPPRESS)
     parser.set_defaults(grpc_port=None)
 
@@ -325,8 +323,6 @@ def run(args: Namespace) -> None:
         authentication_enabled=auth_settings.enable_auth,
         basic_auth_disabled=auth_settings.disable_basic_auth,
         debug=args.debug,
-        dev=args.dev,
-        dev_vite_port=args.dev_vite_port,
         serve_ui=not args.no_ui,
         read_only=read_only,
         grpc_port=grpc_port,

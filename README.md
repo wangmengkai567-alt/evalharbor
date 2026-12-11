@@ -271,24 +271,6 @@ plan, skill, memory, tool, correct, efficiency, safety
 
 Open [http://localhost:6006](http://localhost:6006) and select a dataset, an experiment, and a sample. The Chinese UI provides the **任务** (Task), **轨迹** (Trace), and **评估** (Evaluation) tabs. Open **轨迹** to see the tree of model and tool calls.
 
-### Development (HMR)
-
-After installing the dependencies, start the server as shown in the [quick start](#1-quick-start). In a second terminal at the repository root, start Vite.
-
-```powershell
-# Windows PowerShell
-pnpm.cmd --dir ui dev
-```
-
-```bash
-# Linux / macOS
-pnpm --dir ui dev
-```
-
-Open [http://localhost:5173](http://localhost:5173). Vite proxies `/v1` requests to port 6006.
-
-Or use `a2e serve --dev` for Vite HMR via the server templates.
-
 ## Project layout
 
 ```

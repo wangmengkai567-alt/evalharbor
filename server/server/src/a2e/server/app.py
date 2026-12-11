@@ -269,7 +269,6 @@ class OAuth2Idp(TypedDict):
 
 
 class AppConfig(NamedTuple):
-    is_development: bool
     web_manifest_path: Path
     authentication_enabled: bool
     """ Whether authentication is enabled """
@@ -294,8 +293,6 @@ class AppConfig(NamedTuple):
     """ Whether the database has a threshold for usage """
     allow_external_resources: bool = True
     """ Whether to allow external resources like Google Fonts in the web interface """
-    dev_vite_port: int = 5173
-    """ Port the Vite dev server runs on. Only used in development mode. """
 
 
 class Static(StaticFiles):
@@ -309,13 +306,8 @@ class Static(StaticFiles):
 
     @cached_property
     def _web_manifest(self) -> dict[str, Any]:
-        try:
-            with open(self._app_config.web_manifest_path, "r") as f:
-                return cast(dict[str, Any], json.load(f))
-        except FileNotFoundError as e:
-            if self._app_config.is_development:
-                return {}
-            raise e
+        with open(self._app_config.web_manifest_path, "r") as f:
+            return cast(dict[str, Any], json.load(f))
 
     async def get_response(self, path: str, scope: Scope) -> Response:
         # Redirect to the oauth2 login page if basic auth is disabled and auto_login is enabled
@@ -343,8 +335,6 @@ class Static(StaticFiles):
                 context={
                     "basename": get_root_path(scope),
                     "platform_version": a2e_version,
-                    "is_development": self._app_config.is_development,
-                    "vite_port": self._app_config.dev_vite_port,
                     "manifest": self._web_manifest,
                     "authentication_enabled": self._app_config.authentication_enabled,
                     "oauth2_idps": self._app_config.oauth2_idps,
@@ -1020,8 +1010,6 @@ def create_app(
     db: DbSessionFactory,
     authentication_enabled: bool,
     debug: bool = False,
-    dev: bool = False,
-    dev_vite_port: int = 5173,
     read_only: bool = False,
     grpc_port: Optional[int] = None,
     enable_prometheus: bool = False,
@@ -1221,15 +1209,13 @@ def create_app(
             break
     web_manifest_path = static_dir / ".vite" / "manifest.json"
     has_built_ui = web_manifest_path.is_file()
-    if dev:
-        static_dir.mkdir(parents=True, exist_ok=True)
-    if serve_ui and not dev and not has_built_ui:
+    if serve_ui and not has_built_ui:
         logger.warning(
             "A2E UI is not mounted because built frontend assets are missing at %s. "
             "The package may be missing bundled UI files.",
             web_manifest_path,
         )
-    if serve_ui and (dev or has_built_ui):
+    if serve_ui and has_built_ui:
         oauth2_idps = [
             OAuth2Idp(name=config.idp_name, displayName=config.idp_display_name)
             for config in oauth2_client_configs or []
@@ -1242,7 +1228,6 @@ def create_app(
             app=Static(
                 directory=static_dir,
                 app_config=AppConfig(
-                    is_development=dev,
                     authentication_enabled=authentication_enabled,
                     web_manifest_path=web_manifest_path,
                     oauth2_idps=oauth2_idps,
@@ -1263,7 +1248,6 @@ def create_app(
                     ),
                     allow_external_resources=get_env_allow_external_resources(),
                     auth_error_messages=dict(AUTH_ERROR_MESSAGES) if authentication_enabled else {},
-                    dev_vite_port=dev_vite_port,
                 ),
             ),
             name="static",

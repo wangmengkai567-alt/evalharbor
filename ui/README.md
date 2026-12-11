@@ -2,20 +2,7 @@
 
 The evaluation workspace runs as a React SPA. The A2E server on port 6006 serves both the production build and the REST API.
 
-## Development
-
-```bash
-# 1. Start the A2E server
-uv run --project server --frozen --no-sync --env-file .env a2e serve
-
-# 2. Start the Vite dev server (proxy /v1 → :6006)
-pnpm --dir ui install
-pnpm --dir ui dev
-```
-
-Alternatively, use `a2e serve --dev` with Vite HMR, which is already supported by the server templates.
-
-## Production Build
+## Build and Serve
 
 ```bash
 pnpm --dir ui install

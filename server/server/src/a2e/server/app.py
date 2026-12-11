@@ -195,6 +195,7 @@ from a2e.server.types import (
     TokenStore,
 )
 from a2e.server.utils import get_root_path, prepend_root_path
+from a2e.server.vite import UI_DIR, VITE_PATH, ViteDevelopment
 from a2e.settings import Settings
 from a2e.trace.fixtures import (
     TracesFixture,
@@ -291,6 +292,7 @@ class AppConfig(NamedTuple):
     """ Support email address for user assistance """
     has_db_threshold: bool = False
     """ Whether the database has a threshold for usage """
+    vite_base: str | None = None
     allow_external_resources: bool = True
     """ Whether to allow external resources like Google Fonts in the web interface """
 
@@ -335,7 +337,8 @@ class Static(StaticFiles):
                 context={
                     "basename": get_root_path(scope),
                     "platform_version": a2e_version,
-                    "manifest": self._web_manifest,
+                    "manifest": None if self._app_config.vite_base else self._web_manifest,
+                    "vite_base": self._app_config.vite_base,
                     "authentication_enabled": self._app_config.authentication_enabled,
                     "oauth2_idps": self._app_config.oauth2_idps,
                     "basic_auth_disabled": self._app_config.basic_auth_disabled,
@@ -624,6 +627,7 @@ def _lifespan(
     scaffolder_config: Optional[ScaffolderConfig] = None,
     grpc_interceptors: Iterable[ServerInterceptor] = (),
     welcome_message: str | None = None,
+    vite: ViteDevelopment | None = None,
 ) -> StatefulLifespan[FastAPI]:
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[dict[str, Any]]:
@@ -633,6 +637,8 @@ def _lifespan(
                 await res
         db.lock = asyncio.Lock() if db.dialect is SupportedSQLDialect.SQLITE else None
         async with AsyncExitStack() as stack:
+            if vite is not None:
+                await stack.enter_async_context(vite.run())
             (
                 enqueue_annotations,
                 enqueue_span,
@@ -1031,6 +1037,7 @@ def create_app(
     allowed_origins: Optional[list[str]] = None,
     management_url: Optional[str] = None,
     welcome_message: str | None = None,
+    vite: ViteDevelopment | None = None,
 ) -> FastAPI:
     verify_server_environment_variables()
     bulk_inserter_factory = bulk_inserter_factory or BulkInserter
@@ -1172,6 +1179,7 @@ def create_app(
             startup_callbacks=startup_callbacks_list,
             scaffolder_config=scaffolder_config,
             welcome_message=welcome_message,
+            vite=vite,
         ),
         middleware=middlewares,
         exception_handlers={
@@ -1200,8 +1208,7 @@ def create_app(
     _env_dist = os.environ.get("A2E_UI_DIST")
     if _env_dist:
         _candidates.append(Path(_env_dist))
-    # SERVER_DIR is .../server/server/src/a2e/server -> ascend 5 levels to repo root
-    _candidates.append(SERVER_DIR.parents[4] / "ui" / "dist")
+    _candidates.append(UI_DIR / "dist")
     static_dir = _candidates[-1]
     for _cand in _candidates:
         if (_cand / ".vite" / "manifest.json").is_file():
@@ -1209,13 +1216,16 @@ def create_app(
             break
     web_manifest_path = static_dir / ".vite" / "manifest.json"
     has_built_ui = web_manifest_path.is_file()
-    if serve_ui and not has_built_ui:
+    if vite is not None:
+        app.mount(VITE_PATH, vite)
+        static_dir = UI_DIR / "public"
+    if serve_ui and vite is None and not has_built_ui:
         logger.warning(
             "A2E UI is not mounted because built frontend assets are missing at %s. "
             "The package may be missing bundled UI files.",
             web_manifest_path,
         )
-    if serve_ui and has_built_ui:
+    if serve_ui and (vite is not None or has_built_ui):
         oauth2_idps = [
             OAuth2Idp(name=config.idp_name, displayName=config.idp_display_name)
             for config in oauth2_client_configs or []
@@ -1230,6 +1240,7 @@ def create_app(
                 app_config=AppConfig(
                     authentication_enabled=authentication_enabled,
                     web_manifest_path=web_manifest_path,
+                    vite_base=vite.base if vite is not None else None,
                     oauth2_idps=oauth2_idps,
                     basic_auth_disabled=basic_auth_disabled,
                     ldap_enabled=ldap_config is not None,

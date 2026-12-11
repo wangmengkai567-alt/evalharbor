@@ -510,7 +510,9 @@ dependencies = [
     { name = "tqdm" },
     { name = "typing-extensions" },
     { name = "uvicorn" },
+    { name = "websockets" },
     { name = "wrapt" },
+    { name = "h11" },
 ]
 
 [package.optional-dependencies]
@@ -667,7 +669,9 @@ requires-dist = [
     { name = "tqdm" },
     { name = "typing-extensions", specifier = ">=4.6" },
     { name = "uvicorn" },
+    { name = "websockets", specifier = ">=15" },
     { name = "wrapt", specifier = ">=1.17.2,<2" },
+    { name = "h11", specifier = ">=0.16" },
 ]
 provides-extras = ["aws", "evals", "experimental", "pg"]
 

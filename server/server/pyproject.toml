@@ -69,6 +69,8 @@ dependencies = [
   "orjson",
   "jmespath",
   "ldap3",
+  "h11>=0.16",
+  "websockets>=15",
 ]
 dynamic = ["version"]
 

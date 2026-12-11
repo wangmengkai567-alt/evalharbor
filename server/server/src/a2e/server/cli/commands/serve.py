@@ -59,6 +59,7 @@ from a2e.server.app import (
 from a2e.server.email.sender import SimpleEmailSender
 from a2e.server.email.types import EmailSender
 from a2e.server.types import DbSessionFactory
+from a2e.server.vite import ViteDevelopment
 from a2e.settings import Settings
 from a2e.trace.fixtures import (
     TRACES_FIXTURES,
@@ -134,7 +135,9 @@ def _add_server_args(parser: ArgumentParser) -> None:
     parser.add_argument("--read-only", action="store_true", required=False, help=SUPPRESS)
     parser.add_argument("--no-internet", action="store_true", help=SUPPRESS)
     parser.add_argument("--debug", action="store_true", help=SUPPRESS)
-    parser.add_argument("--no-ui", action="store_true", help=SUPPRESS)
+    ui_options = parser.add_mutually_exclusive_group()
+    ui_options.add_argument("--no-ui", action="store_true", help=SUPPRESS)
+    ui_options.add_argument("--dev", action="store_true", help="Enable frontend hot updates.")
     parser.set_defaults(grpc_port=None)
 
 
@@ -219,7 +222,7 @@ def run(args: Namespace) -> None:
         force_fixture_ingestion = args.force_fixture_ingestion
         scaffold_datasets = args.scaffold_datasets
 
-    host: Optional[str] = args.host or get_env_host()
+    host: Optional[str] = args.host or ("127.0.0.1" if args.dev else get_env_host())
     if host == "::":
         host = None
 
@@ -324,6 +327,7 @@ def run(args: Namespace) -> None:
         basic_auth_disabled=auth_settings.disable_basic_auth,
         debug=args.debug,
         serve_ui=not args.no_ui,
+        vite=ViteDevelopment(host_root_path, port) if args.dev else None,
         read_only=read_only,
         grpc_port=grpc_port,
         enable_prometheus=enable_prometheus,

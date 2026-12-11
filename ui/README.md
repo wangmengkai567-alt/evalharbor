@@ -2,6 +2,15 @@
 
 The evaluation workspace runs as a React SPA. The A2E server on port 6006 serves both the production build and the REST API.
 
+## Frontend Development
+
+```bash
+pnpm --dir ui install
+uv run --project server --frozen --no-sync --env-file .env a2e serve --dev
+```
+
+Open [http://127.0.0.1:6006](http://127.0.0.1:6006). React Fast Refresh uses the same HTTP port as the API. The development server binds to loopback by default.
+
 ## Build and Serve
 
 ```bash

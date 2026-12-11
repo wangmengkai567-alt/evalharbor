@@ -60,8 +60,10 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&family=Geist+Mono:wght@100..900&display=swap" rel="stylesheet">
     {% endif %}
-    {% set _ = collect_assets('src/index.tsx') -%}
-    {{- render_css() -}}
+    {% if not vite_base -%}
+      {% set _ = collect_assets('src/index.tsx') -%}
+      {{- render_css() -}}
+    {%- endif -%}
     {% if fullstory_org -%}
     <script>
       window['_fs_host'] = 'fullstory.com';
@@ -113,6 +115,18 @@
     {% if scarf_sh_pixel_id -%}
       <img referrerpolicy="no-referrer-when-downgrade" src="https://static.scarf.sh/a.png?x-pxid={{scarf_sh_pixel_id}}" style="position:absolute;width:0;height:0" />
     {%- endif %}
-    {{- render_js() -}}
+    {% if vite_base -%}
+      <script type="module">
+        import RefreshRuntime from '{{ vite_base }}@react-refresh';
+        RefreshRuntime.injectIntoGlobalHook(window);
+        window.$RefreshReg$ = () => {};
+        window.$RefreshSig$ = () => (type) => type;
+        window.__vite_plugin_react_preamble_installed__ = true;
+      </script>
+      <script type="module" src="{{ vite_base }}@vite/client"></script>
+      <script type="module" src="{{ vite_base }}src/index.tsx"></script>
+    {%- else -%}
+      {{- render_js() -}}
+    {%- endif -%}
    </body>
 </html>

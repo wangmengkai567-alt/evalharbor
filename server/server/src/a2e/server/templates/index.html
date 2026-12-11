@@ -55,11 +55,6 @@
     <meta property="og:description" content="上海人工智能实验室智能体评测平台" />
     <meta property="og:image" content="{{basename}}/ailab-logo.png" />
     <meta name="theme-color" content="#ffffff" />
-    {% if allow_external_resources %}
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&family=Geist+Mono:wght@100..900&display=swap" rel="stylesheet">
-    {% endif %}
     {% if not vite_base -%}
       {% set _ = collect_assets('src/index.tsx') -%}
       {{- render_css() -}}

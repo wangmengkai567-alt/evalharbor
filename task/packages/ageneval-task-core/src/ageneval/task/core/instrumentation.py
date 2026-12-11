@@ -43,6 +43,7 @@ def setup_instrumentation(
     *,
     project_name: str = "a2e-default",
     endpoint: str | None = None,
+    headers: dict[str, str] | None = None,
     framework: Framework = "none",
     batch: bool = False,
     extra_resource_attributes: Iterable[tuple[str, str]] = (),
@@ -54,6 +55,7 @@ def setup_instrumentation(
         project_name: A2E "project" the spans land in.
         endpoint: OTLP HTTP traces endpoint. Falls back to env
             ``A2E_COLLECTOR_ENDPOINT`` or ``http://127.0.0.1:6006``.
+        headers: HTTP headers for the OTLP collector.
         framework: which openinference instrumentor to install.
         batch: ``True`` uses ``BatchSpanProcessor`` (production), ``False``
             uses ``SimpleSpanProcessor`` (deterministic for smoke tests).
@@ -77,7 +79,7 @@ def setup_instrumentation(
     resource = Resource.create(resource_attrs)
 
     provider = TracerProvider(resource=resource)
-    exporter = OTLPSpanExporter(endpoint=traces_url)
+    exporter = OTLPSpanExporter(endpoint=traces_url, headers=headers)
     processor_cls = BatchSpanProcessor if batch else SimpleSpanProcessor
     provider.add_span_processor(processor_cls(exporter))
 

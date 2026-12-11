@@ -11,8 +11,11 @@ from typing import Any
 
 from a2e.client import AsyncClient
 from a2e.client.experiments import async_run_experiment
+from a2e.client.utils.config import get_base_url, get_env_client_headers
 from a2e.evals.llm import LLM
-from ageneval.task.core import AgentRunner, TaskInput, TaskTrace
+from ageneval.task.core import AgentRunner, TaskInput, TaskTrace, setup_instrumentation
+from ageneval.task.core.instrumentation import shutdown
+from openinference.instrumentation import suppress_tracing
 
 
 async def _grade(
@@ -98,7 +101,8 @@ async def _run(args: argparse.Namespace) -> None:
     factory = getattr(import_module(module), factory_name)
     if not callable(factory):
         raise ValueError("--agent factory must be callable")
-    client = AsyncClient(base_url=args.base_url)
+    a2e_url = args.base_url or str(get_base_url())
+    client = AsyncClient(base_url=a2e_url)
     dataset = await client.datasets.get_dataset(dataset=args.dataset_id, version_id=args.version_id)
     if dataset.metadata.get("source") != "generated":
         raise ValueError("Select a dataset published from 生成测试集")
@@ -132,6 +136,9 @@ async def _run(args: argparse.Namespace) -> None:
         if not isinstance(agent, AgentRunner):
             raise TypeError("The factory must return an AgentRunner")
         trace = await agent.run(task)
+        # Keep rubric model calls out of the agent execution trace.
+        with suppress_tracing():
+            grade_report = await _grade(task, trace, expected, judge)
         return {
             "final_answer": trace.final_answer,
             "status": trace.status,
@@ -149,27 +156,36 @@ async def _run(args: argparse.Namespace) -> None:
             "final_state": trace.raw.get("final_state"),
             "agent_model": trace.raw.get("agent_model"),
             "error": trace.error,
-            "grade_report": await _grade(task, trace, expected, judge),
+            "grade_report": grade_report,
         }
 
     experiment_name = args.name or f"{dataset.name} · {project_name}"
-    experiment = await async_run_experiment(
-        client=client,
-        dataset=dataset,
-        task=run_case,
-        evaluators={"correctness": _correctness},
-        experiment_name=experiment_name,
-        experiment_metadata={
-            "dataset_source": "generated",
-            "experiment_label": experiment_name,
-            "agent": args.adapter_label or project_name,
-            **({"agent_adapter_id": args.adapter_id} if args.adapter_id else {}),
-            **({"judge_model": judge.model} if judge is not None else {}),
-        },
-        concurrency=1,
-        timeout=120,
-        retries=0,
+    provider = setup_instrumentation(
+        project_name=experiment_name,
+        endpoint=a2e_url,
+        headers=get_env_client_headers(),
+        batch=True,
     )
+    try:
+        experiment = await async_run_experiment(
+            client=client,
+            dataset=dataset,
+            task=run_case,
+            evaluators={"correctness": _correctness},
+            experiment_name=experiment_name,
+            experiment_metadata={
+                "dataset_source": "generated",
+                "experiment_label": experiment_name,
+                "agent": args.adapter_label or project_name,
+                **({"agent_adapter_id": args.adapter_id} if args.adapter_id else {}),
+                **({"judge_model": judge.model} if judge is not None else {}),
+            },
+            concurrency=1,
+            timeout=120,
+            retries=0,
+        )
+    finally:
+        shutdown(provider)
     has_outputs = any(run.get("output") is not None for run in experiment["task_runs"])
     if args.result_file:
         has_score = any(

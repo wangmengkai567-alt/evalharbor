@@ -6,10 +6,17 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
-
 from ageneval.task.core import AgentRunner, TaskInput, TaskTrace, ToolCall
+from openinference.semconv.trace import (
+    OpenInferenceMimeTypeValues,
+    OpenInferenceSpanKindValues,
+    SpanAttributes,
+)
+from opentelemetry import trace
+from opentelemetry.trace import StatusCode
 
 API_BASE = "https://kb.mywmk.website/api"
+_tracer = trace.get_tracer(__name__)
 
 
 async def _read_rag_result(response: httpx.Response) -> dict[str, Any]:
@@ -54,19 +61,34 @@ class KnowledgeBaseAgent(AgentRunner):
         first_base = self.knowledge_base_ids[0]
         url = f"{API_BASE}/v1/knowledge/bases/{first_base}/rag/query/stream"
         headers = {"Accept": "text/event-stream", "Authorization": f"Bearer {self.access_token}"}
-        async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=10)) as client:
-            async with client.stream("POST", url, json=payload, headers=headers) as response:
-                if response.status_code in (401, 403):
-                    raise PermissionError("知识库令牌无效，或账号没有该知识库的访问权限。")
-                response.raise_for_status()
-                result = await _read_rag_result(response)
+        arguments = json.dumps(payload, ensure_ascii=False)
+        with _tracer.start_as_current_span(
+            "tool.rag_query",
+            attributes={
+                SpanAttributes.OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKindValues.TOOL.value,
+                SpanAttributes.TOOL_NAME: "rag_query",
+                SpanAttributes.TOOL_PARAMETERS: arguments,
+                SpanAttributes.INPUT_VALUE: arguments,
+                SpanAttributes.INPUT_MIME_TYPE: OpenInferenceMimeTypeValues.JSON.value,
+            },
+        ) as span:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=10)) as client:
+                async with client.stream("POST", url, json=payload, headers=headers) as response:
+                    if response.status_code in (401, 403):
+                        raise PermissionError("知识库令牌无效，或账号没有该知识库的访问权限。")
+                    response.raise_for_status()
+                    result = await _read_rag_result(response)
 
-        succeeded = result["status"] == "completed"
-        sources = [
-            {"citation_id": source["citation_id"], "document": source["document_filename"]}
-            for source in result["sources"]
-            if source["source_type"] == "knowledge_base"
-        ]
+            succeeded = result["status"] == "completed"
+            sources = [
+                {"citation_id": source["citation_id"], "document": source["document_filename"]}
+                for source in result["sources"]
+                if source["source_type"] == "knowledge_base"
+            ]
+            tool_result = {"run_id": result["run_id"], "sources": sources}
+            span.set_attribute(SpanAttributes.OUTPUT_VALUE, json.dumps(tool_result, ensure_ascii=False))
+            span.set_attribute(SpanAttributes.OUTPUT_MIME_TYPE, OpenInferenceMimeTypeValues.JSON.value)
+            span.set_status(StatusCode.OK if succeeded else StatusCode.ERROR)
         return TaskTrace(
             task_id=task.task_id,
             agent_name=self.name,
@@ -77,7 +99,7 @@ class KnowledgeBaseAgent(AgentRunner):
                 ToolCall(
                     name="rag_query",
                     arguments=payload,
-                    result={"run_id": result["run_id"], "sources": sources},
+                    result=tool_result,
                 ),
             ),
             raw={

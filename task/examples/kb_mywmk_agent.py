@@ -132,7 +132,7 @@ class KnowledgeBaseAgent(AgentRunner):
             task_id=task.task_id,
             agent_name=self.name,
             status="ok" if succeeded else "error",
-            turns=1,
+            turns=len(model_starts),
             final_answer=result["answer"],
             tool_calls=(
                 ToolCall(

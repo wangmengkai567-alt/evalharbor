@@ -2380,6 +2380,7 @@ class AsyncExperiments:
         timeout: Optional[int] = DEFAULT_TIMEOUT_IN_SECONDS,
         repetitions: int = 1,
         retries: int = 3,
+        on_experiment_created: Optional[Callable[[Experiment], None]] = None,
     ) -> RanExperiment:
         """
         Runs an experiment using a given dataset of examples (async version).
@@ -2447,6 +2448,7 @@ class AsyncExperiments:
             repetitions (int): The number of times the task will be run on each example.
                 Defaults to 1.
             retries (int): The number of times to retry a task if it fails. Defaults to 3.
+            on_experiment_created: Called with the server-created experiment before tasks run.
 
         Returns:
             RanExperiment: A dictionary containing the experiment results.
@@ -2474,6 +2476,8 @@ class AsyncExperiments:
                 repetitions=repetitions,
                 timeout=timeout,
             )
+            if on_experiment_created is not None:
+                on_experiment_created(experiment)
         else:
             experiment = Experiment(
                 id=DRY_RUN,

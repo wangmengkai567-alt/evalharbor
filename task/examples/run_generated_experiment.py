@@ -5,12 +5,13 @@ import asyncio
 import json
 import os
 import sys
+from contextlib import ExitStack
 from importlib import import_module
 from pathlib import Path
 from typing import Any
 
 from a2e.client import AsyncClient
-from a2e.client.experiments import async_run_experiment
+from a2e.client.resources.experiments.types import Experiment
 from a2e.client.utils.config import get_base_url, get_env_client_headers
 from a2e.evals.llm import LLM
 from ageneval.task.core import AgentRunner, TaskInput, TaskTrace, setup_instrumentation
@@ -165,15 +166,20 @@ async def _run(args: argparse.Namespace) -> None:
         }
 
     experiment_name = args.name or f"{dataset.name} · {project_name}"
-    provider = setup_instrumentation(
-        project_name=experiment_name,
-        endpoint=a2e_url,
-        headers=get_env_client_headers(),
-        batch=True,
-    )
-    try:
-        experiment = await async_run_experiment(
-            client=client,
+    with ExitStack() as tracing:
+        def start_tracing(created: Experiment) -> None:
+            assigned_project = created["project_name"]
+            if not assigned_project:
+                raise RuntimeError("The server did not assign an experiment project")
+            provider = setup_instrumentation(
+                project_name=assigned_project,
+                endpoint=a2e_url,
+                headers=get_env_client_headers(),
+                batch=True,
+            )
+            tracing.callback(shutdown, provider)
+
+        experiment = await client.experiments.run_experiment(
             dataset=dataset,
             task=run_case,
             evaluators={"correctness": _correctness},
@@ -188,9 +194,8 @@ async def _run(args: argparse.Namespace) -> None:
             concurrency=1,
             timeout=120,
             retries=0,
+            on_experiment_created=start_tracing,
         )
-    finally:
-        shutdown(provider)
     has_outputs = any(run.get("output") is not None for run in experiment["task_runs"])
     if args.result_file:
         has_score = any(

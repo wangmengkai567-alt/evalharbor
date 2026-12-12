@@ -57,7 +57,6 @@ from a2e.config import (
     ENV_A2E_CSRF_TRUSTED_ORIGINS,
     SERVER_DIR,
     OAuth2ClientConfig,
-    get_env_allow_external_resources,
     get_env_allowed_providers,
     get_env_csrf_trusted_origins,
     get_env_dangerously_enable_agents,
@@ -293,8 +292,6 @@ class AppConfig(NamedTuple):
     has_db_threshold: bool = False
     """ Whether the database has a threshold for usage """
     vite_base: str | None = None
-    allow_external_resources: bool = True
-    """ Whether to allow external resources like Google Fonts in the web interface """
 
 
 class Static(StaticFiles):
@@ -350,7 +347,6 @@ class Static(StaticFiles):
                     "management_url": self._app_config.management_url,
                     "support_email": self._app_config.support_email,
                     "has_db_threshold": self._app_config.has_db_threshold,
-                    "allow_external_resources": self._app_config.allow_external_resources,
                     "auth_error_messages": self._app_config.auth_error_messages,
                 },
             )
@@ -1257,7 +1253,6 @@ def create_app(
                         get_env_database_allocated_storage_capacity_gibibytes()
                         and get_env_database_usage_insertion_blocking_threshold_percentage()
                     ),
-                    allow_external_resources=get_env_allow_external_resources(),
                     auth_error_messages=dict(AUTH_ERROR_MESSAGES) if authentication_enabled else {},
                 ),
             ),

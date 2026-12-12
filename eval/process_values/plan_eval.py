@@ -23,6 +23,7 @@ from core.eval_common import (
 
 def _plan_context(output: dict[str, Any], expected: dict[str, Any], input: dict[str, Any]) -> dict[str, str]:
     expected_dict = _as_dict(expected)
+    events = output.get("execution_events")
     return {
         "Task instruction": _instruction(input),
         "Initial state": _initial_state_str(input),
@@ -31,6 +32,7 @@ def _plan_context(output: dict[str, Any], expected: dict[str, Any], input: dict[
         "Available tools": _available_tools_str(input),
         "Final answer": _final_answer(output),
         "Observed tool/action trajectory": _tool_history_block(output) or "(no tool calls)",
+        **({"Reported execution events": _json_dumps(events, limit=2500)} if events else {}),
     }
 
 

@@ -307,6 +307,8 @@ def _tool_history_block(output: Any) -> str:
 
 def _enrich_output(output: Any, spans: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     output_dict = dict(_task_output(output))
+    if records := output_dict.get("tool_call_records"):
+        output_dict.setdefault("tool_calls_full", records)
     if not output_dict.get("tool_calls_full"):
         tool_calls_full = _tool_calls_from_spans(spans)
         if tool_calls_full:

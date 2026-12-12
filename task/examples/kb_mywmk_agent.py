@@ -3,6 +3,7 @@
 import json
 import os
 from dataclasses import dataclass
+from time import time_ns
 from typing import Any
 
 import httpx
@@ -19,8 +20,11 @@ API_BASE = "https://kb.mywmk.website/api"
 _tracer = trace.get_tracer(__name__)
 
 
-async def _read_rag_result(response: httpx.Response) -> dict[str, Any]:
+async def _read_rag_result(
+    response: httpx.Response,
+) -> tuple[dict[str, Any], list[tuple[int, dict[str, Any]]]]:
     data: list[str] = []
+    events: list[tuple[int, dict[str, Any]]] = []
     result = None
     async for line in response.aiter_lines():
         if line.startswith("data:"):
@@ -31,12 +35,22 @@ async def _read_rag_result(response: httpx.Response) -> dict[str, Any]:
             if payload == "[DONE]":
                 if result is None:
                     raise ValueError("知识库响应没有返回最终结果。")
-                return result
+                return result, events
             message = json.loads(payload)
             if message["type"] == "error":
                 raise RuntimeError("知识库服务返回问答错误。")
             if result is not None:
                 raise ValueError("知识库在最终结果后发送了额外事件。")
+            if message["type"] == "event":
+                event = {
+                    "sequence": message["sequence"],
+                    "kind": message["kind"],
+                    "elapsed_ms": message["elapsed_ms"],
+                }
+                for key in ("final", "tool", "status"):
+                    if isinstance(value := message["data"].get(key), (str, bool)):
+                        event[key] = value
+                events.append((time_ns(), event))
             if message["type"] == "result":
                 result = message
     raise ValueError("知识库问答连接在结束事件前断开。")
@@ -77,7 +91,32 @@ class KnowledgeBaseAgent(AgentRunner):
                     if response.status_code in (401, 403):
                         raise PermissionError("知识库令牌无效，或账号没有该知识库的访问权限。")
                     response.raise_for_status()
-                    result = await _read_rag_result(response)
+                    result, events = await _read_rag_result(response)
+                    result_received_at = time_ns()
+
+            usage = result.get("usage")
+            actual_tokens = usage.get("actual_total_tokens") if isinstance(usage, dict) else None
+            if type(actual_tokens) is not int or actual_tokens < 0:
+                actual_tokens = None
+            model_starts = [(at, event) for at, event in events if event["kind"] == "model_started"]
+            if model_starts:
+                # Aggregate the observed model activity window for the remote run.
+                model_span = _tracer.start_span(
+                    "llm.rag_model_activity",
+                    start_time=model_starts[0][0],
+                    attributes={
+                        SpanAttributes.OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKindValues.LLM.value,
+                        SpanAttributes.LLM_MODEL_NAME: result["model"],
+                        SpanAttributes.OUTPUT_VALUE: result["answer"],
+                    },
+                )
+                try:
+                    if actual_tokens is not None:
+                        model_span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_TOTAL, actual_tokens)
+                    for at, event in model_starts:
+                        model_span.add_event("model_started", attributes=event, timestamp=at)
+                finally:
+                    model_span.end(end_time=result_received_at)
 
             succeeded = result["status"] == "completed"
             sources = [
@@ -106,6 +145,8 @@ class KnowledgeBaseAgent(AgentRunner):
                 "final_state": {"rerank": False},
                 "agent_model": result["model"],
                 "evidence": sources,
+                "execution_events": [event for _, event in events],
+                **({"total_token_usage": actual_tokens} if actual_tokens is not None else {}),
             },
         )
 

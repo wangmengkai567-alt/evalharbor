@@ -157,6 +157,11 @@ async def _run(args: argparse.Namespace) -> None:
             "agent_model": trace.raw.get("agent_model"),
             "error": trace.error,
             "grade_report": grade_report,
+            **{
+                field: trace.raw[field]
+                for field in ("execution_events", "total_token_usage")
+                if field in trace.raw
+            },
         }
 
     experiment_name = args.name or f"{dataset.name} · {project_name}"

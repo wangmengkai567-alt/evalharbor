@@ -89,7 +89,7 @@ class KnowledgeBaseAgent(AgentRunner):
             async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=10)) as client:
                 async with client.stream("POST", url, json=payload, headers=headers) as response:
                     if response.status_code in (401, 403):
-                        raise PermissionError("知识库令牌无效，或账号没有该知识库的访问权限。")
+                        raise PermissionError("知识库令牌无效或账号没有该知识库的访问权限。")
                     response.raise_for_status()
                     result, events = await _read_rag_result(response)
                     result_received_at = time_ns()
@@ -159,7 +159,7 @@ def build_agent() -> AgentRunner:
         raise ValueError("A2E_KB_IDS 必须为逗号分隔的数字 ID。") from exc
     access_token = os.getenv("A2E_KB_ACCESS_TOKEN", "").strip()
     if not (knowledge_base_ids and access_token):
-        raise ValueError("请设置 A2E_KB_IDS 和 A2E_KB_ACCESS_TOKEN，以访问测试知识库。")
+        raise ValueError("访问测试知识库需要设置 A2E_KB_IDS 和 A2E_KB_ACCESS_TOKEN。")
     if any(value < 1 for value in knowledge_base_ids):
         raise ValueError("A2E_KB_IDS 必须为正整数。")
     if len(set(knowledge_base_ids)) != len(knowledge_base_ids):

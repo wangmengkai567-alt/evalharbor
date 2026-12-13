@@ -4,7 +4,6 @@ import inspect
 import json
 import logging
 import random
-import traceback
 from binascii import hexlify
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
@@ -310,6 +309,38 @@ def _bind_task_signature(
     )
 
 
+def _evaluation_payload(run: ExperimentEvaluationRun) -> dict[str, Any]:
+    payload = jsonify(run.__dict__)
+    payload.pop("id")
+    if isinstance(run.result, dict):
+        payload["result"] = {
+            key: run.result[key] for key in ("score", "label", "explanation") if key in run.result
+        }
+    return payload
+
+
+def _submitted_evaluation(
+    run: ExperimentEvaluationRun, response: httpx.Response
+) -> ExperimentEvaluationRun:
+    response.raise_for_status()
+    annotation_id = response.json()["data"]["id"]
+    if not isinstance(annotation_id, str) or not annotation_id:
+        raise ValueError("Missing evaluation ID")
+    return replace(run, id=annotation_id)
+
+
+def _log_submission_failure(run: ExperimentEvaluationRun, exc: Exception) -> None:
+    reason = (
+        f"HTTP {exc.response.status_code}"
+        if isinstance(exc, HTTPStatusError)
+        else type(exc).__name__
+    )
+    logger.warning(
+        "Evaluation submission failed: run=%s metric=%s (%s)",
+        run.experiment_run_id, run.name, reason,
+    )
+
+
 def _print_experiment_error(
     error: BaseException,
     /,
@@ -319,14 +350,10 @@ def _print_experiment_error(
     kind: Literal["evaluator", "task"],
 ) -> None:
     """Print an experiment error."""
-    display_error = RuntimeError(
-        f"{kind} failed for example id {repr(example_id)}, repetition {repr(repetition_number)}"
+    logger.warning(
+        "%s failed for example %s, repetition %s (%s)",
+        kind, example_id, repetition_number, type(error).__name__,
     )
-    display_error.__cause__ = error
-    formatted_exception = "".join(
-        traceback.format_exception(type(display_error), display_error, display_error.__traceback__)
-    )
-    print("\033[91m" + formatted_exception + "\033[0m")  # prints in red
 
 
 def _build_evaluation_tasks(
@@ -1690,8 +1717,7 @@ class Experiments:
         # Check if we have a cached result
         if cache_key in task_result_cache:
             cached_value = cast(ExperimentRun, task_result_cache[cache_key])
-            # we only get to this point if the previous post to the sever was cancelled, so we
-            # re-try the post
+            # Retry only the POST when a completed task's write was not confirmed.
             if not dry_run:
                 try:
                     resp = self._client.post(
@@ -1701,10 +1727,7 @@ class Experiments:
                     )
                     resp.raise_for_status()
                 except HTTPStatusError as e:
-                    if e.response.status_code == 409:
-                        pass
-                    else:
-                        task_result_cache.pop(cache_key, None)
+                    if e.response.status_code != 409:
                         raise
             return cached_value
 
@@ -1735,7 +1758,7 @@ class Experiments:
                     )
                 else:
                     output = _output
-            except BaseException as exc:
+            except Exception as exc:
                 span.record_exception(exc)
                 status = Status(StatusCode.ERROR, f"{type(exc).__name__}: {exc}")
                 error = exc
@@ -1796,11 +1819,7 @@ class Experiments:
                 resp.raise_for_status()
                 exp_run = {**exp_run, "id": resp.json()["data"]["id"]}
             except HTTPStatusError as e:
-                if e.response.status_code == 409:
-                    # Run already exists on server, but our local data is valid
-                    pass
-                else:
-                    task_result_cache.pop(cache_key, None)
+                if e.response.status_code != 409:
                     raise
 
         # Re-raise exception if task failed
@@ -1916,7 +1935,7 @@ class Experiments:
                     metadata=example["metadata"],
                     example=example,
                 )
-            except BaseException as exc:
+            except Exception as exc:
                 span.record_exception(exc)
                 status = Status(StatusCode.ERROR, f"{type(exc).__name__}: {exc}")
                 error = exc
@@ -1988,13 +2007,15 @@ class Experiments:
                     evaluator.name if len(results_to_submit) == 1 else f"{evaluator.name}-{idx + 1}"
                 )
 
+            metadata = dict(res.get("metadata") or {}) if isinstance(res, dict) else {}
             eval_run = ExperimentEvaluationRun(
                 experiment_run_id=experiment_run["id"],
                 start_time=start_time,
                 end_time=end_time,
                 name=eval_name,
                 annotator_kind=evaluator.kind,
-                error=repr(error) if error else None,
+                error=repr(error) if error else metadata.get("grader_error"),
+                metadata=metadata,
                 result=res,  # pyright: ignore[reportUnknownArgumentType]
                 trace_id=trace_id,
             )
@@ -2003,17 +2024,13 @@ class Experiments:
                 try:
                     resp = self._client.post(
                         "v1/experiment_evaluations",
-                        json=jsonify(eval_run.__dict__),
+                        json=_evaluation_payload(eval_run),
                         timeout=timeout,
                     )
-                    resp.raise_for_status()
-                    eval_run = replace(eval_run, id=resp.json()["data"]["id"])  # pyright: ignore[reportUnknownArgumentType]
-                except HTTPStatusError as e:
-                    logger.warning(
-                        f"Failed to submit evaluation result for evaluator '{evaluator.name}': "
-                        f"HTTP {e.response.status_code} - {e.response.text}"
-                    )
-                    # Continue even if evaluation storage fails
+                    eval_run = _submitted_evaluation(eval_run, resp)
+                except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+                    _log_submission_failure(eval_run, exc)
+                    continue
 
             eval_runs.append(eval_run)
 
@@ -2686,6 +2703,12 @@ class AsyncExperiments:
                     raise
 
         return all_runs
+
+    async def get_outcome(self, *, experiment_id: str) -> dict[str, Any]:
+        """Read the verified A2E primary metric and execution counts."""
+        response = await self._client.get(f"v1/a2e/experiments/{experiment_id}/outcome")
+        response.raise_for_status()
+        return cast(dict[str, Any], response.json())
 
     async def get_experiment(self, *, experiment_id: str) -> RanExperiment:
         """
@@ -3447,8 +3470,7 @@ class AsyncExperiments:
         # Check if we have a cached result
         if cache_key in task_result_cache:
             cached_value = cast(ExperimentRun, task_result_cache[cache_key])
-            # we only get to this point if the previous post to the sever was cancelled, so we
-            # re-try the post
+            # Retry only the POST when a completed task's write was not confirmed.
             if not dry_run:
                 try:
                     resp = await self._client.post(
@@ -3458,10 +3480,7 @@ class AsyncExperiments:
                     )
                     resp.raise_for_status()
                 except HTTPStatusError as e:
-                    if e.response.status_code == 409:
-                        pass
-                    else:
-                        task_result_cache.pop(cache_key, None)
+                    if e.response.status_code != 409:
                         raise
             return cached_value
 
@@ -3489,7 +3508,7 @@ class AsyncExperiments:
                     output = await _output
                 else:
                     output = _output
-            except BaseException as exc:
+            except Exception as exc:
                 span.record_exception(exc)
                 status = Status(StatusCode.ERROR, f"{type(exc).__name__}: {exc}")
                 error = exc
@@ -3550,11 +3569,7 @@ class AsyncExperiments:
                 resp.raise_for_status()
                 exp_run = {**exp_run, "id": resp.json()["data"]["id"]}
             except HTTPStatusError as e:
-                if e.response.status_code == 409:
-                    # Run already exists on server, but our local data is valid
-                    pass
-                else:
-                    task_result_cache.pop(cache_key, None)
+                if e.response.status_code != 409:
                     raise
 
         # Re-raise exception if task failed
@@ -3674,7 +3689,7 @@ class AsyncExperiments:
                     metadata=example["metadata"],
                     example=example,
                 )
-            except BaseException as exc:
+            except Exception as exc:
                 span.record_exception(exc)
                 status = Status(StatusCode.ERROR, f"{type(exc).__name__}: {exc}")
                 error = exc
@@ -3746,13 +3761,15 @@ class AsyncExperiments:
                     evaluator.name if len(results_to_submit) == 1 else f"{evaluator.name}-{idx + 1}"
                 )
 
+            metadata = dict(res.get("metadata") or {}) if isinstance(res, dict) else {}
             eval_run = ExperimentEvaluationRun(
                 experiment_run_id=experiment_run["id"],
                 start_time=start_time,
                 end_time=end_time,
                 name=eval_name,
                 annotator_kind=evaluator.kind,
-                error=repr(error) if error else None,
+                error=repr(error) if error else metadata.get("grader_error"),
+                metadata=metadata,
                 result=res,  # pyright: ignore[reportUnknownArgumentType]
                 trace_id=trace_id,
             )
@@ -3761,17 +3778,13 @@ class AsyncExperiments:
                 try:
                     resp = await self._client.post(
                         "v1/experiment_evaluations",
-                        json=jsonify(eval_run.__dict__),
+                        json=_evaluation_payload(eval_run),
                         timeout=timeout,
                     )
-                    resp.raise_for_status()
-                    eval_run = replace(eval_run, id=resp.json()["data"]["id"])  # pyright: ignore[reportUnknownArgumentType]
-                except HTTPStatusError as e:
-                    logger.warning(
-                        f"Failed to submit evaluation result for evaluator '{evaluator.name}': "
-                        f"HTTP {e.response.status_code} - {e.response.text}"
-                    )
-                    # Continue even if evaluation storage fails
+                    eval_run = _submitted_evaluation(eval_run, resp)
+                except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+                    _log_submission_failure(eval_run, exc)
+                    continue
 
             eval_runs.append(eval_run)
 

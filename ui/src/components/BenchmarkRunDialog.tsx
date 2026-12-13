@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  benchmarkRunStatusLabels,
+  benchmarkRunLabel,
+  isBenchmarkRunComplete,
   isBenchmarkRunActive,
   startBenchmarkRun,
   type BenchmarkRun,
@@ -107,15 +108,29 @@ export function BenchmarkRunDialog({
       <p className="bench-run-name">{name}</p>
       {run ? (
         <div className="bench-run-detail" role={run.status === "error" ? "alert" : "status"}>
-          <strong>{benchmarkRunStatusLabels[run.status]}</strong>
+          <strong>{benchmarkRunLabel(run)}</strong>
           <span>
             {agents?.find(({ id }) => id === run.agent)?.label ?? agentDisplayName(run.agent)}
             {" · "}{run.version_id ? datasetVersionLabel(run.version_id) : run.n === "all" ? "全部样本" : `${run.n} 道题`}
           </span>
-          <p>{run.message}</p>
+          <p>{run.status === "done" && !isBenchmarkRunComplete(run) ? "历史任务缺少完整性记录。" : run.message}</p>
+          {run.summary && (
+            <p>
+              计划 {run.summary.planned} 次，已记录 {run.summary.recorded} 次，执行成功 {run.summary.succeeded} 次。
+              <br />
+              主评分 {run.summary.metric} · 已计算 {run.summary.calculated}，提交成功 {run.summary.submitted}，
+              已保存 {run.summary.persisted}，有效 {run.summary.valid}。
+              {run.summary.unconfirmed > 0 && (
+                <>有 {run.summary.unconfirmed} 次主评分未收到提交确认。</>
+              )}
+              {run.summary.missing + run.summary.duplicates + run.summary.unexpected > 0 && (
+                <>缺失 {run.summary.missing}，重复 {run.summary.duplicates}，计划外 {run.summary.unexpected}。</>
+              )}
+            </p>
+          )}
           {resultId ? (
-            <button type="button" onClick={() => onViewResult(resultId, run.status === "done" ? 2 : 1)}>
-              {run.status === "done" ? "查看评估" : "查看轨迹"}
+            <button type="button" onClick={() => onViewResult(resultId, isBenchmarkRunComplete(run) ? 2 : 1)}>
+              {isBenchmarkRunComplete(run) ? "查看评估" : "查看轨迹"}
             </button>
           ) : null}
         </div>

@@ -39,6 +39,28 @@ def read_json(path: Path) -> Any:
         raise ValueError(f"cannot read valid JSON from {path}: {exc}") from exc
 
 
+def _controller_exited(pid: int) -> bool:
+    if os.name == "nt":
+        # os.kill(pid, 0) on Windows terminates the process instead of probing it.
+        import _winapi
+
+        try:
+            handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+        except OSError as exc:
+            return exc.winerror == 87  # ERROR_INVALID_PARAMETER: no such PID
+        try:
+            return _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_OBJECT_0
+        finally:
+            _winapi.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
 class RunDirectory:
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root).resolve()
@@ -173,16 +195,12 @@ class RunDirectory:
                     owner = {}
                 owner_pid = owner.get("pid") if isinstance(owner, dict) else None
                 owner_host = owner.get("host") if isinstance(owner, dict) else None
-                stale = owner_host == hostname and isinstance(owner_pid, int)
-                if stale:
-                    try:
-                        os.kill(owner_pid, 0)
-                    except ProcessLookupError:
-                        pass
-                    except PermissionError:
-                        stale = False
-                    else:
-                        stale = False
+                stale = (
+                    owner_host == hostname
+                    and isinstance(owner_pid, int)
+                    and owner_pid > 0
+                    and _controller_exited(owner_pid)
+                )
                 if stale and attempt == 0:
                     self.controller_lock_path.unlink(missing_ok=True)
                     continue

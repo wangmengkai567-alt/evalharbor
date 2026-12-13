@@ -76,6 +76,9 @@ def create_v1_router(authentication_enabled: bool) -> APIRouter:
             ]
         ),
     )
+    from ..a2e import a2e_router
+
+    router.include_router(a2e_router)
     router.include_router(annotation_configs_router)
     router.include_router(annotations_router)
     router.include_router(datasets_router)

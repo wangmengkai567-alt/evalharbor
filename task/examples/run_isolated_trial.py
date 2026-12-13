@@ -180,6 +180,7 @@ async def _run(payload: dict[str, Any], protocol: Protocol) -> TrialResult:
             lifecycle=protocol.lifecycle,
             attempt=payload["attempt"],
             timeout_seconds=payload.get("timeout_seconds"),
+            judge_timeout_seconds=payload.get("judge_timeout_seconds"),
             agent_kwargs_override=agent_kwargs_override,
         )
     finally:

@@ -3,23 +3,28 @@
 from __future__ import annotations
 
 import subprocess
-from typing import Annotated
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
 from sqlalchemy import select
 from strawberry.relay import GlobalID
 
 from a2e.db.models import Dataset, DatasetVersion
 from a2e.server.api.types.node import from_global_id_with_expected_type
-from a2e.server.authorization import is_not_locked
+from a2e.server.authorization import is_not_locked, require_admin
+from a2e.server.benchmark_outcomes import experiment_outcome
 from a2e.server.benchmark_runs import (
     WORKSPACE_RUN_OPTIONS,
     ExperimentCommand,
     ExperimentRunRequest,
     GeneratedRunRequest,
+    RunRequest,
     benchmark_command,
     generated_command,
     read_jobs,
@@ -31,7 +36,22 @@ from a2e.server.generated_adapters import generated_adapters
 
 from .v1.datasets import DATASET_NODE_NAME, DATASET_VERSION_NODE_NAME
 
-a2e_router = APIRouter(prefix="/v1/a2e", tags=["A2E"])
+
+class _JobRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                # Union validation may echo the entire payload, including api_key.
+                raise HTTPException(422, detail="评测请求参数无效。") from None
+
+        return handle
+
+
+a2e_router = APIRouter(prefix="/a2e", tags=["A2E"], route_class=_JobRoute)
 
 
 # ─── routes ─────────────────────────────────────────────────────────────
@@ -105,6 +125,8 @@ async def run_experiment(
     req: ExperimentRunRequest,
     idempotency_key: Annotated[UUID | None, Header()] = None,
 ) -> JSONResponse:
+    if isinstance(req, RunRequest) and (req.api_base is not None or req.api_key is not None):
+        require_admin(request)
     command = (
         await _generated_dataset_command(request, req)
         if isinstance(req, GeneratedRunRequest)
@@ -123,6 +145,18 @@ async def run_experiment(
     payload = serialize_job(job)
     payload.update(job_id=job_id, detail=job.message)
     return JSONResponse(jsonable_encoder(payload))
+
+
+@a2e_router.get("/experiments/{experiment_id}/outcome")
+async def get_experiment_outcome(request: Request, experiment_id: str) -> dict[str, Any]:
+    try:
+        row_id = from_global_id_with_expected_type(GlobalID.from_id(experiment_id), "Experiment")
+    except ValueError as exc:
+        raise HTTPException(422, detail="实验编号无效。") from exc
+    result = await experiment_outcome(request.app.state.db, row_id)
+    if result is None:
+        raise HTTPException(404, detail="未找到该实验。")
+    return result
 
 
 @a2e_router.get("/jobs/{job_id}")

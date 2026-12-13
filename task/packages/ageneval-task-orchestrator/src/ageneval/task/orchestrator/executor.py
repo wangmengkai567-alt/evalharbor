@@ -164,6 +164,7 @@ async def _run_grader(
     output: dict[str, Any],
     trace_id: str | None,
     resolved_model: Any | None = None,
+    timeout: float | None = None,
 ) -> GradeResult:
     from ageneval.task.core.grading import normalize_grade, run_grader
     from ageneval.task.runners import grader_for_dataset
@@ -209,8 +210,10 @@ async def _run_grader(
                 }
                 if resolved_model.base_url:
                     llm_kwargs["base_url"] = resolved_model.base_url
+                if timeout is not None:
+                    llm_kwargs["timeout"] = timeout
                 runtime = LLM(**llm_kwargs)
-            value = await run_grader(
+            grading = run_grader(
                 spec,
                 output=output,
                 expected={
@@ -225,6 +228,7 @@ async def _run_grader(
                 example=task,
                 runtime=runtime,
             )
+            value = await asyncio.wait_for(grading, timeout=timeout)
         ended_at = datetime.now(timezone.utc)
         return _normalize_grade(
             grader,
@@ -239,7 +243,7 @@ async def _run_grader(
             mode=grader.mode,
             required=grader.required,
             annotator_kind="LLM" if grader.id == "llm_judge" else "CODE",
-            error=str(exc)[:1000],
+            error=type(exc).__name__ if timeout is not None else str(exc)[:1000],
             start_time=started_at,
             end_time=datetime.now(timezone.utc),
             trace_id=trace_id,
@@ -383,6 +387,7 @@ async def _execute_attempt(
     lifecycle: LifecycleHook,
     attempt: int,
     timeout_seconds: float | None,
+    judge_timeout_seconds: float | None = None,
     agent_kwargs_override: dict[str, Any] | None = None,
 ) -> TrialResult:
     from ageneval.task.core import SandboxScoringRunner, TaskInput
@@ -454,7 +459,9 @@ async def _execute_attempt(
                 else:
                     await hook("AGENT_START")
                     try:
-                        trace = await runner.run(task)
+                        trace = await asyncio.wait_for(
+                            runner.run(task), timeout=timeout_seconds if judge_timeout_seconds else None
+                        )
                     finally:
                         await hook("AGENT_END")
                 output = _trace_output(trace)
@@ -472,6 +479,7 @@ async def _execute_attempt(
                                     output=output,
                                     trace_id=trace_id,
                                     resolved_model=resolved_model,
+                                    timeout=judge_timeout_seconds,
                                 )
                             )
                     finally:
@@ -483,7 +491,11 @@ async def _execute_attempt(
         if timeout_seconds is None:
             trace, grades = await run_body()
         else:
-            trace, grades = await asyncio.wait_for(run_body(), timeout=timeout_seconds)
+            # Let a judge timeout become a GradeResult before the trial deadline.
+            budget = timeout_seconds
+            if judge_timeout_seconds is not None:
+                budget += judge_timeout_seconds + 5
+            trace, grades = await asyncio.wait_for(run_body(), timeout=budget)
         output = _trace_output(trace)
         required_grade_error = next(
             (grade.error for grade in grades if grade.required and grade.error), None
@@ -513,7 +525,7 @@ async def _execute_attempt(
     except Exception as exc:
         error_type = type(exc).__name__
         policy = RetryPolicy.model_validate(cell["retry"])
-        logger.exception("trial %s failed", trial["trial_id"])
+        logger.warning("trial %s failed (%s)", trial["trial_id"], error_type)
         return TrialResult(
             trial_id=trial["trial_id"],
             cell_id=cell["cell_id"],
@@ -521,7 +533,7 @@ async def _execute_attempt(
             repetition=trial["repetition"],
             attempt=attempt,
             status="failed",
-            error=str(exc)[:2000],
+            error=str(exc)[:2000] or error_type,
             error_type=error_type,
             retryable=_error_retryable(error_type, policy),
             started_at=started_at,

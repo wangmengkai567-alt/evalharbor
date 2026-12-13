@@ -44,6 +44,10 @@ from ageneval.task.runners import (
 
 logger = logging.getLogger(__name__)
 
+_JUDGE_SECONDS = 60
+_SHUTDOWN_SECONDS = 30
+_UPLOAD_SECONDS = 45
+
 
 def _build_examples(tasks):
     rows = []
@@ -83,6 +87,7 @@ def _make_process_task_fn(
     """Build an a2e-client task callback backed by one process per example."""
     from ageneval.task.orchestrator.process import TrialProcessRunner
     from ageneval.task.orchestrator.schema import LifecycleEvent
+    from experiment_result import redact_credentials
 
     script = Path(__file__).resolve().with_name("run_isolated_trial.py")
 
@@ -99,7 +104,7 @@ def _make_process_task_fn(
 
         runner = TrialProcessRunner(
             script=script,
-            cancellation_grace_seconds=30,
+            cancellation_grace_seconds=_SHUTDOWN_SECONDS,
             lifecycle=lifecycle,
         )
         result = await runner.run(
@@ -143,6 +148,7 @@ def _make_process_task_fn(
                 "otel_endpoint": endpoint,
                 "attempt": 1,
                 "timeout_seconds": timeout_seconds,
+                "judge_timeout_seconds": _JUDGE_SECONDS,
                 "agent_kwargs": explicit_agent_kwargs,
                 "trace_context": trace_context,
             },
@@ -160,7 +166,7 @@ def _make_process_task_fn(
                 / "1"
                 / "process-result.json"
             ),
-            timeout_seconds=timeout_seconds + 30,
+            timeout_seconds=timeout_seconds + _JUDGE_SECONDS + _SHUTDOWN_SECONDS,
             extra_env={
                 "A2E_TRIAL_LEGACY_API_KEY": (
                     resolved_model.api_key.get_secret_value()
@@ -181,8 +187,11 @@ def _make_process_task_fn(
                 exclude_none=False,
             )
         output.setdefault("trace_id", result.trace_id)
-        output.setdefault("error", result.error)
-        return output
+        if result.error_type != "GraderError" and result.error:
+            output["error"] = result.error
+        if not output.get("status") and result.status == "failed":
+            output["status"] = "timeout" if result.error_type == "TimeoutError" else "failed"
+        return redact_credentials(output)
 
     return task_fn
 
@@ -475,7 +484,8 @@ def main() -> int:
     )
 
     # 4. Upload dataset to A2E
-    from a2e.client import Client  # type: ignore
+    from a2e.client import AsyncClient, Client
+    from experiment_result import finish_experiment, record_creation, redact_credentials
 
     client = Client()
     examples = _build_examples(dataset.tasks)
@@ -496,10 +506,9 @@ def main() -> int:
 
     # 5. The isolated trial runs the benchmark-owned grader. This adapter only
     # forwards its embedded GradeReport to the existing platform annotation API.
-    platform_graders = [platform_evaluator(grader_spec)]
+    platform_graders = {grader_spec.id: platform_evaluator(grader_spec)}
 
     # 6. Run experiment
-    from a2e.client.experiments import async_run_experiment  # type: ignore
 
     # Sandbox datasets (SWE-bench) run real docker containers. The per-task
     # lifecycle removes its own container, but a hard-killed run can leak one.
@@ -560,7 +569,7 @@ def main() -> int:
             f"A2E CLI run {identity.run_id}: {args.dataset} x "
             f"{args.agent} x {actual_model}"
         ),
-        experiment_metadata={
+        experiment_metadata=redact_credentials({
             **_build_experiment_metadata(
                 agent_name=args.agent,
                 agent=agent,
@@ -568,24 +577,33 @@ def main() -> int:
             ),
             "run_id": identity.run_id,
             "dataset": args.dataset,
+            "primary_metric": grader_spec.id,
             "sampling_strategy": selection.strategy,
             "sample_seed": selection.seed,
             "requested_n": selection.requested_n,
             "available_n": selection.available_n,
             "selected_n": selection.selected_n,
             "sample_task_ids": list(selection.task_ids),
-        },
-        # SandboxScoringRunner applies the task.toml agent timeout and the
-        # grader applies verifier_timeout_sec. The outer budget covers both.
-        timeout=outer_timeout,
+        }),
+        # Leave time for grading, trial shutdown and the final run POST.
+        timeout=outer_timeout + _JUDGE_SECONDS + _SHUTDOWN_SECONDS + _UPLOAD_SECONDS,
+        on_experiment_created=lambda created: record_creation(args.result_file, created),
         # Replaying a stateful sandbox task can duplicate containers and API
         # calls. Inner layers already convert task failures into TaskTrace.
         retries=0 if is_sandbox else 3,
+        print_summary=False,
     )
-    try:
-        ran = asyncio.run(
-            async_run_experiment(**run_kwargs, concurrency=args.concurrency)
+
+    async def run_batch() -> dict[str, Any]:
+        async_client = AsyncClient()
+        experiment = await async_client.experiments.run_experiment(
+            **run_kwargs, concurrency=args.concurrency
         )
+        await finish_experiment(async_client, experiment, args.result_file)
+        return experiment
+
+    try:
+        ran = asyncio.run(run_batch())
     finally:
         if sweep is not None:
             _post = sweep(
@@ -595,7 +613,7 @@ def main() -> int:
             if _post:
                 print(f"🧹 cleaned up {len(_post)} sandbox container(s) after run")
     print()
-    print("✓ experiment finished")
+    print("experiment finished")
     print(f"  run_id: {identity.run_id}")
     if isinstance(ran, dict):
         experiment_id = ran.get("experiment_id", "")
@@ -606,25 +624,6 @@ def main() -> int:
     print(f"  benchmark grader: {grader_spec.id}")
 
     provider.force_flush(timeout_millis=8000)
-    if args.result_file:
-        completed = any(
-            not run.get("error")
-            and isinstance(run["output"], dict)
-            and run["output"].get("status") == "ok"
-            for run in ran["task_runs"]
-        )
-        error = None
-        if not completed:
-            error = "没有样本成功作答。请检查服务端模型配置，并在轨迹中查看样本错误。"
-        elif not any(
-            isinstance(score.result, dict) and score.result.get("score") is not None
-            for score in ran["evaluation_runs"]
-        ):
-            error = "实验已执行，但基准评分未成功写入。"
-        args.result_file.write_text(
-            json.dumps({"experiment_id": ran["experiment_id"], "error": error}, ensure_ascii=False),
-            encoding="utf-8",
-        )
     if model_runtime is not None:
         model_runtime.close()
     return 0

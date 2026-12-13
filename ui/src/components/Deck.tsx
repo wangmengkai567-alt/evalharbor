@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { isBenchmarkRunActive, type BenchmarkRun } from "../api/benchmarkRuns";
+import { isBenchmarkRunActive, isBenchmarkRunComplete, type BenchmarkRun } from "../api/benchmarkRuns";
 import { datasetVersionLabel } from "../api/generatedDatasets";
 import { getExperimentContext, getExperimentJson, type DatasetSummary } from "../api/experiments";
 import type { AgentInfo, ExperimentContext, ExperimentRecord, ExperimentSummary } from "../api/types";
@@ -128,9 +128,11 @@ export function Deck({
     const run = runs.find(({ id }) => id === autoOpenJobId);
     if (!run || isBenchmarkRunActive(run)) return;
     setAutoOpenJobId(null);
-    if (run.status === "done" && run.experiment_id) {
-      if (page && runDialog?.jobId === run.id) viewResult(run.experiment_id, 2);
-      else onRefreshExperiments();
+    if (!run.experiment_id) return;
+    if (isBenchmarkRunComplete(run) && page && runDialog?.jobId === run.id) {
+      viewResult(run.experiment_id, 2);
+    } else {
+      onRefreshExperiments();
     }
   }, [autoOpenJobId, runs, page, runDialog?.jobId, viewResult, onRefreshExperiments]);
 

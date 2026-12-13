@@ -659,8 +659,12 @@ class BenchmarkRunJob(Base):
     status: Mapped[str] = mapped_column(String)
     message: Mapped[str] = mapped_column(String)
     experiment_id: Mapped[Optional[str]] = mapped_column(String)
+    outcome: Mapped[Optional[str]] = mapped_column(String)
+    summary: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON)
     lease_expires_at: Mapped[float] = mapped_column(Float)
-    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now()
+    )
 
 
 class HasId(Base):

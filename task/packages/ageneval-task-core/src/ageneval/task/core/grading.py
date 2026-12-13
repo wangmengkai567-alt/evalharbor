@@ -9,8 +9,9 @@ adapter at the bottom of this module only bridges that score into the existing
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal, Mapping
+from typing import Any, Literal
 
 GraderMode = Literal["posthoc", "inline"]
 GradeCallable = Callable[..., Any]
@@ -116,8 +117,6 @@ def normalize_grade(value: Any, spec: GraderSpec) -> GradeReport:
         result = nested if isinstance(nested, Mapping) else value
         score = result.get("score")
         passed = result.get("passed")
-        if passed is None and isinstance(score, (int, float)):
-            passed = float(score) >= 1.0
         metadata = value.get("metadata")
         metrics = value.get("metrics")
         metadata_dict = {
@@ -128,6 +127,8 @@ def normalize_grade(value: Any, spec: GraderSpec) -> GradeReport:
             metrics = metadata_dict.pop("metrics", {})
         if passed is None:
             passed = metadata_dict.pop("passed", None)
+        if passed is None and isinstance(score, (int, float)):
+            passed = float(score) >= 1.0
         return GradeReport(
             score=float(score) if isinstance(score, (int, float)) else None,
             passed=passed if isinstance(passed, bool) else None,

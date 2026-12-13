@@ -18,12 +18,13 @@ from pathlib import Path
 from time import time
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 from sqlalchemy import select, update
 
 from a2e.datetime_utils import normalize_datetime
 from a2e.db.insertion.helpers import OnConflict, insert_on_conflict
 from a2e.db.models import BenchmarkRunJob
+from a2e.server.benchmark_outcomes import MESSAGES, classify
 from a2e.server.generated_adapters import GeneratedAdapter
 from a2e.server.types import DbSessionFactory
 
@@ -31,6 +32,8 @@ logger = logging.getLogger(__name__)
 
 WORKSPACE_RUN_OPTIONS = {"mmlu": ["agno", "langgraph"], "mmlu-pro": ["agno", "langgraph"]}
 _ACTIVE = ("pending", "running")
+_MAX_CONCURRENT_JOBS = 2
+_JOB_TIMEOUT_SECONDS = 6 * 60 * 60
 _HEARTBEAT_SECONDS = 4
 _LEASE_SECONDS = 18
 _INTERRUPTED_MESSAGE = "服务停止，实验已中断。可以重新发起实验。"
@@ -44,8 +47,8 @@ class RunRequest(BaseModel):
     n: PositiveInt | Literal["all"] = 1
     domain: str | None = None
     model: str | None = None
-    api_base: str | None = None
-    api_key: str | None = None
+    api_base: str | None = Field(default=None, repr=False)
+    api_key: str | None = Field(default=None, repr=False)
 
 
 class GeneratedRunRequest(BaseModel):
@@ -64,7 +67,7 @@ ExperimentRunRequest = RunRequest | GeneratedRunRequest
 class ExperimentCommand:
     script: str
     arguments: tuple[str, ...]
-    overrides: dict[str, str] = field(default_factory=dict)
+    overrides: dict[str, str] = field(default_factory=dict, repr=False)
     version_id: str | None = None
 
 
@@ -97,6 +100,9 @@ def generated_command(request: GeneratedRunRequest, adapter: GeneratedAdapter) -
 
 
 def serialize_job(job: BenchmarkRunJob) -> dict[str, Any]:
+    outcome = job.outcome
+    if outcome is None and job.status not in _ACTIVE:
+        outcome = "interrupted" if job.status == "interrupted" else "unknown"
     return {
         "id": job.id,
         "dataset": job.dataset,
@@ -104,6 +110,8 @@ def serialize_job(job: BenchmarkRunJob) -> dict[str, Any]:
         "agent": job.agent,
         "n": job.n,
         "status": job.status,
+        "outcome": outcome,
+        "summary": job.summary,
         "message": job.message,
         "created_at": normalize_datetime(job.created_at),
         "experiment_id": job.experiment_id,
@@ -120,7 +128,9 @@ async def register_job(
             "id": job_id,
             "request_fingerprint": fingerprint,
             "dataset": configuration.dataset,
-            "dataset_version_id": configuration.version_id if isinstance(configuration, GeneratedRunRequest) else None,
+            "dataset_version_id": (
+                configuration.version_id if isinstance(configuration, GeneratedRunRequest) else None
+            ),
             "agent": configuration.agent,
             "n": configuration.n,
             "status": "pending",
@@ -171,7 +181,7 @@ async def read_jobs(
                     BenchmarkRunJob.status.in_(_ACTIVE),
                     BenchmarkRunJob.lease_expires_at <= now,
                 )
-                .values(status="interrupted", message=_INTERRUPTED_MESSAGE)
+                .values(status="interrupted", outcome="interrupted", message=_INTERRUPTED_MESSAGE)
             )
             jobs = list(await session.scalars(query.execution_options(populate_existing=True)))
         return jobs
@@ -181,7 +191,11 @@ async def _update_active(db: DbSessionFactory, job_id: str, **values: Any) -> bo
     async with db() as session:
         updated = await session.scalar(
             update(BenchmarkRunJob)
-            .where(BenchmarkRunJob.id == job_id, BenchmarkRunJob.status.in_(_ACTIVE))
+            .where(
+                BenchmarkRunJob.id == job_id,
+                BenchmarkRunJob.status.in_(_ACTIVE),
+                BenchmarkRunJob.lease_expires_at > time(),
+            )
             .values(**values)
             .returning(BenchmarkRunJob.id)
         )
@@ -191,10 +205,11 @@ async def _update_active(db: DbSessionFactory, job_id: str, **values: Any) -> bo
 class BenchmarkRunTasks:
     def __init__(self, db: DbSessionFactory) -> None:
         self._db = db
+        self._slots = asyncio.Semaphore(_MAX_CONCURRENT_JOBS)
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
     def start(self, job_id: str, command: ExperimentCommand) -> None:
-        task = asyncio.create_task(_execute_job(self._db, job_id, command))
+        task = asyncio.create_task(_execute_job(self._db, job_id, command, self._slots))
         self._tasks[job_id] = task
         task.add_done_callback(lambda _: self._tasks.pop(job_id, None))
 
@@ -205,7 +220,8 @@ class BenchmarkRunTasks:
         await asyncio.gather(*(task for _, task in active), return_exceptions=True)
         for job_id, _ in active:
             await _update_active(
-                self._db, job_id, status="interrupted", message=_INTERRUPTED_MESSAGE
+                self._db, job_id, status="interrupted", outcome="interrupted",
+                message=_INTERRUPTED_MESSAGE,
             )
 
 
@@ -218,20 +234,52 @@ async def benchmark_run_tasks(db: DbSessionFactory) -> AsyncIterator[BenchmarkRu
         await runs.stop()
 
 
+class RunnerError(RuntimeError):
+    """Only fixed, user-facing diagnostics may cross the job boundary."""
+
+
+def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
+    # The service already loaded its .env. Never pass the whole server environment.
+    names = {
+        "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR",
+        "USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA", "LANG", "UV_CACHE_DIR",
+        "UV_PYTHON_INSTALL_DIR", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
+    }
+    if spec:
+        names.update({
+            "A2E_API_KEY", "A2E_CLIENT_HEADERS", "A2E_HOST", "A2E_PORT", "A2E_HOST_ROOT_PATH",
+            "A2E_COLLECTOR_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "A2E_MODEL",
+            "OPENAI_API_KEY", "OPENAI_API_BASE", "A2E_MAX_TURNS", "A2E_MAX_STEPS",
+            "A2E_MAX_TOKENS", "A2E_LLM_TIMEOUT", "A2E_RUN_DEADLINE", "A2E_AGNO_DEADLINE",
+            "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+        })
+        if spec.version_id is not None:
+            names.update({"A2E_DATASET_JUDGE_MODEL", "A2E_KB_IDS", "A2E_KB_ACCESS_TOKEN"})
+        else:
+            names.update({
+                "HF_HOME", "HF_ENDPOINT", "HF_HUB_OFFLINE", "HF_DATASETS_CACHE", "HF_TOKEN",
+                "A2E_LEGACY_RUN_ROOT", "A2E_SANDBOX_CLEANUP", "DOCKER_HOST",
+            })
+            if "--agent=claude-sdk" in spec.arguments:
+                names.update({"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"})
+    env = {key: os.environ[key] for key in names if key in os.environ}
+    if spec:
+        env.update(spec.overrides)
+    return {**env, "PYTHONUTF8": "1", "UV_NO_ENV_FILE": "1"}
+
+
 def _task_command(script_name: str, args: tuple[str, ...]) -> tuple[list[str], Path]:
     uv = shutil.which(os.environ.get("UV", "uv"))
     if uv is None:
-        raise RuntimeError("找不到 uv，请确认启动 A²E 的环境可以执行 uv。")
+        raise RunnerError("找不到 uv，请确认启动 A²E 的环境可以执行 uv。")
     script = Path("task/examples") / script_name
     root = next(
         (parent for parent in Path(__file__).resolve().parents if (parent / script).is_file()),
         None,
     )
     if root is None:
-        raise RuntimeError("找不到实验运行器，请从 A²E 仓库启动服务。")
+        raise RunnerError("找不到实验运行器，请从 A²E 仓库启动服务。")
     command = [uv, "run", "--project", "task", "--frozen", "--no-sync"]
-    if (root / ".env").is_file():
-        command.extend(["--env-file", ".env"])
     return [*command, "python", str(script), *args], root
 
 
@@ -240,7 +288,7 @@ def read_registry() -> dict[str, Any]:
     completed = subprocess.run(
         command,
         cwd=root,
-        env={**os.environ, "PYTHONUTF8": "1"},
+        env=_task_env(),
         capture_output=True,
         encoding="utf-8",
         errors="replace",
@@ -248,14 +296,17 @@ def read_registry() -> dict[str, Any]:
         check=False,
     )
     if completed.returncode:
-        raise RuntimeError(_runner_error(completed.stderr))
+        raise RunnerError(_runner_error(completed.stderr))
     return json.loads(completed.stdout)
 
 
 def _runner_error(output: str) -> str:
     diagnostic = output.lower()
     if "failed to spawn" in diagnostic or "modulenotfounderror" in diagnostic:
-        return "评测环境缺少依赖，请在仓库根目录执行 uv sync --project task --frozen --all-packages。"
+        return (
+            "评测环境缺少依赖，请在仓库根目录执行 "
+            "uv sync --project task --frozen --all-packages。"
+        )
     if "unknown dataset" in diagnostic or "unknown agent" in diagnostic:
         return "评测环境中没有注册所选的基准测试或智能体框架。"
     if "requested" in diagnostic and "contains only" in diagnostic:
@@ -266,7 +317,9 @@ def _runner_error(output: str) -> str:
         return "此版本包含自由回答用例，请在服务端配置独立的判分模型。"
     if "huggingface" in diagnostic:
         return "无法加载基准数据，请检查 Hugging Face 的连接或本地数据缓存。"
-    auth_errors = ("authenticationerror", "error code: 401", "status code: 401", "api_key client option")
+    auth_errors = (
+        "authenticationerror", "error code: 401", "status code: 401", "api_key client option"
+    )
     if any(hint in diagnostic for hint in auth_errors):
         return "模型接口认证失败，请检查服务端的模型密钥和接口地址。"
     return "评测运行器执行失败，请查看 A²E 的服务日志。"
@@ -281,7 +334,11 @@ async def _stop_process(process: asyncio.subprocess.Process) -> None:
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
-        await stop.wait()
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=8)
+        except TimeoutError:
+            stop.kill()
+            await stop.wait()
     else:
         with suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGTERM)
@@ -296,66 +353,107 @@ async def _stop_process(process: asyncio.subprocess.Process) -> None:
         await process.wait()
 
 
-async def _run_process(
-    db: DbSessionFactory, job_id: str, spec: ExperimentCommand, result_file: Path
-) -> bool:
+async def _run_process(job_id: str, spec: ExperimentCommand, result_file: Path) -> None:
     command, root = _task_command(spec.script, (*spec.arguments, f"--result-file={result_file}"))
     process = await asyncio.create_subprocess_exec(
         *command,
         cwd=root,
-        env={**os.environ, "PYTHONUTF8": "1", **spec.overrides},
+        env=_task_env(spec),
         stdout=subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=os.name == "posix",
     )
-    communication = asyncio.create_task(process.communicate())
     try:
-        while True:
-            done, _ = await asyncio.wait([communication], timeout=_HEARTBEAT_SECONDS)
-            if done:
-                _, stderr = communication.result()
-                if process.returncode:
-                    logger.warning("Experiment job %s exited with code %s", job_id, process.returncode)
-                    raise RuntimeError(_runner_error(stderr.decode("utf-8", errors="replace")))
-                return True
-            if not await _update_active(db, job_id, lease_expires_at=time() + _LEASE_SECONDS):
-                return False
+        _, stderr = await process.communicate()
+        if process.returncode:
+            logger.warning("Experiment job %s exited with code %s", job_id, process.returncode)
+            raise RunnerError(_runner_error(stderr.decode("utf-8", errors="replace")))
     finally:
         await _stop_process(process)
-        if not communication.done():
-            communication.cancel()
-            await asyncio.gather(communication, return_exceptions=True)
 
 
-async def _execute_job(db: DbSessionFactory, job_id: str, command: ExperimentCommand) -> None:
-    try:
+async def _run_with_slot(
+    db: DbSessionFactory, job_id: str, command: ExperimentCommand,
+    slots: asyncio.Semaphore, result_file: Path,
+) -> None:
+    async with slots:
         if not await _update_active(
-            db,
-            job_id,
-            status="running",
-            message="正在加载测试用例、运行智能体并计算评分。",
+            db, job_id, status="running", message="正在加载测试用例、运行智能体并计算评分。",
             lease_expires_at=time() + _LEASE_SECONDS,
         ):
             return
-        with tempfile.TemporaryDirectory(prefix="a2e-run-") as work:
-            result_file = Path(work) / "result.json"
-            if not await _run_process(db, job_id, command, result_file):
-                return
-            result = json.loads(result_file.read_text(encoding="utf-8"))
-
-        if command.version_id is not None and result["dataset_version_id"] != command.version_id:
-            raise RuntimeError("实验使用的测试集版本与提交的版本不一致。")
-
-        await _update_active(
-            db, job_id,
-            status="error" if result["error"] else "done",
-            message=result["error"] or "实验已完成。",
-            experiment_id=result["experiment_id"],
+        await asyncio.wait_for(
+            _run_process(job_id, command, result_file), timeout=_JOB_TIMEOUT_SECONDS
         )
-    except RuntimeError as exc:
-        await _update_active(db, job_id, status="error", message=str(exc))
-    except Exception:
-        logger.exception("Experiment job %s failed", job_id)
-        await _update_active(
-            db, job_id, status="error", message="无法读取评测运行器返回的实验结果。"
-        )
+
+
+def _read_result(path: Path, command: ExperimentCommand) -> dict[str, Any]:
+    result = json.loads(path.read_text(encoding="utf-8"))
+    if command.version_id is not None and result.get("dataset_version_id") != command.version_id:
+        raise RunnerError("实验使用的测试集版本与提交的版本不一致。")
+    if not isinstance(result.get("experiment_id"), str) or not result["experiment_id"]:
+        raise RunnerError("实验结果缺少实验编号。")
+    return result
+
+
+async def _execute_job(
+    db: DbSessionFactory, job_id: str, command: ExperimentCommand, slots: asyncio.Semaphore
+) -> None:
+    with tempfile.TemporaryDirectory(prefix="a2e-run-") as work:
+        path = Path(work) / "result.json"
+        worker = asyncio.create_task(_run_with_slot(db, job_id, command, slots, path))
+        try:
+            # Renew pending jobs too. Only actual execution consumes the batch budget.
+            while not worker.done():
+                done, _ = await asyncio.wait([worker], timeout=_HEARTBEAT_SECONDS)
+                if not done and not await _update_active(
+                    db, job_id, lease_expires_at=time() + _LEASE_SECONDS
+                ):
+                    return
+            worker.result()
+            result = _read_result(path, command)
+            summary = result["summary"]
+            outcome = classify(summary)
+            if (
+                summary["recorded"] + summary["missing"] != summary["planned"]
+                or summary["succeeded"] + summary["failed"] + summary["unknown"]
+                != summary["recorded"]
+                or not 0 <= summary["valid"] <= summary["persisted"] <= summary["recorded"]
+            ):
+                raise RunnerError("实验运行和评分数量不一致。")
+            if outcome != result["outcome"] or bool(result["error"]) != (outcome != "complete"):
+                raise RunnerError("实验结果与运行摘要不一致。")
+            await _update_active(
+                db, job_id, status="done" if outcome == "complete" else "error",
+                outcome=outcome, summary=summary, message=MESSAGES[outcome],
+                experiment_id=result["experiment_id"],
+            )
+            return
+        except asyncio.CancelledError:
+            await _finish_failure(db, job_id, command, path, _INTERRUPTED_MESSAGE, "interrupted")
+            raise
+        except TimeoutError:
+            message = "实验超过批次时间限制，已停止执行。"
+        except RunnerError as exc:
+            message = str(exc)
+        except Exception as exc:
+            logger.warning("Experiment job %s failed (%s)", job_id, type(exc).__name__)
+            message = "无法核对评测运行器返回的实验结果。"
+        finally:
+            if not worker.done():
+                worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+        await _finish_failure(db, job_id, command, path, message, "unknown")
+
+
+async def _finish_failure(
+    db: DbSessionFactory, job_id: str, command: ExperimentCommand, path: Path,
+    message: str, outcome: str,
+) -> None:
+    experiment_id = None
+    with suppress(OSError, ValueError, RunnerError, AttributeError):
+        experiment_id = _read_result(path, command)["experiment_id"]
+    await _update_active(
+        db, job_id, status="interrupted" if outcome == "interrupted" else "error",
+        outcome=outcome, message=message, experiment_id=experiment_id,
+    )

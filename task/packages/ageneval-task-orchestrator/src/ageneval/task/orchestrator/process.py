@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import signal
+import subprocess
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -35,8 +36,17 @@ async def _terminate_process(
     try:
         if os.name == "posix":
             os.killpg(process.pid, signal.SIGTERM)
-        else:  # pragma: no cover - Windows fallback
-            process.terminate()
+        else:
+            stop = await asyncio.create_subprocess_exec(
+                "taskkill.exe", "/PID", str(process.pid), "/T", "/F",
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=8)
+            except asyncio.TimeoutError:
+                stop.kill()
+                await stop.wait()
     except ProcessLookupError:
         return False
     try:

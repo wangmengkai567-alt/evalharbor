@@ -260,6 +260,8 @@ class AsyncExecutor(Executor):
                 if termination_signal.is_set():
                     break
                 while queue.qsize() >= max_fill:
+                    if termination_signal.is_set():
+                        return
                     # keep room in the queue for requeues
                     await asyncio.sleep(1)
                 await queue.put((self.base_priority, (index, input)))
@@ -276,9 +278,7 @@ class AsyncExecutor(Executor):
         progress_bar: Any,
         worker_index: int,
     ) -> None:
-        termination_event_watcher = None
         while True:
-            marked_done = False
             # Dynamic gating before dequeue; inactive workers do not touch the queue
             if self._concurrency_controller is not None:
                 if worker_index >= self._concurrency_controller.target_concurrency:
@@ -298,7 +298,6 @@ class AsyncExecutor(Executor):
             if termination_event.is_set():
                 # discard any remaining items in the queue
                 queue.task_done()
-                marked_done = True
                 continue
 
             index, payload = item
@@ -321,34 +320,12 @@ class AsyncExecutor(Executor):
                     if self._concurrency_controller is not None:
                         self._concurrency_controller.record_success(time.time() - task_start_time)
                     progress_bar.update()
-                elif termination_event.is_set():
-                    # discard the pending task and remaining items in the queue
-                    if not generate_task.done():
-                        generate_task.cancel()
-                        try:
-                            # allow any cleanup to finish for the cancelled task
-                            await generate_task
-                        except asyncio.CancelledError:
-                            # Handle the cancellation exception
-                            pass
-                    queue.task_done()
-                    marked_done = True
-                    continue
-                else:
-                    tqdm.write("Worker timeout, requeuing")
-                    # Best-effort cancel the timed-out task without blocking the loop
-                    if not generate_task.done():
-                        generate_task.cancel()
-                        try:
-                            await asyncio.wait_for(generate_task, timeout=1)
-                        except (asyncio.TimeoutError, asyncio.CancelledError):
-                            pass
-                    # task timeouts are requeued at the same priority
-                    await queue.put((priority, item))
-                    details = cast(ExecutionDetails, execution_details[index])
-                    details.log_runtime(task_start_time)
+                elif not termination_event.is_set():
                     if self._concurrency_controller is not None:
                         self._concurrency_controller.record_timeout()
+                    generate_task.cancel()
+                    await asyncio.gather(generate_task, return_exceptions=True)
+                    raise asyncio.TimeoutError(f"Task exceeded {self.timeout}s")
             except Exception as exc:
                 details = cast(ExecutionDetails, execution_details[index])
                 details.log_exception(exc)
@@ -358,36 +335,32 @@ class AsyncExecutor(Executor):
                 is_evals_rate_limit_error = isinstance(exc, EvalsRateLimitError)
                 is_rate_limit_error = is_client_rate_limit_error or is_evals_rate_limit_error
 
-                is_a2e_exception = isinstance(exc, A2EException) and not is_rate_limit_error
-                bypass_retries = is_a2e_exception and not is_rate_limit_error
-                if (retry_count := abs(priority)) < self.max_retries and not bypass_retries:
-                    if is_rate_limit_error:
-                        tqdm.write(
-                            f"Rate limit throttle on attempt {retry_count + 1}: raised {repr(exc)}"
-                        )
-                        tqdm.write("Requeuing...")
-                        await queue.put((priority - 1, item))
-                        if self._concurrency_controller is not None:
-                            self._concurrency_controller.record_error()
-                    else:
-                        tqdm.write(
-                            f"Exception in worker on attempt {retry_count + 1}: raised {repr(exc)}"
-                        )
-                        tqdm.write("Requeuing...")
-                        await queue.put((priority - 1, item))
+                if termination_event.is_set():
+                    continue
+                bypass_retries = isinstance(exc, A2EException) and not is_rate_limit_error
+                retry_count = abs(priority)
+                if retry_count < self.max_retries and not bypass_retries:
+                    if is_rate_limit_error and self._concurrency_controller is not None:
+                        self._concurrency_controller.record_error()
+                    tqdm.write(f"{type(exc).__name__} on attempt {retry_count + 1}, retrying")
+                    await queue.put((priority - 1, item))
                 else:
-                    details = cast(ExecutionDetails, execution_details[index])
                     details.fail()
-                    tqdm.write(f"Retries exhausted after {retry_count + 1} attempts: {exc}")
+                    tqdm.write(
+                        f"Retries exhausted after {retry_count + 1} attempts: {type(exc).__name__}"
+                    )
                     if self.exit_on_error:
                         termination_event.set()
                     else:
                         progress_bar.update()
             finally:
-                if not marked_done:
-                    queue.task_done()
-                if termination_event_watcher and not termination_event_watcher.done():
-                    termination_event_watcher.cancel()
+                queue.task_done()
+                termination_event_watcher.cancel()
+                if not generate_task.done():
+                    generate_task.cancel()
+                await asyncio.gather(
+                    generate_task, termination_event_watcher, return_exceptions=True
+                )
 
     async def execute(self, inputs: Sequence[Any]) -> Tuple[List[Any], List[ExecutionDetails]]:
         termination_event = asyncio.Event()
@@ -436,32 +409,16 @@ class AsyncExecutor(Executor):
             for i in range(self.concurrency)
         ]
 
-        await asyncio.gather(producer, *consumers)
-        join_task = asyncio.create_task(queue.join())
-        termination_event_watcher = asyncio.create_task(termination_event.wait())
-        done, _ = await asyncio.wait(
-            [join_task, termination_event_watcher], return_when=asyncio.FIRST_COMPLETED
-        )
-        if termination_event_watcher in done:
-            # Cancel all tasks
-            if not join_task.done():
-                join_task.cancel()
-            if not producer.done():
-                producer.cancel()
-            for task in consumers:
-                if not task.done():
-                    task.cancel()
-
-        if not termination_event_watcher.done():
-            termination_event_watcher.cancel()
-
-        # reset the signal handler if we set one
-        if (
-            self.termination_signal is not None
-            and threading.current_thread() is threading.main_thread()
-            and original_handler is not None
-        ):
-            signal.signal(self.termination_signal, original_handler)
+        try:
+            await asyncio.gather(producer, *consumers)
+        finally:
+            for worker in (producer, *consumers):
+                if not worker.done():
+                    worker.cancel()
+            await asyncio.gather(producer, *consumers, return_exceptions=True)
+            progress_bar.close()
+            if self.termination_signal is not None and original_handler is not None:
+                signal.signal(self.termination_signal, original_handler)
         return outputs, execution_details
 
     def run(self, inputs: Sequence[Any]) -> Tuple[List[Any], List[ExecutionDetails]]:
@@ -560,13 +517,13 @@ class SyncExecutor(Executor):
                             if attempt >= self.max_retries or is_a2e_exception:
                                 raise exc
                             else:
-                                tqdm.write(f"Exception in worker on attempt {attempt + 1}: {exc}")
+                                tqdm.write(f"{type(exc).__name__} on attempt {attempt + 1}")
                                 tqdm.write("Retrying...")
                 except Exception as exc:
                     execution_details[index].fail()
                     exhausted_attempt_local = attempt if attempt >= 0 else 0
                     tqdm.write(
-                        f"Retries exhausted after {exhausted_attempt_local + 1} attempts: {exc}"
+                        f"{type(exc).__name__} after {exhausted_attempt_local + 1} attempts"
                     )
                     if self.exit_on_error:
                         return outputs, execution_details

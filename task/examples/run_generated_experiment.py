@@ -16,7 +16,12 @@ from a2e.client.utils.config import get_base_url, get_env_client_headers
 from a2e.evals.llm import LLM
 from ageneval.task.core import AgentRunner, TaskInput, TaskTrace, setup_instrumentation
 from ageneval.task.core.instrumentation import shutdown
+from experiment_result import finish_experiment, record_creation, redact_credentials
 from openinference.instrumentation import suppress_tracing
+
+_AGENT_SECONDS = 120
+_JUDGE_SECONDS = 60
+_CLEANUP_SECONDS = 30
 
 
 async def _grade(
@@ -89,10 +94,52 @@ async def _grade(
     return {"score": int(label == "pass"), "label": label, "explanation": decision["explanation"]}
 
 
+def _build_judge(generator_model: str) -> LLM:
+    judge_model = os.getenv("A2E_DATASET_JUDGE_MODEL", "").strip()
+    base_url = os.getenv("OPENAI_API_BASE", "").strip()
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not (judge_model and base_url and api_key):
+        raise ValueError(
+            "Rubric grading requires A2E_DATASET_JUDGE_MODEL, OPENAI_API_BASE and OPENAI_API_KEY"
+        )
+    if judge_model == generator_model:
+        raise ValueError("A2E_DATASET_JUDGE_MODEL must differ from the dataset generator model")
+    return LLM(
+        provider="openai",
+        model=judge_model,
+        api_key=api_key,
+        base_url=base_url,
+        timeout=_JUDGE_SECONDS,
+    )
+
+
+async def _grade_report(
+    task: TaskInput, trace: TaskTrace, expected: dict[str, Any], judge: LLM | None,
+) -> dict[str, Any]:
+    # A judge failure must not erase an already completed Agent trace.
+    with suppress_tracing():
+        try:
+            grade_report = await asyncio.wait_for(
+                _grade(task, trace, expected, judge), timeout=_JUDGE_SECONDS
+            )
+        except Exception as exc:
+            reason = f"判分失败 ({type(exc).__name__})"
+            grade_report = {"label": "error", "explanation": reason, "error": reason}
+    label = grade_report["label"]
+    grade_report["metadata"] = {
+        "source": f"generated.{expected['answer_mode']}",
+        "version": "1",
+        "official": False,
+        "passed": label == "pass" if label in ("pass", "fail") else None,
+        "grader_error": grade_report.get("error"),
+    }
+    return grade_report
+
+
 def _correctness(output: dict[str, Any] | None) -> dict[str, Any]:
     if output is None:
         return {"label": "ungraded", "explanation": "Agent 未返回可评测的结果。"}
-    return output["grade_report"]
+    return output.get("grade_report", {"label": "ungraded", "explanation": "缺少评分报告。"})
 
 
 async def _run(args: argparse.Namespace) -> None:
@@ -105,27 +152,14 @@ async def _run(args: argparse.Namespace) -> None:
     a2e_url = args.base_url or str(get_base_url())
     client = AsyncClient(base_url=a2e_url)
     dataset = await client.datasets.get_dataset(dataset=args.dataset_id, version_id=args.version_id)
+    if dataset.version_id != args.version_id:
+        raise ValueError("加载的测试集版本与请求不一致。")
     if dataset.metadata.get("source") != "generated":
         raise ValueError("Select a dataset published from 生成测试集")
     project_name = dataset.metadata["agent_project"]["name"]
     judge = None
     if any(example["output"]["answer_mode"] == "rubric" for example in dataset.examples):
-        judge_model = os.getenv("A2E_DATASET_JUDGE_MODEL", "").strip()
-        base_url = os.getenv("OPENAI_API_BASE", "").strip()
-        api_key = os.getenv("OPENAI_API_KEY", "").strip()
-        if not (judge_model and base_url and api_key):
-            raise ValueError(
-                "Rubric grading requires A2E_DATASET_JUDGE_MODEL, OPENAI_API_BASE and OPENAI_API_KEY"
-            )
-        if judge_model == dataset.metadata["generator_model"]:
-            raise ValueError("A2E_DATASET_JUDGE_MODEL must differ from the dataset generator model")
-        judge = LLM(
-            provider="openai",
-            model=judge_model,
-            api_key=api_key,
-            base_url=base_url,
-            timeout=60,
-        )
+        judge = _build_judge(dataset.metadata["generator_model"])
 
     async def run_case(input: dict, expected: dict, metadata: dict) -> dict:
         task = TaskInput(
@@ -133,14 +167,17 @@ async def _run(args: argparse.Namespace) -> None:
             instruction=input["instruction"],
             initial_state=input["initial_state"],
         )
-        agent = factory()
-        if not isinstance(agent, AgentRunner):
-            raise TypeError("The factory must return an AgentRunner")
-        trace = await agent.run(task)
-        # Keep rubric model calls out of the agent execution trace.
-        with suppress_tracing():
-            grade_report = await _grade(task, trace, expected, judge)
-        return {
+        try:
+            agent = factory()
+            if not isinstance(agent, AgentRunner):
+                raise TypeError("The factory must return an AgentRunner")
+            trace = await asyncio.wait_for(agent.run(task), timeout=_AGENT_SECONDS)
+        except TimeoutError:
+            return {"status": "timeout", "error": "Agent 执行超时。"}
+        except Exception as exc:
+            return {"status": "error", "error": f"Agent 执行失败 ({type(exc).__name__})"}
+        grade_report = await _grade_report(task, trace, expected, judge)
+        return redact_credentials({
             "final_answer": trace.final_answer,
             "status": trace.status,
             "turns": trace.turns,
@@ -155,6 +192,7 @@ async def _run(args: argparse.Namespace) -> None:
                 for call in trace.tool_calls
             ],
             "final_state": trace.raw.get("final_state"),
+            "evidence": trace.raw.get("evidence"),
             "agent_model": trace.raw.get("agent_model"),
             "error": trace.error,
             "grade_report": grade_report,
@@ -163,11 +201,12 @@ async def _run(args: argparse.Namespace) -> None:
                 for field in ("execution_events", "total_token_usage")
                 if field in trace.raw
             },
-        }
+        })
 
     experiment_name = args.name or f"{dataset.name} · {project_name}"
     with ExitStack() as tracing:
         def start_tracing(created: Experiment) -> None:
+            record_creation(args.result_file, created)
             assigned_project = created["project_name"]
             if not assigned_project:
                 raise RuntimeError("The server did not assign an experiment project")
@@ -184,42 +223,22 @@ async def _run(args: argparse.Namespace) -> None:
             task=run_case,
             evaluators={"correctness": _correctness},
             experiment_name=experiment_name,
-            experiment_metadata={
+            experiment_metadata=redact_credentials({
                 "dataset_source": "generated",
+                "primary_metric": "correctness",
+                "generator_model": dataset.metadata.get("generator_model"),
                 "experiment_label": experiment_name,
                 "agent": args.adapter_label or project_name,
                 **({"agent_adapter_id": args.adapter_id} if args.adapter_id else {}),
                 **({"judge_model": judge.model} if judge is not None else {}),
-            },
+            }),
             concurrency=1,
-            timeout=120,
+            timeout=_AGENT_SECONDS + _JUDGE_SECONDS + _CLEANUP_SECONDS,
             retries=0,
+            print_summary=False,
             on_experiment_created=start_tracing,
         )
-    has_outputs = any(run.get("output") is not None for run in experiment["task_runs"])
-    if args.result_file:
-        has_score = any(
-            isinstance(score.result, dict) and score.result.get("score") is not None
-            for score in experiment["evaluation_runs"]
-        )
-        error = None
-        if not has_outputs:
-            error = "智能体未返回可评测的回答。请查看轨迹中的样本错误。"
-        elif not has_score:
-            error = "实验已执行但未生成评分。请查看轨迹和评分说明。"
-        args.result_file.write_text(
-            json.dumps(
-                {
-                    "experiment_id": experiment["experiment_id"],
-                    "dataset_version_id": experiment["dataset_version_id"],
-                    "error": error,
-                },
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
-    elif not has_outputs:
-        raise RuntimeError(f"实验 {experiment['experiment_id']} 中没有可评测的回答。")
+    await finish_experiment(client, experiment, args.result_file)
 
 
 def main() -> None:

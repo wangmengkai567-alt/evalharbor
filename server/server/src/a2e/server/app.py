@@ -164,11 +164,10 @@ from a2e.server.api.routers import (
     create_v1_router,
     oauth2_router,
 )
-from a2e.server.api.routers.a2e import a2e_router
 from a2e.server.api.routers.v1 import REST_API_VERSION
 from a2e.server.api.schema import build_graphql_schema
-from a2e.server.benchmark_runs import benchmark_run_tasks
 from a2e.server.bearer_auth import BearerTokenAuthBackend, is_authenticated
+from a2e.server.benchmark_runs import benchmark_run_tasks
 from a2e.server.daemons.db_disk_usage_monitor import DbDiskUsageMonitor
 from a2e.server.daemons.experiment_runner import ExperimentRunner
 from a2e.server.daemons.experiment_sweeper import ExperimentSweeper
@@ -1189,8 +1188,6 @@ def create_app(
     app.include_router(create_v1_router(authentication_enabled))
     if get_env_dangerously_enable_agents():
         app.include_router(create_chat_router(authentication_enabled))
-    # A2E: free-selection REST + standalone HTML form (no React rebuild needed)
-    app.include_router(a2e_router)
     app.include_router(router)
     app.include_router(graphql_router)
     if authentication_enabled:

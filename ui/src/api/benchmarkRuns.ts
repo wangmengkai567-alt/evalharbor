@@ -3,7 +3,32 @@ import { fetchJSON } from "./client";
 export type BenchmarkRunOptions = Record<string, string[]>;
 export type BenchmarkRunStatus = "pending" | "running" | "done" | "error" | "interrupted";
 
+const outcomeLabels = {
+  complete: "已完成",
+  partial: "部分完成",
+  grading_partial: "评分不完整",
+  grading_failed: "评分失败",
+  execution_failed: "执行失败",
+  interrupted: "已中断",
+  unknown: "完整性未知",
+};
+
 export interface BenchmarkRun {
+  outcome?: keyof typeof outcomeLabels | null;
+  summary?: {
+    planned: number;
+    recorded: number;
+    succeeded: number;
+    missing: number;
+    duplicates: number;
+    unexpected: number;
+    calculated: number;
+    submitted: number;
+    unconfirmed: number;
+    persisted: number;
+    valid: number;
+    metric: string;
+  } | null;
   id: string;
   dataset: string;
   version_id: string | null;
@@ -24,13 +49,17 @@ export interface RunAgentOption {
   label: string;
 }
 
-export const benchmarkRunStatusLabels: Record<BenchmarkRunStatus, string> = {
-  pending: "排队中",
-  running: "运行中",
-  done: "已完成",
-  error: "失败",
-  interrupted: "已中断",
-};
+export function benchmarkRunLabel(run: BenchmarkRun): string {
+  if (run.status === "pending") return "排队中";
+  if (run.status === "running") return "运行中";
+  if (run.status === "interrupted") return outcomeLabels.interrupted;
+  if (run.status === "error" && (!run.outcome || run.outcome === "unknown")) return "失败 · 完整性未知";
+  return outcomeLabels[run.outcome ?? "unknown"];
+}
+
+export function isBenchmarkRunComplete(run: BenchmarkRun): boolean {
+  return run.status === "done" && run.outcome === "complete";
+}
 
 export function isBenchmarkRunActive(run: BenchmarkRun): boolean {
   return run.status === "pending" || run.status === "running";

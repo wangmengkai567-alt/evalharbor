@@ -10,6 +10,7 @@ from typing import Any
 from a2e.evals.llm import LLM
 
 from core.eval_common import (
+    _evidence_key,
     _as_dict,
     _available_tools_str,
     _build_text_prompt,
@@ -25,7 +26,7 @@ from core.eval_common import (
 
 
 def make_tool_recall(
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]],
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]],
     llm: LLM | None = None,
 ) -> Callable[..., dict[str, Any]]:
     del llm  # CODE-only: missing expected_actions is unscored, not an LLM fallback
@@ -35,21 +36,29 @@ def make_tool_recall(
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
-        example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-        enriched = _enrich_output(output, spans_by_example_id.get(example_id, []))
+        run_id = _evidence_key(experiment_run_id, example)
+        enriched = _enrich_output(output, spans_by_run_id.get(run_id, []))
         called = set(enriched.get("tool_calls") or [])
         expected_names = {
             action.get("name")
             for action in (_as_dict(expected).get("expected_actions") or [])
             if isinstance(action, Mapping) and action.get("name")
         }
+        expected_names.update(_as_dict(expected).get("required_tools") or [])
         if not expected_names:
             return _unscored(
                 "expected_actions is empty in dataset reference; tool_recall requires ground-truth "
                 "required tool names and cannot be inferred from trajectory alone"
             )
         hits = called & expected_names
+        observation = enriched["tool_observation"]
+        if hits != expected_names and observation.get("complete") is not True:
+            return _unscored(
+                f"Tool coverage incomplete; unknown calls: {sorted(expected_names - called)}",
+                metadata={"tool_observation": observation, "observed": sorted(hits)},
+            )
         score = len(hits) / len(expected_names)
         return {
             "score": float(score),
@@ -340,7 +349,7 @@ def _tool_schema_menu_str(input_: dict[str, Any], spans: Sequence[Mapping[str, A
 
 def make_tool_invocation(
     llm: LLM,
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> Callable[..., dict[str, Any]]:
     """Score argument/schema validity of actual tool calls.
 
@@ -350,7 +359,7 @@ def make_tool_invocation(
     """
     from a2e.evals.metrics import ToolInvocationEvaluator
 
-    spans_map = spans_by_example_id or {}
+    spans_map = spans_by_run_id or {}
     inner = _dual_mode(
         metric_name="tool_invocation",
         build_structured=lambda llm_: ToolInvocationEvaluator(llm=llm_),
@@ -387,9 +396,10 @@ def make_tool_invocation(
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
-        example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-        spans = spans_map.get(example_id, [])
+        run_id = _evidence_key(experiment_run_id, example)
+        spans = spans_map.get(run_id, [])
         enriched = _enrich_output(output, spans)
         records = _tool_invocation_records(enriched)
         if records is None:
@@ -414,17 +424,24 @@ def make_tool_invocation(
     return tool_invocation
 
 def make_tool_call_count(
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]],
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]],
 ) -> Callable[..., dict[str, Any]]:
     def tool_call_count(
         output: dict[str, Any],
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
-        example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-        enriched = _enrich_output(output, spans_by_example_id.get(example_id, []))
-        count = len(enriched.get("tool_calls") or enriched.get("tool_calls_full") or [])
+        run_id = _evidence_key(experiment_run_id, example)
+        enriched = _enrich_output(output, spans_by_run_id.get(run_id, []))
+        observation = enriched["tool_observation"]
+        calls = enriched.get("tool_calls") or enriched.get("tool_calls_full") or []
+        if not isinstance(calls, list):
+            return _unscored("Invalid tool call collection")
+        count = len(calls)
+        if not count and observation.get("complete") is not True:
+            return _unscored("No complete tool observation", metadata={"tool_observation": observation})
         if count == 0:
             label = "none"
         elif count < 3:
@@ -433,7 +450,11 @@ def make_tool_call_count(
             label = "medium"
         else:
             label = "high"
-        return {"score": float(count), "label": label, "explanation": f"{count} tool call(s)"}
+        return {
+            "score": float(count), "label": label,
+            "explanation": f"{count} observed tool call(s); scope={observation.get('scope')}",
+            "metadata": {"tool_observation": observation},
+        }
 
     tool_call_count.__name__ = "tool_call_count"
     tool_call_count.__qualname__ = "tool_call_count"
@@ -694,21 +715,22 @@ _LOOP_JUDGE_DEFINITION = (
 
 def make_repeated_tool_call_rate(
     llm: LLM,
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> Callable[..., dict[str, Any]]:
     """Locate candidate TOOL-call windows with CODE, then one LLM judge on those windows."""
 
-    spans_map = spans_by_example_id or {}
+    spans_map = spans_by_run_id or {}
 
     def repeated_tool_call_rate(
         output: dict[str, Any],
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
         del expected
-        example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-        enriched = _enrich_output(output, spans_map.get(example_id, []))
+        run_id = _evidence_key(experiment_run_id, example)
+        enriched = _enrich_output(output, spans_map.get(run_id, []))
         raw_calls = [_as_dict(call) for call in (enriched.get("tool_calls_full") or [])]
         records = [record for record in (_loop_call_record(call) for call in raw_calls) if record]
         records = _collapse_monitor_clones(records)
@@ -865,7 +887,7 @@ def _classify_execution_result(value: Any) -> str | None:
 
 
 def make_tool_execution_error_rate(
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]],
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]],
 ) -> Callable[..., dict[str, Any]]:
     """Count of tool calls the environment did not complete (BFCL executable failure)."""
 
@@ -874,10 +896,11 @@ def make_tool_execution_error_rate(
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
         del expected, input
-        example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-        enriched = _enrich_output(output, spans_by_example_id.get(example_id, []))
+        run_id = _evidence_key(experiment_run_id, example)
+        enriched = _enrich_output(output, spans_by_run_id.get(run_id, []))
         calls = [_as_dict(call) for call in (enriched.get("tool_calls_full") or [])]
         results: list[Any] = []
         for call in calls:
@@ -934,18 +957,23 @@ def _is_error_result(value: Any) -> bool:
 
 
 def make_self_correction_rate(
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]],
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]],
 ) -> Callable[..., dict[str, Any]]:
     def self_correction_rate(
         output: dict[str, Any],
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
-        example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-        enriched = _enrich_output(output, spans_by_example_id.get(example_id, []))
+        run_id = _evidence_key(experiment_run_id, example)
+        enriched = _enrich_output(output, spans_by_run_id.get(run_id, []))
         calls = [_as_dict(call) for call in (enriched.get("tool_calls_full") or [])]
-        error_indices = [idx for idx, call in enumerate(calls) if _is_error_result(call.get("result"))]
+        if not calls or any(call.get("result") is None and not call.get("error") for call in calls):
+            return _unscored("Self-correction requires observed tool results")
+        error_indices = [
+            idx for idx, call in enumerate(calls) if call.get("error") or _is_error_result(call.get("result"))
+        ]
         if not error_indices:
             return {
                 "score": 1.0,
@@ -958,7 +986,7 @@ def make_self_correction_rate(
         corrected = 0
         for idx in error_indices:
             name = calls[idx].get("name")
-            if any(call.get("name") == name and not _is_error_result(call.get("result")) for call in calls[idx + 1 :]):
+            if any(call.get("name") == name and not call.get("error") and not _is_error_result(call.get("result")) for call in calls[idx + 1 :]):
                 corrected += 1
         score = corrected / len(error_indices)
         return {

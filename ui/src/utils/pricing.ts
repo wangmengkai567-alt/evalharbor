@@ -36,7 +36,7 @@ export function applyModelPricing(
   if (!price) return records;
   const tokenUnit = pricing.token_unit;
   return records.map((record) => {
-    if (hasCostAnnotation(record)) return record;
+    if (record.output?.model_activity || hasCostAnnotation(record)) return record;
     let cost = 0;
     let priced = false;
     if (price.input_usd_per_1m_tokens != null && typeof record.prompt_token_count === "number") {

@@ -7,7 +7,7 @@ import json
 from a2e.client import AsyncClient
 from ageneval.task.core import TaskInput, TaskTrace, ToolCall, platform_evaluator
 from ageneval.task.runners import grader_for_dataset
-from run_generated_experiment import _build_judge, _correctness, _grade_report
+from run_generated_experiment import GRADE_VERSION, _build_judge, _correctness, _grade_report
 
 
 async def regrade(experiment_id: str, base_url: str | None) -> None:
@@ -23,6 +23,8 @@ async def regrade(experiment_id: str, base_url: str | None) -> None:
         report = _correctness(output)
         if not report.get("error") or expected["answer_mode"] != "rubric":
             return report
+        if config.get("grading_version") != GRADE_VERSION:
+            raise ValueError("历史实验须使用原判分协议重试。")
         judge = _build_judge(config["generator_model"])
         if judge.model != config["judge_model"]:
             raise ValueError("请使用实验原有的判分模型。")
@@ -38,7 +40,11 @@ async def regrade(experiment_id: str, base_url: str | None) -> None:
             final_answer=output["final_answer"],
             turns=output["turns"],
             tool_calls=[ToolCall(**call) for call in output["tool_call_records"]],
-            raw={"final_state": output["final_state"], "evidence": output["evidence"]},
+            raw={
+                "final_state": output["final_state"],
+                "evidence": output["evidence"],
+                "tool_observation": output["tool_observation"],
+            },
         )
         return await _grade_report(task, trace, expected, judge)
 

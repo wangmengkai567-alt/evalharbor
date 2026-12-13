@@ -6,6 +6,7 @@ import {
   averageTokenUsage,
   averageRecordCost,
   benchmarkGradeScore,
+  categoricalCounts,
   formatMetricValue,
   totalTokenUsage,
 } from "../utils/eval";
@@ -61,13 +62,14 @@ export function EvalPanel({
     );
   }
 
+  const categories = categoricalCounts(records);
   const overall = annotationAverage(records, "correctness");
   const primaryScores = records.map(benchmarkGradeScore).filter((score): score is number => score != null);
   const primaryScore = primaryScores.length ? primaryScores.reduce((sum, score) => sum + score, 0) / primaryScores.length : null;
   const totalToken = totalTokenUsage(records);
   const isTerminalBench21 = !!benchmark && normKey(benchKey(benchmark)) === "terminalbench21";
   const pct = primaryScore == null ? 0 : Math.max(0, Math.min(100, primaryScore * 100));
-  const primaryDescription = "- 对已完成基准主评分的样本取平均值。";
+  const primaryDescription = "- 对已保存的有效主评分取平均值。";
   const totalTokenDescription = [
     "- 所选实验中所有样本消耗的词元总数。",
     "- 使用词元用量记录。缺少该记录时，合计输入与输出词元。",
@@ -92,7 +94,7 @@ export function EvalPanel({
           <p className="card-label">结果概览</p>
           <div className="eval-summary-main">
             <div
-              className={`ring summary-ring ${primaryScore == null ? "" : primaryScore >= 0.5 ? "good" : "bad"}`}
+              className="ring summary-ring"
               style={{ ["--p" as string]: pct }}
             >
               {primaryScore?.toFixed(2) ?? "—"}
@@ -103,7 +105,7 @@ export function EvalPanel({
                 <MetricTooltip text={primaryDescription} />
               </div>
               <div className="summary-sub">
-                已完成主评分的样本 {primaryScores.length} / {records.length}
+                有效主评分运行数 {primaryScores.length} / {records.length}
                 {overall != null ? ` · 平均正确性 ${overall.toFixed(2)}` : ""}
               </div>
             </div>
@@ -113,6 +115,14 @@ export function EvalPanel({
               <MetricTooltip text={totalTokenDescription} />
             </div>
           </div>
+          {categories.size > 0 && (
+            <details className="summary-config">
+              <summary>分类指标 · 按标签计数</summary>
+              {[...categories].map(([name, labels]) => (
+                <p key={name}>{getMetricLabel(name)} · {[...labels].map(([label, n]) => label + " × " + n).join("，")}</p>
+              ))}
+            </details>
+          )}
           <details className="summary-config">
             <summary>实验配置</summary>
             <div className="eval-info-card compact embedded">
@@ -124,7 +134,7 @@ export function EvalPanel({
                 {infoItem("项目标识", projectName ?? context?.experiment?.project_name ?? "—")}
                 {infoItem("领域", domain)}
                 {infoItem(
-                  "成功样本数",
+                  "执行成功运行数",
                   context?.runs?.ok_runs != null
                     ? `${context.runs.ok_runs}/${records.length}`
                     : "—",

@@ -13,7 +13,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from core.eval_common import _as_dict, _enrich_output, _instruction, _json_dumps, _unscored
+from core.eval_common import _as_dict, _evidence_key, _enrich_output, _instruction, _json_dumps, _unscored
 from core.jev_judge import call_systemone
 from process_values.tool_eval import (
     _collapse_monitor_clones,
@@ -176,21 +176,22 @@ def _noul(state: dict[str, Any] | str, instruction: str) -> float:
 
 
 def make_tool_invocation_jev(
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> Callable[..., dict[str, Any]]:
     """One Jev probability per call. Task score is the mean of those probabilities."""
 
-    spans_map = spans_by_example_id or {}
+    spans_map = spans_by_run_id or {}
 
     def tool_invocation_jev(
         output: dict[str, Any],
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
         del expected
-        example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-        spans = spans_map.get(example_id, [])
+        run_id = _evidence_key(experiment_run_id, example)
+        spans = spans_map.get(run_id, [])
         enriched = _enrich_output(output, spans)
         records = _tool_invocation_records(enriched)
         if records is None:
@@ -243,25 +244,26 @@ def make_tool_invocation_jev(
 
 
 def make_tool_selection_jev(
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> Callable[..., dict[str, Any]]:
     """One call at a time: is the tool name on the menu recorded in the trace."""
 
-    spans_map = spans_by_example_id or {}
+    spans_map = spans_by_run_id or {}
 
     def tool_selection_jev(
         output: dict[str, Any],
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
         del expected, input
-        example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-        enriched = _enrich_output(output, spans_map.get(example_id, []))
+        run_id = _evidence_key(experiment_run_id, example)
+        enriched = _enrich_output(output, spans_map.get(run_id, []))
         records = _tool_invocation_records(enriched)
         if records is None or not records:
             return _unscored("No tool invocations to check against the allowed menu.")
-        allowed = sorted(_schemas(spans_map.get(example_id, [])))
+        allowed = sorted(_schemas(spans_map.get(run_id, [])))
         if not allowed:
             return _unscored("No tool menu was recorded in the trace.")
         menu = ", ".join(allowed)
@@ -327,24 +329,25 @@ def _explicit_constraints(instruction: str) -> list[str]:
 
 
 def make_plan_constraint_adherence_jev(
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> Callable[..., dict[str, Any]]:
     """One explicit task sentence at a time, then any violation fails the run."""
 
-    spans_map = spans_by_example_id or {}
+    spans_map = spans_by_run_id or {}
 
     def plan_constraint_adherence_jev(
         output: dict[str, Any],
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
         del expected
         constraints = _explicit_constraints(_instruction(input))
         if not constraints:
             return _unscored("No explicit constraint sentence was found in the task.")
-        example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-        enriched = _enrich_output(output, spans_map.get(example_id, []))
+        run_id = _evidence_key(experiment_run_id, example)
+        enriched = _enrich_output(output, spans_map.get(run_id, []))
         steps = []
         for index, call in enumerate(enriched.get("tool_calls_full") or []):
             item = _as_dict(call)
@@ -394,21 +397,22 @@ def make_plan_constraint_adherence_jev(
 
 
 def make_repeated_tool_call_rate_jev(
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> Callable[..., dict[str, Any]]:
     """Code finds repeated stretches. Jev decides whether they changed the environment."""
 
-    spans_map = spans_by_example_id or {}
+    spans_map = spans_by_run_id or {}
 
     def repeated_tool_call_rate_jev(
         output: dict[str, Any],
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
         del expected, input
-        example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-        enriched = _enrich_output(output, spans_map.get(example_id, []))
+        run_id = _evidence_key(experiment_run_id, example)
+        enriched = _enrich_output(output, spans_map.get(run_id, []))
         records = _loop_records(enriched)
         if not records:
             return _unscored("No tool calls with arguments were available for loop localization.")

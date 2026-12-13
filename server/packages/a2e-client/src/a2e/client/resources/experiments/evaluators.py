@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import Any, Optional, Union, cast
 
 from a2e.client.resources.experiments.types import (
+    EVALUATOR_PARAMETERS,
     AnnotatorKind,
     BaseEvaluator,
     EvalsEvaluator,
@@ -57,11 +58,10 @@ def get_func_name(fn: Callable[..., Any]) -> str:
 def validate_evaluator_signature(sig: inspect.Signature) -> None:
     """Check that the wrapped function has a valid signature for use as an evaluator."""
     params = sig.parameters
-    valid_named_params = {"input", "output", "expected", "reference", "metadata", "example"}
     if len(params) == 0:
         raise ValueError("Evaluation function must have at least one parameter.")
     if len(params) > 1:
-        for not_found in set(params) - valid_named_params:
+        for not_found in set(params) - EVALUATOR_PARAMETERS:
             param = params[not_found]
             if (
                 param.kind is inspect.Parameter.VAR_KEYWORD
@@ -71,7 +71,7 @@ def validate_evaluator_signature(sig: inspect.Signature) -> None:
             raise ValueError(
                 f"Invalid parameter names in evaluation function: {not_found}. "
                 "Parameter names for multi-argument functions must be "
-                f"any of: {', '.join(valid_named_params)}."
+                f"any of: {', '.join(sorted(EVALUATOR_PARAMETERS))}."
             )
 
 
@@ -90,12 +90,15 @@ def _bind_evaluator_signature(sig: inspect.Signature, **kwargs: Any) -> inspect.
         "reference": copy.deepcopy(kwargs.get("reference")),
         "metadata": copy.deepcopy(kwargs.get("metadata")),
         "example": example_proxy,
+        "experiment_run_id": kwargs.get("experiment_run_id"),
     }
 
     params = sig.parameters
     if len(params) == 1:
         parameter_name = next(iter(params))
         if parameter_name in parameter_mapping:
+            if params[parameter_name].kind is inspect.Parameter.KEYWORD_ONLY:
+                return sig.bind(**{parameter_name: parameter_mapping[parameter_name]})
             return sig.bind(parameter_mapping[parameter_name])
         else:
             return sig.bind(parameter_mapping["output"])
@@ -157,6 +160,7 @@ def create_evaluator(
         `reference`: An alias for `expected`
         `metadata`: Metadata associated with the dataset example
         `example`: The dataset `Example` object with all associated fields
+        experiment_run_id: ID of the current experiment run, distinct for each repetition
 
     Args:
         kind (str | AnnotatorKind): Broadly indicates how the evaluator scores an experiment run.

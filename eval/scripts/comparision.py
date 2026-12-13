@@ -20,15 +20,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-EVAL_ROOT = Path(__file__).resolve().parents[1]
-if str(EVAL_ROOT) not in sys.path:
-    sys.path.insert(0, str(EVAL_ROOT))
+if (eval_root := str(Path(__file__).resolve().parents[1])) not in sys.path:
+    sys.path.insert(0, eval_root)
 
 from a2e.client import Client
 from a2e.client.experiments import get_experiment
 from a2e.evals.llm import LLM
 
-from core.deal_server import LLM_METRICS, _create_llm, _discover_experiment_id, _fetch_spans_by_example_id
+from core.deal_server import LLM_METRICS, _create_llm, _discover_experiment_id, _fetch_spans_by_run_id
 from core.eval_common import (
     _as_dict,
     _available_tools_str,
@@ -41,6 +40,7 @@ from core.eval_common import (
     _task_output,
     _tool_history_block,
     _unscored,
+    evaluation_state,
 )
 
 LOGGER = logging.getLogger("comparision")
@@ -344,10 +344,9 @@ def _json_loads_loose(text: str) -> Any:
 def _normalize_result(value: Any, spec: MetricSpec) -> dict[str, Any]:
     value_dict = _as_dict(value)
     raw_label = str(value_dict.get("label") or "").lower()
-    if raw_label in {"unscored", "unscorable", "unmeasured", "error"}:
+    if evaluation_state(value_dict) in {"unscored", "invalid", "error"} or raw_label in {"unscorable", "unmeasured"}:
         return _unscored(str(value_dict.get("explanation") or "metric cannot be scored"))
     choices = tuple(spec["choices"])
-    positive = str(spec["positive"])
     label = next((choice for choice in choices if choice.lower() == raw_label), "")
     if not label:
         label = next(
@@ -528,10 +527,6 @@ def _run_output(run: Mapping[str, Any]) -> dict[str, Any]:
     return _task_output(value)
 
 
-def _run_id(run: Mapping[str, Any], index: int) -> str:
-    return str(run.get("id") or run.get("experiment_run_id") or run.get("dataset_example_id") or index)
-
-
 def _example_id(run: Mapping[str, Any]) -> str:
     return str(run.get("dataset_example_id") or _example_dict(run).get("id") or "")
 
@@ -545,8 +540,11 @@ def _compare_results(batch: Mapping[str, Any], single: Mapping[str, Any]) -> dic
     for metric, batch_value in batch.items():
         single_value = _as_dict(single.get(metric))
         batch_dict = _as_dict(batch_value)
-        batch_score = float(batch_dict.get("score") or 0.0)
-        single_score = float(single_value.get("score") or 0.0)
+        if evaluation_state(batch_dict) != "numeric" or evaluation_state(single_value) != "numeric":
+            diffs[metric] = {"batch": batch_dict, "single": single_value, "score_delta": None}
+            continue
+        batch_score = float(batch_dict["score"])
+        single_score = float(single_value["score"])
         label_equal = str(batch_dict.get("label")) == str(single_value.get("label"))
         score_delta = batch_score - single_score
         score_equal = abs(score_delta) <= 1e-9
@@ -565,7 +563,7 @@ def _compare_results(batch: Mapping[str, Any], single: Mapping[str, Any]) -> dic
         "compared_metrics": compared,
         "label_mismatches": label_mismatches,
         "score_mismatches": score_mismatches,
-        "avg_abs_score_delta": abs_score_delta_sum / compared if compared else 0.0,
+        "avg_abs_score_delta": abs_score_delta_sum / compared if compared else None,
         "by_metric": diffs,
     }
 
@@ -581,11 +579,13 @@ def _summarize(run_reports: Sequence[Mapping[str, Any]], metrics: Sequence[str])
     for report in run_reports:
         for metric, diff in _as_dict(_as_dict(report.get("comparison")).get("by_metric")).items():
             diff_dict = _as_dict(diff)
+            if diff_dict["score_delta"] is None:
+                continue
             stats = by_metric[metric]
             stats["count"] += 1
             label_mismatch = 0 if diff_dict.get("label_equal") else 1
             score_mismatch = 0 if diff_dict.get("score_equal") else 1
-            delta = abs(float(diff_dict.get("score_delta") or 0.0))
+            delta = abs(float(diff_dict["score_delta"]))
             stats["label_mismatches"] += label_mismatch
             stats["score_mismatches"] += score_mismatch
             stats["abs_score_delta_sum"] += delta
@@ -600,9 +600,9 @@ def _summarize(run_reports: Sequence[Mapping[str, Any]], metrics: Sequence[str])
         "total_metric_pairs": total_pairs,
         "label_mismatches": total_label_mismatches,
         "score_mismatches": total_score_mismatches,
-        "label_mismatch_rate": total_label_mismatches / total_pairs if total_pairs else 0.0,
-        "score_mismatch_rate": total_score_mismatches / total_pairs if total_pairs else 0.0,
-        "avg_abs_score_delta": total_abs_delta / total_pairs if total_pairs else 0.0,
+        "label_mismatch_rate": total_label_mismatches / total_pairs if total_pairs else None,
+        "score_mismatch_rate": total_score_mismatches / total_pairs if total_pairs else None,
+        "avg_abs_score_delta": total_abs_delta / total_pairs if total_pairs else None,
         "by_metric": {
             metric: {
                 "count": int(stats["count"]),
@@ -664,7 +664,7 @@ def main() -> None:
     header = client.experiments.get(experiment_id=experiment_id)
     project_name = args.project_name or header.get("project_name")
     experiment = get_experiment(experiment_id=experiment_id, client=client)
-    spans_by_example_id = _fetch_spans_by_example_id(
+    spans_by_run_id = _fetch_spans_by_run_id(
         client,
         experiment,
         project_name=project_name,
@@ -688,11 +688,11 @@ def main() -> None:
 
     run_reports: list[dict[str, Any]] = []
     for index, run in enumerate(task_runs):
-        run_id = _run_id(run, index)
+        run_id = str(run["id"])
         example_id = _example_id(run)
         input_ = _run_input(run)
         expected = _run_expected(run)
-        output = _enrich_output(_run_output(run), spans_by_example_id.get(example_id, []))
+        output = _enrich_output(_run_output(run), spans_by_run_id.get(run_id, []))
 
         LOGGER.info("judging run %s/%s id=%s", index + 1, len(task_runs), run_id)
         batch = _run_batch_metrics(llm, metrics, output, expected, input_)
@@ -703,7 +703,8 @@ def main() -> None:
         run_reports.append(
             {
                 "run_id": run_id,
-                "dataset_example_id": example_id,
+                "example_id": example_id,
+                "repetition_number": run["repetition_number"],
                 "trace_id": run.get("trace_id"),
                 "batch": batch,
                 "single": single,

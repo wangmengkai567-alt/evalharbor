@@ -22,7 +22,9 @@ router = APIRouter(tags=["experiments"], include_in_schema=True)
 
 class ExperimentEvaluationResult(V1RoutesBaseModel):
     label: Optional[str] = Field(default=None, description="The label assigned by the evaluation")
-    score: Optional[float] = Field(default=None, description="The score assigned by the evaluation")
+    score: Optional[float] = Field(
+        default=None, allow_inf_nan=False, description="The score assigned by the evaluation"
+    )
     explanation: Optional[str] = Field(
         default=None, description="Explanation of the evaluation result"
     )

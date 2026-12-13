@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Literal
 
 Status = Literal["ok", "error", "max_turns"]
 
@@ -38,3 +39,10 @@ class TaskTrace:
     trace_id: str | None = None
     error: str | None = None
     raw: Mapping[str, Any] = field(default_factory=dict)
+
+    @property
+    def tool_observation(self) -> Mapping[str, Any]:
+        """Absence is evidence only when the adapter declares complete coverage."""
+        return self.raw.get("tool_observation", {
+            "scope": "agent", "complete": False, "source": "TaskTrace.tool_calls",
+        })

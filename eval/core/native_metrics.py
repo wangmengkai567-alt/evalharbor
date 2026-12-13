@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from typing import Any
 
-from core.eval_common import UNSCORED_LABEL, _as_dict, _is_unscored, _task_output
+from core.eval_common import _as_dict, _is_unscored, _task_output, evaluation_state
 
 # Nested bags on task output that may carry harness / benchmark scores.
 _METRIC_BAG_KEYS = (
@@ -107,26 +107,13 @@ def _metric_bags(output: Mapping[str, Any]) -> list[dict[str, Any]]:
     return bags
 
 
-def _coerce_bool(value: Any) -> bool | None:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)) and value in (0, 1):
-        return bool(value)
-    text = str(value or "").strip().lower()
-    if text in {"true", "1", "yes", "pass", "passed", "resolved"}:
-        return True
-    if text in {"false", "0", "no", "fail", "failed", "unresolved"}:
-        return False
-    return None
-
-
 def _normalize_raw_native_value(metric_name: str, raw: Any, *, source_key: str) -> dict[str, Any] | None:
     if raw is None:
         return None
 
     if isinstance(raw, Mapping):
         raw_dict = dict(raw)
-        if raw_dict.get("label") == UNSCORED_LABEL or raw_dict.get("score") is None and raw_dict.get("label") == UNSCORED_LABEL:
+        if evaluation_state(raw_dict) in {"error", "invalid", "unscored"}:
             return None
         score = raw_dict.get("score")
         label = raw_dict.get("label")
@@ -148,10 +135,8 @@ def _normalize_raw_native_value(metric_name: str, raw: Any, *, source_key: str) 
                 "explanation": explanation or f"Used trajectory-native {source_key} score.",
                 "metadata": metadata,
             }
-        if label is not None:
-            as_bool = _coerce_bool(label)
-            if as_bool is not None:
-                return _normalize_raw_native_value(metric_name, as_bool, source_key=source_key)
+        # A category is not a numeric score, even when its text is "pass" or "fail".
+        return None
 
     if isinstance(raw, bool):
         if metric_name == "correctness":
@@ -175,12 +160,14 @@ def _normalize_raw_native_value(metric_name: str, raw: Any, *, source_key: str) 
         }
 
     if isinstance(raw, (int, float)):
+        if evaluation_state({"score": raw}) != "numeric":
+            return None
         score_f = float(raw)
         if metric_name == "correctness":
-            if score_f in (0.0, 1.0):
+            if 0.0 <= score_f <= 1.0:
                 return {
                     "score": score_f,
-                    "label": "correct" if score_f >= 0.5 else "incorrect",
+                    "label": {1.0: "correct", 0.0: "incorrect"}.get(score_f, ""),
                     "explanation": f"Used trajectory-native {source_key}={score_f}.",
                     "metadata": {
                         "evaluation_method": f"native:{source_key}",
@@ -220,6 +207,9 @@ def _lookup_native_raw(metric_name: str, output: Mapping[str, Any]) -> tuple[Any
     aliases = _alias_keys(metric_name)
     task = _task_output(output)
     root = _as_dict(output)
+
+    if metric_name in {"turn_count", "idle_turn_count"} and _as_dict(task.get("model_activity")).get("aggregate"):
+        return None
 
     for bag in _metric_bags(output):
         for key in aliases:
@@ -312,14 +302,12 @@ def merge_upstream_eval_annotations(experiment: Mapping[str, Any]) -> None:
     upstream_by_run: dict[str, dict[str, Any]] = {}
 
     for eval_run in experiment.get("evaluation_runs", []):
-        if isinstance(eval_run, Mapping):
-            run_id = str(eval_run.get("experiment_run_id") or "")
-            name = str(eval_run.get("name") or "")
-            result = eval_run.get("result")
-        else:
-            run_id = str(getattr(eval_run, "experiment_run_id", "") or "")
-            name = str(getattr(eval_run, "name", "") or "")
-            result = getattr(eval_run, "result", None)
+        row = eval_run if isinstance(eval_run, Mapping) else vars(eval_run)
+        run_id = str(row.get("experiment_run_id") or "")
+        name = str(row.get("name") or "")
+        result = row.get("result")
+        if evaluation_state(result, error=row.get("error"), metadata=row.get("metadata")) != "numeric":
+            continue
 
         if not run_id or name not in OFFICIAL_UPSTREAM_EVALUATORS or result is None:
             continue

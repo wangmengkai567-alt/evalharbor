@@ -46,10 +46,38 @@ export function defaultSelection(
   return null;
 }
 
+const excludedLabels = new Set(["ungraded", "unscored", "unsupported", "not_applicable", "error"]);
+
+export function evaluationState(result?: Partial<Annotation>) {
+  if (!result) return "missing";
+  if (result.metadata?.invalid_score != null) return "invalid";
+  const label = typeof result.label === "string" ? result.label.trim().toLowerCase() : "";
+  if (result.error || result.metadata?.grader_error || label === "error") return "error";
+  if (excludedLabels.has(label)) return "unscored";
+  if (result.score == null) return label ? "categorical" : "missing";
+  return Number.isFinite(result.score) ? "numeric" : "invalid";
+}
+
+export function categoricalCounts(records: ExperimentRecord[]) {
+  const counts = new Map<string, Map<string, number>>();
+  for (const record of records) {
+    for (const annotation of record.annotations ?? []) {
+      if (evaluationState(annotation) !== "categorical") continue;
+      const labels = counts.get(annotation.name) ?? new Map<string, number>();
+      const label = annotation.label!.trim();
+      labels.set(label, (labels.get(label) ?? 0) + 1);
+      counts.set(annotation.name, labels);
+    }
+  }
+  return counts;
+}
+
+function numericScore(result?: Annotation): number | null {
+  return evaluationState(result) === "numeric" && result?.score != null ? result.score : null;
+}
+
 export function benchmarkGradeScore(record: ExperimentRecord): number | null {
-  const grade = record.output?.grade_report;
-  if (!grade || typeof grade !== "object" || !("score" in grade)) return null;
-  return typeof grade.score === "number" && Number.isFinite(grade.score) ? grade.score : null;
+  return numericScore(record.annotations?.find((a) => a.name === record.primary_metric));
 }
 
 export function annotationAverage(records: ExperimentRecord[], name: string): number | null {
@@ -84,8 +112,7 @@ export function metricAnnotation(record: ExperimentRecord, name: string): Annota
 }
 
 export function annotationScore(record: ExperimentRecord, name: string): number | null {
-  const score = metricAnnotation(record, name)?.score;
-  return typeof score === "number" && Number.isFinite(score) ? score : null;
+  return numericScore(metricAnnotation(record, name));
 }
 
 export function fmtMs(ms: number): string {
@@ -134,6 +161,11 @@ export function totalTokenUsage(records: ExperimentRecord[]): number | null {
 }
 
 export function recordTokenUsage(record: ExperimentRecord): number | null {
+  const activity = record.output?.model_activity;
+  if (activity && typeof activity === "object" && "aggregate" in activity && activity.aggregate === true) {
+    const total = record.output?.total_token_usage;
+    return typeof total === "number" && Number.isFinite(total) ? total : null;
+  }
   const evaluated = annotationScore(record, "total_token_usage");
   if (evaluated != null) return evaluated;
   const hasPrompt = typeof record.prompt_token_count === "number";

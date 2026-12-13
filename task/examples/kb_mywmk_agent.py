@@ -22,10 +22,11 @@ _tracer = trace.get_tracer(__name__)
 
 async def _read_rag_result(
     response: httpx.Response,
-) -> tuple[dict[str, Any], list[tuple[int, dict[str, Any]]]]:
+) -> tuple[dict[str, Any], list[tuple[int, dict[str, Any]]], int]:
     data: list[str] = []
     events: list[tuple[int, dict[str, Any]]] = []
     result = None
+    result_received_at = 0
     async for line in response.aiter_lines():
         if line.startswith("data:"):
             data.append(line[5:].lstrip())
@@ -35,7 +36,7 @@ async def _read_rag_result(
             if payload == "[DONE]":
                 if result is None:
                     raise ValueError("知识库响应没有返回最终结果。")
-                return result, events
+                return result, events, result_received_at
             message = json.loads(payload)
             if message["type"] == "error":
                 raise RuntimeError("知识库服务返回问答错误。")
@@ -52,6 +53,7 @@ async def _read_rag_result(
                         event[key] = value
                 events.append((time_ns(), event))
             if message["type"] == "result":
+                result_received_at = time_ns()
                 result = message
     raise ValueError("知识库问答连接在结束事件前断开。")
 
@@ -81,6 +83,9 @@ class KnowledgeBaseAgent(AgentRunner):
             attributes={
                 SpanAttributes.OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKindValues.TOOL.value,
                 SpanAttributes.TOOL_NAME: "rag_query",
+                "a2e.tool_observation.scope": "outer",
+                "a2e.tool_observation.complete": False,
+                "a2e.tool_observation.source": "rag_sse",
                 SpanAttributes.TOOL_PARAMETERS: arguments,
                 SpanAttributes.INPUT_VALUE: arguments,
                 SpanAttributes.INPUT_MIME_TYPE: OpenInferenceMimeTypeValues.JSON.value,
@@ -91,28 +96,35 @@ class KnowledgeBaseAgent(AgentRunner):
                     if response.status_code in (401, 403):
                         raise PermissionError("知识库令牌无效或账号没有该知识库的访问权限。")
                     response.raise_for_status()
-                    result, events = await _read_rag_result(response)
-                    result_received_at = time_ns()
+                    result, events, result_received_at = await _read_rag_result(response)
 
             usage = result.get("usage")
             actual_tokens = usage.get("actual_total_tokens") if isinstance(usage, dict) else None
             if type(actual_tokens) is not int or actual_tokens < 0:
                 actual_tokens = None
             model_starts = [(at, event) for at, event in events if event["kind"] == "model_started"]
+            token_source = "usage.actual_total_tokens" if actual_tokens is not None else "unknown"
+            activity = {
+                "aggregate": True,
+                "observed_starts": len(model_starts),
+                "token_source": token_source,
+            }
             if model_starts:
+                activity["duration_ms"] = (result_received_at - model_starts[0][0]) / 1_000_000
                 # Aggregate the observed model activity window for the remote run.
                 model_span = _tracer.start_span(
                     "llm.rag_model_activity",
                     start_time=model_starts[0][0],
                     attributes={
-                        SpanAttributes.OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKindValues.LLM.value,
+                        SpanAttributes.OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKindValues.CHAIN.value,
                         SpanAttributes.LLM_MODEL_NAME: result["model"],
+                        **{f"a2e.model_activity.{key}": value for key, value in activity.items()},
                         SpanAttributes.OUTPUT_VALUE: result["answer"],
                     },
                 )
                 try:
                     if actual_tokens is not None:
-                        model_span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_TOTAL, actual_tokens)
+                        model_span.set_attribute("a2e.model_activity.total_tokens", actual_tokens)
                     for at, event in model_starts:
                         model_span.add_event("model_started", attributes=event, timestamp=at)
                 finally:
@@ -145,6 +157,8 @@ class KnowledgeBaseAgent(AgentRunner):
                 "final_state": {"rerank": False},
                 "agent_model": result["model"],
                 "evidence": sources,
+                "tool_observation": {"scope": "outer", "complete": False, "source": "rag_sse"},
+                "model_activity": activity,
                 "execution_events": [event for _, event in events],
                 **({"total_token_usage": actual_tokens} if actual_tokens is not None else {}),
             },

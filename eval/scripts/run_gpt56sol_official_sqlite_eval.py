@@ -19,31 +19,29 @@ import logging
 import os
 import sqlite3
 import sys
-from collections import defaultdict
-from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Lock
 from typing import Any
 
-EVAL_ROOT = Path(__file__).resolve().parents[1]
-if str(EVAL_ROOT) not in sys.path:
-    sys.path.insert(0, str(EVAL_ROOT))
+if (eval_root := str(Path(__file__).resolve().parents[1])) not in sys.path:
+    sys.path.insert(0, eval_root)
 
-from a2e.evals.executors import SyncExecutor
+from a2e.client.resources.experiments.types import Evaluator
 
 from core.deal_server import (
     JEV_DIMENSION_METRICS,
     TARGET_METRICS,
     _build_evaluators,
+    _completed_metric_names_by_run,
     _with_jev_dimension,
     _create_llm,
     _metrics_require_llm,
     _metrics_require_spans,
     _select_metrics,
 )
-from core.eval_common import _as_dict, _is_unscored
+from core.eval_common import evaluation_state
 from core.metric_groups import metrics_for_parts
 from core.native_metrics import merge_upstream_eval_annotations
 from core.span_store import fetch_spans_by_trace_ids
@@ -117,7 +115,10 @@ def _load_experiment(conn: sqlite3.Connection, experiment_id: int) -> dict[str, 
         SELECT er.id, er.dataset_example_id, er.trace_id, er.output, er.repetition_number,
                der.input, der.output AS expected_output, der.metadata AS example_metadata
         FROM experiment_runs er
-        JOIN dataset_example_revisions der ON der.dataset_example_id = er.dataset_example_id
+        JOIN experiments_dataset_examples snapshot
+          ON snapshot.experiment_id = er.experiment_id
+         AND snapshot.dataset_example_id = er.dataset_example_id
+        JOIN dataset_example_revisions der ON der.id = snapshot.dataset_example_revision_id
         WHERE er.experiment_id = ?
         ORDER BY er.id
         """,
@@ -150,9 +151,9 @@ def _load_experiment(conn: sqlite3.Connection, experiment_id: int) -> dict[str, 
             }
         )
     evaluation_runs: list[dict[str, Any]] = []
-    for run_id, metric, label, score, explanation in conn.execute(
+    for run_id, metric, label, score, explanation, error, meta in conn.execute(
         """
-        SELECT era.experiment_run_id, era.name, era.label, era.score, era.explanation
+        SELECT era.experiment_run_id, era.name, era.label, era.score, era.explanation, era.error, era.metadata
         FROM experiment_run_annotations era
         JOIN experiment_runs er ON er.id = era.experiment_run_id
         WHERE er.experiment_id = ?
@@ -163,6 +164,8 @@ def _load_experiment(conn: sqlite3.Connection, experiment_id: int) -> dict[str, 
             {
                 "experiment_run_id": str(run_id),
                 "name": metric,
+                "error": error,
+                "metadata": json.loads(meta) if meta else {},
                 "result": {"label": label, "score": score, "explanation": explanation},
             }
         )
@@ -177,7 +180,7 @@ def _load_experiment(conn: sqlite3.Connection, experiment_id: int) -> dict[str, 
     }
 
 
-def _fetch_spans_by_example_id(
+def _fetch_spans_by_run_id(
     conn: sqlite3.Connection,
     experiment: Mapping[str, Any],
     *,
@@ -207,35 +210,11 @@ def _fetch_spans_by_example_id(
             exc,
         )
         return {}
-    by_example: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
-    for run in experiment.get("task_runs", []):
-        trace_id = str(run.get("trace_id") or "")
-        example_id = str(run.get("dataset_example_id") or "")
-        if trace_id and example_id:
-            by_example[example_id].extend(spans_by_trace_id.get(trace_id, []))
-    return dict(by_example)
-
-
-def _annotator_kind(evaluator: Any) -> str:
-    kind = getattr(evaluator, "kind", None) or getattr(evaluator, "annotator_kind", None)
-    if kind:
-        return str(kind)
-    return "CODE"
-
-
-def _normalize_result(result: Any) -> dict[str, Any]:
-    if isinstance(result, dict):
-        return dict(result)
-    if isinstance(result, bool):
-        return {"score": float(result), "label": "True" if result else "False"}
-    if isinstance(result, (int, float)):
-        return {"score": float(result)}
-    if isinstance(result, str):
-        return {"label": result}
-    if isinstance(result, tuple) and len(result) == 2:
-        score, explanation = result
-        return {"score": float(score), "explanation": str(explanation)}
-    return {"label": str(result)}
+    by_run = {
+        str(run["id"]): spans_by_trace_id.get(str(run["trace_id"]), [])
+        for run in experiment["task_runs"] if run.get("trace_id")
+    }
+    return by_run
 
 
 def _upsert_annotation(
@@ -285,91 +264,56 @@ def _upsert_annotation(
 def _evaluate_experiment_sqlite(
     conn: sqlite3.Connection,
     experiment: Mapping[str, Any],
-    evaluators: Mapping[str, Callable[..., dict[str, Any]]],
+    evaluators: Mapping[str, Evaluator],
     *,
     concurrency: int,
     force: bool,
 ) -> tuple[int, int]:
-    completed_by_run: dict[str, set[str]] = defaultdict(set)
-    if not force:
-        for eval_run in experiment.get("evaluation_runs", []):
-            run_id = str(eval_run.get("experiment_run_id") or "")
-            name = str(eval_run.get("name") or "")
-            result = _as_dict(eval_run.get("result"))
-            if run_id and name and not _is_unscored(result) and (
-                result.get("score") is not None or bool(str(result.get("label") or ""))
-            ):
-                completed_by_run[run_id].add(name)
+    completed_by_run = {} if force else _completed_metric_names_by_run(experiment)
+    tasks = [
+        (run, metric)
+        for run in experiment.get("task_runs", [])
+        for metric in evaluators
+        if metric not in completed_by_run.get(str(run["id"]), set())
+    ]
 
-    tasks: list[tuple[int, dict[str, Any], str, Callable[..., dict[str, Any]]]] = []
-    for run in experiment.get("task_runs", []):
-        run_id = int(run["id"])
-        example = run["example"]
-        for metric_name, evaluator in evaluators.items():
-            if not force and metric_name in completed_by_run.get(str(run_id), set()):
-                continue
-            tasks.append((run_id, run, metric_name, evaluator))
-
-    if not tasks:
-        return 0, 0
-
-    write_lock = Lock()
-
-    def _run_one(item: tuple[int, dict[str, Any], str, Callable[..., dict[str, Any]]]) -> tuple[int, str, dict[str, Any] | None, str | None]:
-        run_id, run, metric_name, evaluator = item
+    def evaluate(item: tuple[dict[str, Any], str]) -> tuple[dict[str, Any], str | None]:
+        run, metric = item
         example = run["example"]
         try:
-            result = evaluator(
+            result = evaluators[metric].evaluate(
+                experiment_run_id=str(run["id"]),
                 output=run.get("output") or {},
                 expected=example.get("output") or {},
                 input=example.get("input") or {},
                 example=example,
             )
-            return run_id, metric_name, _normalize_result(result), None
+            if not isinstance(result, dict):
+                raise TypeError("Expected a single metric result")
+            if evaluation_state(result) == "invalid":
+                reason = "Invalid numeric evaluation score"
+                meta = {**(result.get("metadata") or {}), "invalid_score": str(result.get("score"))}
+                return {**result, "score": None, "metadata": meta}, reason
+            return result, result.get("error") or (result.get("metadata") or {}).get("grader_error")
         except Exception as exc:
-            return run_id, metric_name, None, f"{type(exc).__name__}: {exc}"
+            return {}, f"{type(exc).__name__}: {exc}"
 
-    executor = SyncExecutor(
-        generation_fn=_run_one,
-        max_retries=1,
-        exit_on_error=False,
-        fallback_return_value=None,
-    )
-    if concurrency <= 1:
-        results, _details = executor.run(tasks)
-    else:
-        results = []
-        with ThreadPoolExecutor(max_workers=concurrency) as pool:
-            futures = [pool.submit(_run_one, task) for task in tasks]
-            for future in as_completed(futures):
-                results.append(future.result())
-    ok = 0
-    fail = 0
-    for item in results:
-        if item is None:
-            fail += 1
-            continue
-        run_id, metric_name, result, error = item
-        if result is None:
-            fail += 1
-            continue
-        evaluator = evaluators[metric_name]
-        trace_id = next(
-            (str(r.get("trace_id")) for r in experiment.get("task_runs", []) if int(r["id"]) == run_id),
-            None,
-        )
-        with write_lock:
+    ok = fail = 0
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        for (run, metric), (result, error) in zip(tasks, pool.map(evaluate, tasks)):
             _upsert_annotation(
                 conn,
-                run_id=run_id,
-                metric_name=metric_name,
-                annotator_kind=_annotator_kind(evaluator),
+                run_id=int(run["id"]),
+                metric_name=metric,
+                annotator_kind=evaluators[metric].kind,
                 result=result,
-                trace_id=trace_id,
+                trace_id=run.get("trace_id"),
                 error=error,
             )
-        ok += 1
-    with write_lock:
+            if error:
+                fail += 1
+            else:
+                ok += 1
         conn.commit()
     return ok, fail
 
@@ -454,17 +398,17 @@ def main(argv: list[str] | None = None) -> None:
             LOGGER.info("skip experiment %s (%s): all metrics present", experiment_id, experiment.get("experiment_name"))
             continue
         if _metrics_require_spans(selected):
-            spans_by_example_id = _fetch_spans_by_example_id(
+            spans_by_run_id = _fetch_spans_by_run_id(
                 conn, experiment, limit=args.span_limit
             )
         else:
-            spans_by_example_id = {}
+            spans_by_run_id = {}
             LOGGER.info("skip span fetch: selected metrics do not require spans")
         llm = _create_llm(deal_args) if _metrics_require_llm(selected, benchmark=benchmark) else None
         evaluators = _build_evaluators(
             selected,
             llm=llm,
-            spans_by_example_id=spans_by_example_id,
+            spans_by_run_id=spans_by_run_id,
             benchmark=benchmark,
         )
         LOGGER.info(

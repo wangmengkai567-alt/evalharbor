@@ -17,9 +17,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-EVAL_ROOT = Path(__file__).resolve().parents[1]
-if str(EVAL_ROOT) not in sys.path:
-    sys.path.insert(0, str(EVAL_ROOT))
+if (eval_root := str(Path(__file__).resolve().parents[1])) not in sys.path:
+    sys.path.insert(0, eval_root)
 
 from result_values.efficiency_eval import (
     make_answer_cost,
@@ -66,7 +65,7 @@ from core.deal_server import (
     _completed_metric_names_by_run,
     _create_llm,
     _discover_experiment_id,
-    _fetch_spans_by_example_id,
+    _fetch_spans_by_run_id,
     _parse_datetime,
     _select_metrics,
     main,
@@ -126,7 +125,7 @@ __all__ = [
     "_discover_experiment_id",
     "_dual_mode",
     "_enrich_output",
-    "_fetch_spans_by_example_id",
+    "_fetch_spans_by_run_id",
     "_final_answer",
     "_first_expected",
     "_initial_state_str",

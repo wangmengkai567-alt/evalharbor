@@ -1,14 +1,9 @@
-"""Fair total_token_usage: dataset system prompt + traj input + traj output.
-
-Does not use LLM spans or harness-reported token fields. Every run uses the
-same tokenizer and the same A2E binding-derived system prompt per benchmark.
-"""
+"""Token usage from remote activity reports, individual spans and trajectory estimates."""
 
 from __future__ import annotations
 
 import json
 import os
-import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -112,7 +107,6 @@ def _deepsearchqa_system() -> str:
         / "datasets/deepsearchqa/src/ageneval/task/datasets/deepsearchqa/tools.py"
     )
     if tools_path.is_file():
-        import importlib.util
         import sys
 
         core = A2E_TASK_ROOT / "packages/ageneval-task-core/src"
@@ -347,6 +341,11 @@ def total_tokens_preferred(
     example_metadata: Mapping[str, Any] | None = None,
 ) -> tuple[float, str]:
     """Prefer LLM span sums (same magnitude as Phoenix cumulative), else trajectory-fair."""
+    task = _task_output(output)
+    activity = _as_dict(task.get("model_activity"))
+    if activity.get("aggregate") is True:
+        reported = _token_usage_from_task_output(output)
+        return (reported[0] if reported else 0.0), f"rag_sse: {activity.get('token_source')}"
     if spans:
         total, source = _sum_total_tokens(spans)
         if total > 0:

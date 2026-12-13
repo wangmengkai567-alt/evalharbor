@@ -216,14 +216,18 @@ class Evaluator(Protocol):
         ...
 
 
+EVALUATOR_PARAMETERS = frozenset({
+    "input", "output", "expected", "reference", "metadata", "example", "experiment_run_id",
+})
+
+
 def _validate_evaluator_signature(sig: inspect.Signature) -> None:
     """Validate that a function signature is compatible with evaluator requirements."""
     params = sig.parameters
-    valid_named_params = {"input", "output", "expected", "reference", "metadata", "example"}
     if len(params) == 0:
         raise ValueError("Evaluator function must have at least one parameter.")
     if len(params) > 1:
-        for param_name in set(params) - valid_named_params:
+        for param_name in set(params) - EVALUATOR_PARAMETERS:
             param = params[param_name]
             if (
                 param.kind is inspect.Parameter.VAR_KEYWORD
@@ -233,7 +237,7 @@ def _validate_evaluator_signature(sig: inspect.Signature) -> None:
             raise ValueError(
                 f"Invalid parameter name in evaluator function: {param_name}. "
                 "Parameter names for multi-argument functions must be "
-                f"any of: {', '.join(valid_named_params)}."
+                f"any of: {', '.join(sorted(EVALUATOR_PARAMETERS))}."
             )
 
 

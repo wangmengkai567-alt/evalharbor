@@ -881,6 +881,8 @@ async def get_experiment_json(
                     }
                 )
             record = {
+                "experiment_id": experiment_id,
+                "primary_metric": experiment.metadata_.get("primary_metric"),
                 "example_id": str(
                     GlobalID(models.DatasetExample.__name__, str(run.dataset_example_id))
                 ),
@@ -903,7 +905,11 @@ async def get_experiment_json(
 
         return Response(
             content=json.dumps(records, ensure_ascii=False, indent=2),
-            headers={"content-disposition": f"attachment; filename*=UTF-8''{quote(experiment.name, safe='')}.json"},
+            headers={
+                "content-disposition": (
+                    f"attachment; filename*=UTF-8''{quote(experiment.name, safe='')}.json"
+                ),
+            },
             media_type="application/json",
         )
 
@@ -945,6 +951,8 @@ async def get_experiment_csv(
                 else run.output["task_output"]
             )
             record = {
+                "experiment_id": experiment_id,
+                "primary_metric": experiment.metadata_.get("primary_metric"),
                 "example_id": str(GlobalID("DatasetExample", str(run.dataset_example_id))),
                 "repetition_number": run.repetition_number,
                 "input": json.dumps(revision.input),
@@ -981,7 +989,9 @@ async def get_experiment_csv(
         return Response(
             content=csv_content,
             headers={
-                "content-disposition": f"attachment; filename*=UTF-8''{quote(experiment.name, safe='')}.csv",
+                "content-disposition": (
+                    f"attachment; filename*=UTF-8''{quote(experiment.name, safe='')}.csv"
+                ),
                 "content-type": "text/csv",
             },
         )

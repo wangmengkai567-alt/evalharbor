@@ -19,6 +19,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from core.eval_common import (
+    _evidence_key,
     _as_dict,
     _enrich_output,
     _final_answer,
@@ -225,21 +226,22 @@ def _file_artifacts(calls: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 def make_submitted(
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> Callable[..., dict[str, Any]]:
     """SWE-bench submitted vs empty_patch. Independent of verifier resolved/correctness."""
 
-    spans_map = spans_by_example_id or {}
+    spans_map = spans_by_run_id or {}
 
     def submitted(
         output: dict[str, Any],
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
         del expected, input
-        example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-        enriched = _enrich_output(output, spans_map.get(example_id, []))
+        run_id = _evidence_key(experiment_run_id, example)
+        enriched = _enrich_output(output, spans_map.get(run_id, []))
         task = _task_output(enriched)
         calls = [_as_dict(call) for call in (enriched.get("tool_calls_full") or [])]
         channels: list[str] = []

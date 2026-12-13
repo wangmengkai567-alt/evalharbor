@@ -177,7 +177,7 @@ export async function getExperimentContext(
     }
     const okRuns = records.filter((r) => {
       const status = String(r.output?.status ?? "").toLowerCase();
-      return !r.error && status !== "error" && status !== "failed";
+      return !r.error && !r.output?.error && status === "ok";
     }).length;
     const latencies = records.map((r) => r.latency_ms).filter((x): x is number => typeof x === "number");
     const metadataModels = dbModelNamesFromMetadata(exp.metadata);

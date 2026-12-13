@@ -1,6 +1,7 @@
 from collections.abc import Callable, Hashable, Iterable
 from datetime import datetime
 from enum import Enum
+from sys import float_info
 from typing import Any, Literal, Optional, Sequence, TypeVar, Union
 
 import sqlalchemy as sa
@@ -900,16 +901,26 @@ def get_runs_with_incomplete_evaluations_query(
         Query returning (ExperimentRun, revision_id, [revision, annotations_json])
         Results ordered by run ID ascending
     """
+    # Use the same predicate for pagination and for deciding which names to skip.
+    annotation = models.ExperimentRunAnnotation
+    label = func.lower(func.trim(func.coalesce(annotation.label, "")))
+    completed = and_(
+        annotation.name.in_(evaluation_names),
+        annotation.error.is_(None),
+        func.coalesce(annotation.metadata_["grader_error"].as_string(), "") == "",
+        label.not_in(("ungraded", "unscored", "unsupported", "not_applicable", "error")),
+        sa.or_(
+            annotation.score.between(-float_info.max, float_info.max),
+            and_(annotation.score.is_(None), label != ""),
+        ),
+    )
     # Subquery: Count successful annotations per run
     successful_annotations_count = (
         select(
             models.ExperimentRunAnnotation.experiment_run_id,
             func.count().label("successful_count"),
         )
-        .where(
-            models.ExperimentRunAnnotation.name.in_(evaluation_names),
-            models.ExperimentRunAnnotation.error.is_(None),
-        )
+        .where(completed)
         .group_by(models.ExperimentRunAnnotation.experiment_run_id)
         .subquery()
     )
@@ -965,10 +976,7 @@ def get_runs_with_incomplete_evaluations_query(
                 models.ExperimentRunAnnotation.experiment_run_id,
                 json_agg_expr.label("annotations_json"),
             )
-            .where(
-                models.ExperimentRunAnnotation.name.in_(evaluation_names),
-                models.ExperimentRunAnnotation.error.is_(None),
-            )
+            .where(completed)
             .group_by(models.ExperimentRunAnnotation.experiment_run_id)
             .subquery()
         )

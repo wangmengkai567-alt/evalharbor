@@ -33,6 +33,7 @@ def _trace_output(trace: Any) -> dict[str, Any]:
     output: dict[str, Any] = {
         "final_answer": trace.final_answer or "",
         "tool_calls": [call.name for call in trace.tool_calls],
+        "tool_observation": dict(trace.tool_observation),
         "tool_call_records": [
             {
                 "name": call.name,

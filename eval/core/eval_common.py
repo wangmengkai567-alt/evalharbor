@@ -12,6 +12,7 @@ import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
+from math import isfinite
 from typing import Any
 
 from a2e.evals.llm import LLM
@@ -132,7 +133,28 @@ def _unscored(reason: str, *, metadata: Mapping[str, Any] | None = None) -> dict
 
 
 def _is_unscored(result: Mapping[str, Any] | None) -> bool:
-    return bool(result) and str(result.get("label") or "") == UNSCORED_LABEL
+    return bool(result) and str(result.get("label") or "").strip().lower() in {
+        "ungraded", "unscored", "unsupported", "not_applicable", "error",
+    }
+
+
+def evaluation_state(result: Any, *, error: Any = None, metadata: Any = None) -> str:
+    data = _as_dict(result)
+    meta = _as_dict(metadata)
+    nested = _as_dict(data.get("metadata"))
+    if "invalid_score" in meta or "invalid_score" in nested:
+        return "invalid"
+    if error or data.get("error") or meta.get("grader_error") or nested.get("grader_error"):
+        return "error"
+    label = str(data.get("label") or "").strip()
+    if _is_unscored(data):
+        return "error" if label.lower() == "error" else "unscored"
+    value = data.get("score")
+    if value is None:
+        return "categorical" if label else "missing"
+    if isinstance(value, bool) or not isinstance(value, (float, int)) or not isfinite(value):
+        return "invalid"
+    return "numeric"
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -141,6 +163,13 @@ def _as_dict(value: Any) -> dict[str, Any]:
     if isinstance(value, Mapping):
         return dict(value)
     return {}
+
+
+def _evidence_key(experiment_run_id: str | None, example: Any) -> str:
+    """SDK calls are run-scoped. Standalone metrics accept a single example as before."""
+    if experiment_run_id is not None:
+        return experiment_run_id
+    return str(example.get("id", "") if isinstance(example, Mapping) else getattr(example, "id", ""))
 
 
 def _task_output(value: Any) -> dict[str, Any]:
@@ -307,18 +336,34 @@ def _tool_history_block(output: Any) -> str:
 
 def _enrich_output(output: Any, spans: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     output_dict = dict(_task_output(output))
-    if records := output_dict.get("tool_call_records"):
-        output_dict.setdefault("tool_calls_full", records)
-    if not output_dict.get("tool_calls_full"):
-        tool_calls_full = _tool_calls_from_spans(spans)
-        if tool_calls_full:
-            output_dict["tool_calls_full"] = tool_calls_full
+    observation = dict(_as_dict(output_dict.get("tool_observation")))
+    # Completeness alone cannot stand in for a missing record collection.
+    fields = ("tool_calls", "tool_call_records", "tool_calls_full")
+    if observation.get("complete") is True and not any(isinstance(output_dict.get(k), list) for k in fields):
+        observation["complete"] = False
+    records = output_dict.get("tool_call_records")
+    if records and not output_dict.get("tool_calls_full"):
+        output_dict["tool_calls_full"] = records
+    if not output_dict.get("tool_calls_full") and observation.get("complete") is not True:
+        tool_spans = _tool_calls_from_spans(spans)
+        if tool_spans:
+            output_dict["tool_calls_full"] = tool_spans
+            if not observation:
+                observation = {"scope": "trace", "complete": False, "source": "tool_spans"}
     if not output_dict.get("tool_calls") and output_dict.get("tool_calls_full"):
         output_dict["tool_calls"] = [
             str(call.get("name"))
             for call in output_dict["tool_calls_full"]
             if isinstance(call, Mapping) and call.get("name")
         ]
+    if not observation:
+        observed = bool(output_dict.get("tool_calls") or output_dict.get("tool_calls_full"))
+        observation = {
+            "scope": "agent" if observed else "unknown",
+            "complete": False,
+            "source": "task_output" if observed else "unknown",
+        }
+    output_dict["tool_observation"] = observation
     return output_dict
 
 
@@ -332,7 +377,14 @@ def _numeric_attr(attrs: Mapping[str, Any], key: str) -> float | None:
         return None
 
 
+def _is_model_activity(span: Mapping[str, Any]) -> bool:
+    attrs = _span_attributes(span)
+    activity = _as_dict(_as_dict(attrs.get("a2e")).get("model_activity"))
+    return attrs.get("a2e.model_activity.aggregate") is True or activity.get("aggregate") is True
+
+
 def _token_cost_spans(spans: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    spans = [span for span in spans if not _is_model_activity(span)]
     llm_spans = [
         span
         for span in spans
@@ -513,10 +565,10 @@ def _score_to_dict(scores: Any) -> dict[str, Any]:
     raw_explanation = getattr(score, "explanation", None)
     if raw_score is None and not raw_label:
         return _unscored(str(raw_explanation or "evaluator returned no score or label"))
-    if raw_score is None:
-        return _unscored(str(raw_explanation or f"evaluator returned label={raw_label} without a score"))
+    if raw_score is not None and not isfinite(float(raw_score)):
+        return _unscored("non-finite evaluator score", metadata={"invalid_score": str(raw_score)})
     return {
-        "score": float(raw_score),
+        "score": float(raw_score) if raw_score is not None else None,
         "label": str(raw_label) if raw_label is not None else "",
         "explanation": str(raw_explanation or "")[:1000],
     }
@@ -790,7 +842,7 @@ def _dual_mode(
 def _make_enriching_llm_evaluator(
     metric_name: str,
     base_evaluator: Callable[..., dict[str, Any]],
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]],
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]],
 ) -> Callable[..., dict[str, Any]]:
     from core.native_metrics import prefer_trajectory_native_metric
 
@@ -799,14 +851,18 @@ def _make_enriching_llm_evaluator(
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
-        example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-        enriched = _enrich_output(output, spans_by_example_id.get(example_id, []))
+        run_id = _evidence_key(experiment_run_id, example)
+        enriched = _enrich_output(output, spans_by_run_id.get(run_id, []))
 
         def compute(o: dict[str, Any], e: dict[str, Any], i: dict[str, Any]) -> dict[str, Any]:
             params = inspect.signature(base_evaluator).parameters
             if "example" in params:
-                return base_evaluator(o, e, i, example=example)
+                context = {"example": example}
+                if "experiment_run_id" in params:
+                    context["experiment_run_id"] = experiment_run_id
+                return base_evaluator(o, e, i, **context)
             return base_evaluator(o, e, i)
 
         return prefer_trajectory_native_metric(metric_name, compute, enriched, expected, input)

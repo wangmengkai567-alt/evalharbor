@@ -111,8 +111,15 @@ async def create_experiment_run(
         )
 
         if existing_run is not None and existing_run.error is None:
-            # Record exists and has no error - reject the update
             run_gid = GlobalID("ExperimentRun", str(existing_run.id))
+            # The original response may have been lost after commit.
+            if (
+                trace_id and trace_id == existing_run.trace_id
+                and error is None and existing_run.output["task_output"] == task_output
+            ):
+                return CreateExperimentRunResponseBody(
+                    data=CreateExperimentRunResponseBodyData(id=str(run_gid))
+                )
             raise HTTPException(
                 status_code=409,
                 detail=(
@@ -366,7 +373,7 @@ async def get_incomplete_evaluations(
         # This fetches runs, revisions, and annotations together to minimize round-trips
         # A run has incomplete evaluations if:
         # 1. It's missing an annotation for any of the requested evaluators
-        # 2. It has a failed annotation (error IS NOT NULL) for any evaluator
+        # 2. An annotation is invalid, ungraded, or failed.
 
         # Get dialect for SQL generation
         dialect = request.app.state.db.dialect

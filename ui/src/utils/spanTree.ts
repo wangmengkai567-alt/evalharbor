@@ -2,6 +2,7 @@ import type { SpanNode } from "../api/types";
 import { pretty } from "./format";
 
 const KIND: Record<string, { c: string; label: string }> = {
+  MODEL_ACTIVITY: { c: "#7051ac", label: "聚合模型活动" },
   LLM: { c: "#7c5cff", label: "模型调用" },
   PROMPT: { c: "#9b5de5", label: "提示词" },
   CHAIN: { c: "#1f7ae0", label: "执行步骤" },
@@ -41,6 +42,7 @@ export function spanId(span: SpanNode, index: number): string {
 }
 
 export function semanticSpanKind(span: SpanNode): string {
+  if (attrValue(span.attributes ?? {}, "a2e.model_activity.aggregate") === true) return "MODEL_ACTIVITY";
   const recordedKind = String(span.span_kind || "UNKNOWN").trim().toUpperCase() || "UNKNOWN";
   if (recordedKind !== "UNKNOWN") return recordedKind;
 
@@ -84,6 +86,10 @@ function chainStepName(value: string): string {
 }
 
 export function displaySpanName(span: SpanNode): string {
+  if (semanticSpanKind(span) === "MODEL_ACTIVITY") {
+    const starts = attrValue(span.attributes ?? {}, "a2e.model_activity.observed_starts");
+    return "观测到 " + String(starts) + " 次模型启动";
+  }
   const name = String(span.name || "").trim();
   if (!name) return "轨迹节点";
 

@@ -4,7 +4,7 @@ import { catalogMetricGroups } from "../api/metrics";
 import type { ExperimentRecord } from "../api/types";
 import { SpanTree } from "./SpanTree";
 import { pretty } from "../utils/format";
-import { annotationScore, benchmarkGradeScore, fmtMs, formatMetricValue, recordCost, recordTokenUsage } from "../utils/eval";
+import { annotationScore, benchmarkGradeScore, evaluationState, fmtMs, formatMetricValue, recordCost, recordTokenUsage } from "../utils/eval";
 import { getMetricDescription, getMetricLabel, metricRangeClass } from "../utils/metricDescriptions";
 import { MetricTooltip } from "./MetricTooltip";
 
@@ -84,7 +84,7 @@ function SampleCard({
   const [spanError, setSpanError] = useState<string | null>(null);
   const out = (rec.output ?? {}) as Record<string, unknown>;
   const input = (rec.input ?? {}) as Record<string, unknown>;
-  const status = String(out.status ?? (rec.error ? "error" : "ok"));
+  const status = rec.error || out.error ? "error" : String(out.status ?? "未知");
   const instruction = String(input.instruction ?? input.question ?? pretty(input));
   const sourceRules = rec.metadata?.source_rules;
   const reference = rec.reference_output;
@@ -97,16 +97,20 @@ function SampleCard({
         grade && typeof grade === "object" && "explanation" in grade ? `判分结果 · ${String(grade.explanation)}` : "",
       ].filter(Boolean).join("\n")
     : null;
+  const primary = rec.annotations?.find((a) => a.name === rec.primary_metric);
   const mainScore = benchmarkGradeScore(rec);
   const traceId = rec.trace_id;
   const projectName = rec.trace_project_name;
   const turnValue = scoreForMetric(rec, "turn_count") ?? numericValue(out.turns);
-  const rawToolCallCount = Array.isArray(out.tool_calls_full)
-    ? out.tool_calls_full.length
-    : Array.isArray(out.tool_calls)
-      ? out.tool_calls.length
-      : 0;
+  const observation = out.tool_observation as { scope?: string; complete?: boolean } | undefined;
+  const calls = [out.tool_calls, out.tool_call_records, out.tool_calls_full].find(
+    (value): value is unknown[] => Array.isArray(value) && value.length > 0,
+  );
+  const recorded = [out.tool_calls, out.tool_call_records, out.tool_calls_full].some(Array.isArray);
+  const rawToolCallCount = calls?.length ?? (recorded && observation?.complete ? 0 : null);
   const toolCallCount = scoreForMetric(rec, "tool_call_count") ?? rawToolCallCount;
+  const activity = out.model_activity as { aggregate?: boolean; observed_starts?: number } | undefined;
+  const nonNumeric = rec.annotations?.filter((item) => evaluationState(item) !== "numeric");
   const latencyDescription = [
     "- 此样本从开始到结束的执行时间。",
     "- 耗时越短越好。",
@@ -163,9 +167,9 @@ function SampleCard({
         tabIndex={0}
       >
         <span className="sc-twist">▸</span>
-        <div className="sc-head-text">
+        <div className="sc-head-text" title={[rec.experiment_id, rec.example_id, rec.repetition_number].join(" / ")}>
           <div className="sc-title">
-            样本 {index + 1} / {total}
+            运行 {index + 1} / {total} · 第 {rec.repetition_number} 次
           </div>
         </div>
         {statusPill(status)}
@@ -180,7 +184,9 @@ function SampleCard({
             <div className="run-stats">
               {mainScore != null ? (
                 <div className="run-stat">
-                  <div className="run-stat-k">基准主评分</div>
+                  <div className="run-stat-k">
+                    基准主评分{primary?.metadata?.passed != null && (primary.metadata.passed ? " · 通过" : " · 未通过")}
+                  </div>
                   <div className="run-stat-v">{mainScore.toFixed(2)}</div>
                 </div>
               ) : null}
@@ -190,16 +196,28 @@ function SampleCard({
                 <MetricTooltip text={latencyDescription} />
               </div>
               <div className={`run-stat has-metric-tooltip ${metricRangeClass("turn_count", turnValue)}`}>
-                <div className="run-stat-k">对话轮数</div>
-                <div className="run-stat-v">{String(out.turns ?? "—")}</div>
-                <MetricTooltip text={getMetricDescription("turn_count", turnValue)} />
+                <div className="run-stat-k">{activity?.aggregate ? "观测到的模型启动" : "对话轮数"}</div>
+                <div className="run-stat-v">{String(activity?.aggregate ? activity.observed_starts : out.turns ?? "—")}</div>
+                {!activity?.aggregate && <MetricTooltip text={getMetricDescription("turn_count", turnValue)} />}
               </div>
               <div className={`run-stat has-metric-tooltip ${metricRangeClass("tool_call_count", toolCallCount)}`}>
-                <div className="run-stat-k">工具调用次数</div>
-                <div className="run-stat-v">{toolCallCount}</div>
+                <div className="run-stat-k">{observation?.complete ? "工具调用次数" : "已观测工具调用"}</div>
+                <div className="run-stat-v">{toolCallCount ?? "—"}</div>
                 <MetricTooltip text={getMetricDescription("tool_call_count", toolCallCount)} />
               </div>
             </div>
+            {rec.primary_metric && !primary && grade != null && (
+              <p className="muted">主评分尚未确认写入，原始判分报告已保留。</p>
+            )}
+            {observation?.scope === "outer" && (
+              <p className="muted">仅观测到外层 RAG 请求。远端内部工具的调用情况未知。</p>
+            )}
+            {nonNumeric?.map((item) => (
+              <p className="muted" key={item.name}>
+                {getMetricLabel(item.name)} · {evaluationState(item) === "categorical"
+                  ? item.label : item.error || item.metadata?.grader_error || item.explanation || "未评分"}
+              </p>
+            ))}
             <div className="run-metric-browser">
               <div className="run-metric-options" role="tablist" aria-label="指标分类">
                 {TRACE_METRIC_GROUPS.map((group) => {
@@ -239,7 +257,11 @@ function SampleCard({
             <OriginalContent label="任务原文" text={instruction} />
             <OriginalContent label="回答原文" text={String(out.final_answer ?? "—")} />
             {gradingDetails && <OriginalContent label="判分依据" text={gradingDetails} />}
-            {gradingDetails && Array.isArray(out.tool_call_records) && out.tool_call_records.length > 0 && (
+            {grade != null && <OriginalContent label="原始判分报告" text={pretty(grade)} />}
+            {Array.isArray(out.execution_events) && out.execution_events.length > 0 && (
+              <OriginalContent label="执行事件" text={pretty(out.execution_events)} />
+            )}
+            {Array.isArray(out.tool_call_records) && out.tool_call_records.length > 0 && (
               <OriginalContent label="工具调用记录" text={pretty(out.tool_call_records)} />
             )}
           </div>
@@ -342,7 +364,7 @@ export function TracePanel({
         <div className="sstack">
           {records.map((rec, index) => (
             <SampleCard
-              key={`${rec.example_id}:${rec.repetition_number}`}
+              key={`${rec.experiment_id}:${rec.example_id}:${rec.repetition_number}`}
               rec={rec}
               index={index}
               total={records.length}

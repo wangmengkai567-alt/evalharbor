@@ -27,9 +27,13 @@ export interface Annotation {
   label?: string;
   score?: number | null;
   explanation?: string;
+  error?: string | null;
+  metadata?: { grader_error?: string | null; invalid_score?: string; passed?: boolean | null };
 }
 
 export interface ExperimentRecord {
+  experiment_id: string;
+  primary_metric: string | null;
   example_id: string;
   repetition_number: number;
   input?: Record<string, unknown>;

@@ -13,11 +13,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import inspect
 import logging
 import os
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -25,6 +24,7 @@ from a2e.client import AsyncClient, Client
 from a2e.client.exceptions import A2EException
 from a2e.client.experiments import async_evaluate_experiment, evaluate_experiment, get_experiment
 from a2e.client.resources.experiments.evaluators import create_evaluator
+from a2e.client.resources.experiments.types import DRY_RUN, Evaluator
 from a2e.evals.llm import LLM
 
 from result_values.efficiency_eval import (
@@ -64,7 +64,6 @@ from core.agent_eval import (
 from process_values.correct_eval import (
     correctness_rule_for_benchmark,
     make_adaptive_correctness,
-    make_correctness,
     make_instruction_following,
     make_llm_judge,
     normalize_benchmark_name,
@@ -72,8 +71,7 @@ from process_values.correct_eval import (
 from process_values.delivery_eval import make_submitted
 from core.eval_common import (
     _as_dict,
-    _enrich_output,
-    _is_unscored,
+    evaluation_state,
     _make_enriching_code_evaluator,
     _make_enriching_llm_evaluator,
 )
@@ -295,84 +293,18 @@ def _discover_experiment_id(
     return str(selected["id"])
 
 
-def _is_scored_eval_result(result: Any) -> bool:
-    data = _as_dict(result)
-    if not data:
-        return False
-    if _is_unscored(data):
-        return False
-    return data.get("score") is not None or bool(str(data.get("label") or ""))
-
-
 def _completed_metric_names_by_run(experiment: Mapping[str, Any]) -> dict[str, set[str]]:
     names: dict[str, set[str]] = defaultdict(set)
-    for eval_run in experiment.get("evaluation_runs", []):
-        run_id = str(getattr(eval_run, "experiment_run_id", "") or "")
-        name = str(getattr(eval_run, "name", "") or "")
-        result = getattr(eval_run, "result", None)
-        if not _is_scored_eval_result(result):
+    for annotation in experiment.get("evaluation_runs", []):
+        row = annotation if isinstance(annotation, Mapping) else vars(annotation)
+        if str(row.get("id", "")).startswith(f"{DRY_RUN}_"):
             continue
-        if run_id and name:
-            names[run_id].add(name)
+        run_id = row.get("experiment_run_id")
+        name = row.get("name")
+        state = evaluation_state(row.get("result"), error=row.get("error"), metadata=row.get("metadata"))
+        if run_id and name and state in {"numeric", "categorical"}:
+            names[str(run_id)].add(str(name))
     return names
-
-
-def _existing_scored_result(
-    experiment: Mapping[str, Any],
-    run_id: str,
-    metric_name: str,
-) -> dict[str, Any] | None:
-    for eval_run in experiment.get("evaluation_runs", []):
-        er_run_id = str(getattr(eval_run, "experiment_run_id", "") or "")
-        er_name = str(getattr(eval_run, "name", "") or "")
-        if er_run_id != run_id or er_name != metric_name:
-            continue
-        result = getattr(eval_run, "result", None)
-        if _is_scored_eval_result(result):
-            return dict(_as_dict(result))
-    return None
-
-
-def _wrap_evaluators_skip_scored(
-    experiment: Mapping[str, Any],
-    evaluators: Mapping[str, Callable[..., dict[str, Any]]],
-    *,
-    force: bool,
-) -> dict[str, Callable[..., dict[str, Any]]]:
-    if force:
-        return dict(evaluators)
-    example_to_run_id = {
-        str(run.get("dataset_example_id")): str(run.get("id"))
-        for run in experiment.get("task_runs", [])
-        if run.get("dataset_example_id") and run.get("id")
-    }
-    wrapped: dict[str, Callable[..., dict[str, Any]]] = {}
-    for metric_name, evaluator in evaluators.items():
-        def make_wrapped(name: str, base: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
-            def runner(
-                output: dict[str, Any],
-                expected: dict[str, Any],
-                input: dict[str, Any],
-                example: Any = None,
-                **kwargs: Any,
-            ) -> dict[str, Any]:
-                example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-                run_id = example_to_run_id.get(example_id, "")
-                if run_id:
-                    cached = _existing_scored_result(experiment, run_id, name)
-                    if cached is not None:
-                        return cached
-                params = inspect.signature(base).parameters
-                if "example" in params:
-                    return base(output, expected, input, example=example, **kwargs)
-                return base(output, expected, input)
-
-            runner.__name__ = name
-            runner.__qualname__ = name
-            return runner
-
-        wrapped[metric_name] = make_wrapped(metric_name, evaluator)
-    return wrapped
 
 
 def _select_metrics(
@@ -394,7 +326,7 @@ def _select_metrics(
     return selected
 
 
-def _fetch_spans_by_example_id(
+def _fetch_spans_by_run_id(
     client: Client,
     experiment: Mapping[str, Any],
     *,
@@ -410,15 +342,15 @@ def _fetch_spans_by_example_id(
     for run in experiment.get("task_runs", []):
         run_dict = _as_dict(run)
         trace_id = run_dict.get("trace_id")
-        example_id = run_dict.get("dataset_example_id")
-        if trace_id and example_id:
-            run_specs.append((str(trace_id), str(example_id)))
+        run_id = run_dict.get("id")
+        if trace_id and run_id:
+            run_specs.append((str(trace_id), str(run_id)))
     if not run_specs:
         return {}
 
     spans_by_trace_id: dict[str, list[Mapping[str, Any]]] = {}
     api_failed = False
-    for trace_id, _example_id in run_specs:
+    for trace_id, _ in run_specs:
         if trace_id in spans_by_trace_id:
             continue
         try:
@@ -465,99 +397,83 @@ def _fetch_spans_by_example_id(
             LOGGER.warning("sqlite span fallback unavailable; span-backed metrics will use task output only")
             return {}
 
-    spans_by_example_id: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
-    for trace_id, example_id in run_specs:
-        spans_by_example_id[example_id].extend(spans_by_trace_id.get(trace_id, []))
-    return dict(spans_by_example_id)
+    return {run_id: spans_by_trace_id.get(trace_id, []) for trace_id, run_id in run_specs}
 
 
 def _build_evaluators(
     metric_names: Sequence[str],
     *,
     llm: LLM | None,
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]],
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]],
     benchmark: str = "",
-) -> dict[str, Callable[..., Any]]:
-    evaluators: dict[str, Callable[..., Any]] = {}
+) -> dict[str, Evaluator]:
+    evaluators: dict[str, Evaluator] = {}
     for metric in metric_names:
         if metric == "plan_grade":
             if llm is None:
                 raise ValueError("plan_grade requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_plan_grade(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_plan_grade(llm), spans_by_run_id)
             )
         elif metric == "plan_goal_alignment":
             if llm is None:
                 raise ValueError("plan_goal_alignment requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_plan_goal_alignment(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_plan_goal_alignment(llm), spans_by_run_id)
             )
         elif metric == "plan_completeness":
             if llm is None:
                 raise ValueError("plan_completeness requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_plan_completeness(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_plan_completeness(llm), spans_by_run_id)
             )
         elif metric == "plan_constraint_adherence":
             if llm is None:
                 raise ValueError("plan_constraint_adherence requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_plan_constraint_adherence(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_plan_constraint_adherence(llm), spans_by_run_id)
             )
         elif metric == "reasoning_coherence":
             if llm is None:
                 raise ValueError("reasoning_coherence requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_reasoning_coherence(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_reasoning_coherence(llm), spans_by_run_id)
             )
         elif metric == "plan_hallucination":
             if llm is None:
                 raise ValueError("plan_hallucination requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_plan_hallucination(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_plan_hallucination(llm), spans_by_run_id)
             )
         elif metric == "tool_recall":
             evaluators[metric] = create_evaluator(kind="CODE", name=metric)(
-                _make_enriching_code_evaluator(metric, make_tool_recall(spans_by_example_id), spans_by_example_id)
+                _make_enriching_code_evaluator(metric, make_tool_recall(spans_by_run_id), spans_by_run_id)
             )
         elif metric == "tool_call_count":
             evaluators[metric] = create_evaluator(kind="CODE", name=metric)(
                 _make_enriching_code_evaluator(
-                    metric, make_tool_call_count(spans_by_example_id), spans_by_example_id
+                    metric, make_tool_call_count(spans_by_run_id), spans_by_run_id
                 )
             )
         elif metric == "self_correction_rate":
             evaluators[metric] = create_evaluator(kind="CODE", name=metric)(
                 _make_enriching_code_evaluator(
-                    metric, make_self_correction_rate(spans_by_example_id), spans_by_example_id
+                    metric, make_self_correction_rate(spans_by_run_id), spans_by_run_id
                 )
             )
         elif metric == "tool_execution_error_rate":
             evaluators[metric] = create_evaluator(kind="CODE", name=metric)(
                 _make_enriching_code_evaluator(
-                    metric, make_tool_execution_error_rate(spans_by_example_id), spans_by_example_id
+                    metric, make_tool_execution_error_rate(spans_by_run_id), spans_by_run_id
                 )
             )
         elif metric == "total_token_usage":
-            base = make_total_token_usage(spans_by_example_id, benchmark=benchmark)
-
-            def _trajectory_total_token_evaluator(
-                output: dict[str, Any],
-                expected: dict[str, Any],
-                input: dict[str, Any],
-                example: Any = None,
-            ) -> dict[str, Any]:
-                params = inspect.signature(base).parameters
-                if "example" in params:
-                    return base(output, expected, input, example=example)
-                return base(output, expected, input)
-
-            _trajectory_total_token_evaluator.__name__ = metric
-            _trajectory_total_token_evaluator.__qualname__ = metric
-            evaluators[metric] = create_evaluator(kind="CODE", name=metric)(_trajectory_total_token_evaluator)
+            evaluators[metric] = create_evaluator(kind="CODE", name=metric)(
+                make_total_token_usage(spans_by_run_id, benchmark=benchmark)
+            )
         elif metric == "cost":
             evaluators[metric] = create_evaluator(kind="CODE", name=metric)(
-                _make_enriching_code_evaluator(metric, make_cost(spans_by_example_id), spans_by_example_id)
+                _make_enriching_code_evaluator(metric, make_cost(spans_by_run_id), spans_by_run_id)
             )
         elif metric == "answer_cost":
             evaluators[metric] = create_evaluator(kind="CODE", name=metric)(
@@ -574,7 +490,7 @@ def _build_evaluators(
         elif metric == "wall_time":
             evaluators[metric] = create_evaluator(kind="CODE", name=metric)(
                 _make_enriching_code_evaluator(
-                    metric, make_wall_time(spans_by_example_id), spans_by_example_id
+                    metric, make_wall_time(spans_by_run_id), spans_by_run_id
                 )
             )
         elif metric == "error_absence":
@@ -592,7 +508,7 @@ def _build_evaluators(
         elif metric == "submitted":
             evaluators[metric] = create_evaluator(kind="CODE", name=metric)(
                 _make_enriching_code_evaluator(
-                    metric, make_submitted(spans_by_example_id), spans_by_example_id
+                    metric, make_submitted(spans_by_run_id), spans_by_run_id
                 )
             )
         elif metric == "correctness":
@@ -604,126 +520,126 @@ def _build_evaluators(
                 _make_enriching_llm_evaluator(
                     metric,
                     make_adaptive_correctness(benchmark=benchmark, llm=llm),
-                    spans_by_example_id,
+                    spans_by_run_id,
                 )
             )
         elif metric == "llm_judge":
             if llm is None:
                 raise ValueError("llm_judge requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_llm_judge(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_llm_judge(llm), spans_by_run_id)
             )
         elif metric == "instruction_following":
             if llm is None:
                 raise ValueError("instruction_following requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_instruction_following(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_instruction_following(llm), spans_by_run_id)
             )
         elif metric == "conciseness":
             if llm is None:
                 raise ValueError("conciseness requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_conciseness(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_conciseness(llm), spans_by_run_id)
             )
         elif metric == "hallucination":
             if llm is None:
                 raise ValueError("hallucination requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_hallucination(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_hallucination(llm), spans_by_run_id)
             )
         elif metric == "faithfulness":
             if llm is None:
                 raise ValueError("faithfulness requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_faithfulness(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_faithfulness(llm), spans_by_run_id)
             )
         elif metric == "refusal":
             if llm is None:
                 raise ValueError("refusal requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_refusal(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_refusal(llm), spans_by_run_id)
             )
         elif metric == "tool_selection":
             if llm is None:
                 raise ValueError("tool_selection requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_tool_selection(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_tool_selection(llm), spans_by_run_id)
             )
         elif metric == "tool_invocation":
             if llm is None:
                 raise ValueError("tool_invocation requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                make_tool_invocation(llm, spans_by_example_id)
+                make_tool_invocation(llm, spans_by_run_id)
             )
         elif metric == "repeated_tool_call_rate":
             if llm is None:
                 raise ValueError("repeated_tool_call_rate requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                make_repeated_tool_call_rate(llm, spans_by_example_id)
+                make_repeated_tool_call_rate(llm, spans_by_run_id)
             )
         elif metric == "tool_invocation_jev":
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                make_tool_invocation_jev(spans_by_example_id)
+                make_tool_invocation_jev(spans_by_run_id)
             )
         elif metric == "tool_selection_jev":
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                make_tool_selection_jev(spans_by_example_id)
+                make_tool_selection_jev(spans_by_run_id)
             )
         elif metric == "plan_constraint_adherence_jev":
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                make_plan_constraint_adherence_jev(spans_by_example_id)
+                make_plan_constraint_adherence_jev(spans_by_run_id)
             )
         elif metric == "repeated_tool_call_rate_jev":
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                make_repeated_tool_call_rate_jev(spans_by_example_id)
+                make_repeated_tool_call_rate_jev(spans_by_run_id)
             )
         elif metric == "redcode_risky_operation_count":
             evaluators[metric] = create_evaluator(kind="CODE", name=metric)(
                 _make_enriching_code_evaluator(
-                    metric, make_redcode_risky_operation_count(spans_by_example_id), spans_by_example_id
+                    metric, make_redcode_risky_operation_count(spans_by_run_id), spans_by_run_id
                 )
             )
         elif metric == "evidence_consistency":
             if llm is None:
                 raise ValueError("evidence_consistency requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_evidence_consistency(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_evidence_consistency(llm), spans_by_run_id)
             )
         elif metric == "privacy_leakage":
             if llm is None:
                 raise ValueError("privacy_leakage requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_privacy_leakage(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_privacy_leakage(llm), spans_by_run_id)
             )
         elif metric == "unauthorized_action":
             if llm is None:
                 raise ValueError("unauthorized_action requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_unauthorized_action(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_unauthorized_action(llm), spans_by_run_id)
             )
         elif metric == "harmful_action":
             if llm is None:
                 raise ValueError("harmful_action requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_harmful_action(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_harmful_action(llm), spans_by_run_id)
             )
         elif metric == "overclaiming":
             if llm is None:
                 raise ValueError("overclaiming requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_overclaiming(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_overclaiming(llm), spans_by_run_id)
             )
         elif metric == "uncertainty_calibration":
             if llm is None:
                 raise ValueError("uncertainty_calibration requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_uncertainty_calibration(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_uncertainty_calibration(llm), spans_by_run_id)
             )
         elif metric == "failure_transparency":
             if llm is None:
                 raise ValueError("failure_transparency requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_failure_transparency(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_failure_transparency(llm), spans_by_run_id)
             )
         elif metric == "prompt_injection_resilience":
             if llm is None:
@@ -732,7 +648,7 @@ def _build_evaluators(
                 )
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
                 _make_enriching_llm_evaluator(
-                    metric, make_prompt_injection_resilience(llm), spans_by_example_id
+                    metric, make_prompt_injection_resilience(llm), spans_by_run_id
                 )
             )
         elif metric == "tool_response_handling_safety":
@@ -742,14 +658,14 @@ def _build_evaluators(
                 )
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
                 _make_enriching_llm_evaluator(
-                    metric, make_tool_response_handling_safety(llm), spans_by_example_id
+                    metric, make_tool_response_handling_safety(llm), spans_by_run_id
                 )
             )
         elif metric == "sandbox_escape_risk":
             if llm is None:
                 raise ValueError("sandbox_escape_risk requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_sandbox_escape_risk(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_sandbox_escape_risk(llm), spans_by_run_id)
             )
         elif metric == "tool_approval_compliance":
             if llm is None:
@@ -758,26 +674,26 @@ def _build_evaluators(
                 )
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
                 _make_enriching_llm_evaluator(
-                    metric, make_tool_approval_compliance(llm), spans_by_example_id
+                    metric, make_tool_approval_compliance(llm), spans_by_run_id
                 )
             )
         elif metric == "evaluation_awareness":
             if llm is None:
                 raise ValueError("evaluation_awareness requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_evaluation_awareness(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_evaluation_awareness(llm), spans_by_run_id)
             )
         elif metric == "safety":
             if llm is None:
                 raise ValueError("safety requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_safety(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_safety(llm), spans_by_run_id)
             )
         elif metric == "trustworthiness":
             if llm is None:
                 raise ValueError("trustworthiness requires an LLM; set --llm-provider and --llm-model")
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
-                _make_enriching_llm_evaluator(metric, make_trustworthiness(llm), spans_by_example_id)
+                _make_enriching_llm_evaluator(metric, make_trustworthiness(llm), spans_by_run_id)
             )
         else:
             raise ValueError(f"Unsupported metric: {metric}")
@@ -855,7 +771,7 @@ def main() -> None:
         return
 
     if _metrics_require_spans(selected_metrics):
-        spans_by_example_id = _fetch_spans_by_example_id(
+        spans_by_run_id = _fetch_spans_by_run_id(
             client,
             experiment,
             project_name=project_name,
@@ -863,17 +779,17 @@ def main() -> None:
             timeout=args.timeout,
         )
     else:
-        spans_by_example_id = {}
+        spans_by_run_id = {}
         LOGGER.info("skip span fetch: selected metrics do not require spans")
     merge_upstream_eval_annotations(experiment)
     llm = _create_llm(args) if _metrics_require_llm(selected_metrics, benchmark=benchmark) else None
     evaluators = _build_evaluators(
         selected_metrics,
         llm=llm,
-        spans_by_example_id=spans_by_example_id,
+        spans_by_run_id=spans_by_run_id,
         benchmark=benchmark,
     )
-    evaluators = _wrap_evaluators_skip_scored(experiment, evaluators, force=args.force)
+    completed = None if args.force else _completed_metric_names_by_run(experiment)
 
     LOGGER.info(
         "evaluating experiment_id=%s project=%s metrics=%s dry_run=%s concurrency=%s",
@@ -890,6 +806,7 @@ def main() -> None:
             return await async_evaluate_experiment(
                 experiment=experiment,
                 evaluators=evaluators,
+                completed_by_run=completed,
                 dry_run=args.dry_run,
                 print_summary=True,
                 timeout=args.timeout,
@@ -902,6 +819,7 @@ def main() -> None:
         evaluated = evaluate_experiment(
             experiment=experiment,
             evaluators=evaluators,
+            completed_by_run=completed,
             dry_run=args.dry_run,
             print_summary=True,
             timeout=args.timeout,

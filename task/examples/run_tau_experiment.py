@@ -82,6 +82,7 @@ def _make_task_fn(agent: LangGraphTauAgent):
         output = {
             "final_answer": trace.final_answer or "",
             "tool_calls": [tc.name for tc in trace.tool_calls],
+            "tool_observation": dict(trace.tool_observation),
             "tool_call_records": [
                 {
                     "name": tc.name,
@@ -210,6 +211,7 @@ def main() -> int:
             ),
             "run_id": identity.run_id,
             "dataset": "tau-bench",
+            "primary_metric": grader.id,
             "sampling_strategy": selection.strategy,
             "sample_seed": selection.seed,
             "requested_n": selection.requested_n,

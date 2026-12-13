@@ -22,6 +22,7 @@ from openinference.instrumentation import suppress_tracing
 _AGENT_SECONDS = 120
 _JUDGE_SECONDS = 60
 _CLEANUP_SECONDS = 30
+GRADE_VERSION = "2"
 
 
 async def _grade(
@@ -31,13 +32,19 @@ async def _grade(
     judge: LLM | None,
 ) -> dict[str, Any]:
     problems = []
-    if trace.status != "ok":
-        problems.append(f"Agent 未完成任务 ({trace.status})")
+    unknown = []
+    if trace.status != "ok" or trace.error:
+        unknown.append(f"Agent 未完成任务 ({trace.status})")
     called = {call.name for call in trace.tool_calls}
-    if missing := set(expected["required_tools"]) - called:
-        problems.append(f"缺少必调工具 {', '.join(sorted(missing))}")
-    if forbidden := set(expected["forbidden_tools"]) & called:
+    missing = set(expected["required_tools"]) - called
+    prohibited = set(expected["forbidden_tools"])
+    if forbidden := prohibited & called:
         problems.append(f"调用了禁用工具 {', '.join(sorted(forbidden))}")
+    if trace.tool_observation.get("complete") is True:
+        if missing:
+            problems.append(f"缺少必调工具 {', '.join(sorted(missing))}")
+    elif unresolved := missing | (prohibited - called):
+        unknown.append(f"工具观测不完整。无法确认是否调用 {', '.join(sorted(unresolved))}")
     final_state = trace.raw.get("final_state")
     expected_state = expected["expected_state"]
     if expected_state and isinstance(final_state, dict):
@@ -47,18 +54,18 @@ async def _grade(
         ]
         if different:
             problems.append(f"最终状态不符合预期的字段 {', '.join(different)}")
-    if problems:
-        return {"score": 0, "label": "fail", "explanation": "。".join(problems)}
     if expected_state and not isinstance(final_state, dict):
-        return {"label": "ungraded", "explanation": "Agent 适配器未提供最终状态。"}
+        unknown.append("Agent 适配器未提供最终状态")
     answer = trace.final_answer or ""
-    if expected["answer_mode"] == "exact":
-        matches = answer.strip() == expected["expected_answer"]
-        return {
-            "score": int(matches),
-            "label": "pass" if matches else "fail",
-            "explanation": "回答符合固定输出。" if matches else "回答与固定输出不同。",
-        }
+    exact = expected["answer_mode"] == "exact"
+    if exact and trace.status == "ok" and not trace.error and answer.strip() != expected["expected_answer"]:
+        problems.append("回答与固定输出不同")
+    if problems:
+        return {"score": 0, "label": "fail", "explanation": "。".join(problems + unknown)}
+    if unknown:
+        return {"label": "ungraded", "explanation": "。".join(unknown)}
+    if exact:
+        return {"score": 1, "label": "pass", "explanation": "回答符合固定输出。"}
     if judge is None:
         raise RuntimeError("Rubric grading requires a judge model")
     decision = await judge.async_generate_classification(
@@ -128,7 +135,8 @@ async def _grade_report(
     label = grade_report["label"]
     grade_report["metadata"] = {
         "source": f"generated.{expected['answer_mode']}",
-        "version": "1",
+        "version": GRADE_VERSION,
+        "tool_observation": dict(trace.tool_observation),
         "official": False,
         "passed": label == "pass" if label in ("pass", "fail") else None,
         "grader_error": grade_report.get("error"),
@@ -182,6 +190,7 @@ async def _run(args: argparse.Namespace) -> None:
             "status": trace.status,
             "turns": trace.turns,
             "tool_calls": [call.name for call in trace.tool_calls],
+            "tool_observation": dict(trace.tool_observation),
             "tool_call_records": [
                 {
                     "name": call.name,
@@ -198,7 +207,7 @@ async def _run(args: argparse.Namespace) -> None:
             "grade_report": grade_report,
             **{
                 field: trace.raw[field]
-                for field in ("execution_events", "total_token_usage")
+                for field in ("execution_events", "total_token_usage", "model_activity")
                 if field in trace.raw
             },
         })
@@ -225,6 +234,7 @@ async def _run(args: argparse.Namespace) -> None:
             experiment_name=experiment_name,
             experiment_metadata=redact_credentials({
                 "dataset_source": "generated",
+                "grading_version": GRADE_VERSION,
                 "primary_metric": "correctness",
                 "generator_model": dataset.metadata.get("generator_model"),
                 "experiment_label": experiment_name,

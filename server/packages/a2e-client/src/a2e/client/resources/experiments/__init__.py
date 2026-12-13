@@ -11,6 +11,7 @@ from contextvars import ContextVar
 from dataclasses import replace
 from datetime import datetime, timezone
 from itertools import product
+from math import isfinite
 from threading import Lock
 from typing import Any, Literal, Optional, Union, cast
 from urllib.parse import urljoin
@@ -309,6 +310,25 @@ def _bind_task_signature(
     )
 
 
+def _validate_score(result: Any) -> Any:
+    """Keep invalid numeric evidence JSON-safe and eligible for another evaluation."""
+    if not isinstance(result, dict) or result.get("score") is None:
+        return result
+    score = result["score"]
+    if type(score) in (int, float) and isfinite(score):
+        return result
+    reason = "Invalid numeric evaluation score"
+    return {
+        **result,
+        "score": None,
+        "metadata": {
+            **(result.get("metadata") or {}),
+            "invalid_score": str(score)[:128],
+            "grader_error": reason,
+        },
+    }
+
+
 def _evaluation_payload(run: ExperimentEvaluationRun) -> dict[str, Any]:
     payload = jsonify(run.__dict__)
     payload.pop("id")
@@ -360,6 +380,7 @@ def _build_evaluation_tasks(
     task_runs: Sequence[ExperimentRun],
     evaluators_by_name: Mapping[EvaluatorName, Evaluator],
     examples_by_id: Mapping[str, v1.DatasetExample],
+    completed_by_run: Optional[Mapping[str, set[str]]] = None,
 ) -> list[tuple[v1.DatasetExample, ExperimentRun, Evaluator]]:
     """
     Build evaluation tasks for all evaluators on all runs.
@@ -368,6 +389,7 @@ def _build_evaluation_tasks(
         task_runs: List of experiment runs to evaluate
         evaluators_by_name: Mapping of evaluator names to evaluator functions
         examples_by_id: Mapping of example IDs to dataset examples
+        completed_by_run: Persisted evaluator names to skip for each run ID.
 
     Returns:
         List of tuples: (example, run, evaluator)
@@ -379,7 +401,10 @@ def _build_evaluation_tasks(
         if example is None:
             continue
 
-        for evaluator in evaluators_by_name.values():
+        completed = completed_by_run.get(run["id"]) if completed_by_run else None
+        for name, evaluator in evaluators_by_name.items():
+            if completed and name in completed:
+                continue
             evaluation_tasks.append((example, run, evaluator))
 
     return evaluation_tasks
@@ -1065,7 +1090,7 @@ class Experiments:
                     )
 
                 # Only create evaluation runs for annotations that have evaluation data
-                if eval_result is not None:
+                if eval_result is not None or annotation.get("error"):
                     eval_run = ExperimentEvaluationRun(
                         id=f"ExperimentEvaluation:{len(evaluation_runs) + 1}",  # Generate temp ID
                         experiment_run_id=run_data["id"],  # pyright: ignore [reportUnknownArgumentType]
@@ -1514,6 +1539,7 @@ class Experiments:
         *,
         experiment: RanExperiment,
         evaluators: ExperimentEvaluators,
+        completed_by_run: Optional[Mapping[str, set[str]]] = None,
         dry_run: bool = False,
         print_summary: bool = True,
         timeout: Optional[int] = DEFAULT_TIMEOUT_IN_SECONDS,
@@ -1638,6 +1664,7 @@ class Experiments:
             task_runs,
             evaluators_by_name,
             examples_by_id,
+            completed_by_run,
         )
 
         # Run evaluations
@@ -1714,22 +1741,16 @@ class Experiments:
         example, repetition_number = test_case.example, test_case.repetition_number
         cache_key = (example["id"], repetition_number)
 
-        # Check if we have a cached result
+        # Retry a lost write without repeating the task or changing its repetition.
         if cache_key in task_result_cache:
-            cached_value = cast(ExperimentRun, task_result_cache[cache_key])
-            # Retry only the POST when a completed task's write was not confirmed.
+            cached = cast(ExperimentRun, task_result_cache[cache_key])
             if not dry_run:
-                try:
-                    resp = self._client.post(
-                        f"v1/experiments/{experiment['id']}/runs",
-                        json=cached_value,
-                        timeout=timeout,
-                    )
-                    resp.raise_for_status()
-                except HTTPStatusError as e:
-                    if e.response.status_code != 409:
-                        raise
-            return cached_value
+                resp = self._client.post(
+                    f"v1/experiments/{experiment['id']}/runs", json=cached, timeout=timeout
+                )
+                resp.raise_for_status()
+                cached["id"] = resp.json()["data"]["id"]
+            return cached
 
         output = None
         error: Optional[BaseException] = None
@@ -1796,7 +1817,7 @@ class Experiments:
             "repetition_number": repetition_number,
             "start_time": start_time.isoformat(),
             "end_time": end_time.isoformat(),
-            "id": f"temp-{random.randint(1000, 9999)}",
+            "id": f"temp-{example['id']}-{repetition_number}",
             "experiment_id": experiment["id"],
         }
 
@@ -1810,17 +1831,11 @@ class Experiments:
         task_result_cache[cache_key] = exp_run
 
         if not dry_run:
-            try:
-                resp = self._client.post(
-                    f"v1/experiments/{experiment['id']}/runs",
-                    json=exp_run,
-                    timeout=timeout,
-                )
-                resp.raise_for_status()
-                exp_run = {**exp_run, "id": resp.json()["data"]["id"]}
-            except HTTPStatusError as e:
-                if e.response.status_code != 409:
-                    raise
+            resp = self._client.post(
+                f"v1/experiments/{experiment['id']}/runs", json=exp_run, timeout=timeout
+            )
+            resp.raise_for_status()
+            exp_run["id"] = resp.json()["data"]["id"]
 
         # Re-raise exception if task failed
         if error is not None:
@@ -1934,6 +1949,7 @@ class Experiments:
                     input=example["input"],
                     metadata=example["metadata"],
                     example=example,
+                    experiment_run_id=experiment_run["id"],
                 )
             except Exception as exc:
                 span.record_exception(exc)
@@ -2007,14 +2023,16 @@ class Experiments:
                     evaluator.name if len(results_to_submit) == 1 else f"{evaluator.name}-{idx + 1}"
                 )
 
+            res = _validate_score(res)
             metadata = dict(res.get("metadata") or {}) if isinstance(res, dict) else {}
+            result_error = res.get("error") if isinstance(res, dict) else None
             eval_run = ExperimentEvaluationRun(
                 experiment_run_id=experiment_run["id"],
                 start_time=start_time,
                 end_time=end_time,
                 name=eval_name,
                 annotator_kind=evaluator.kind,
-                error=repr(error) if error else metadata.get("grader_error"),
+                error=repr(error) if error else metadata.get("grader_error") or result_error,
                 metadata=metadata,
                 result=res,  # pyright: ignore[reportUnknownArgumentType]
                 trace_id=trace_id,
@@ -2807,7 +2825,7 @@ class AsyncExperiments:
                         },
                     )
 
-                if eval_result is not None:
+                if eval_result is not None or annotation.get("error"):
                     eval_run = ExperimentEvaluationRun(
                         id=f"ExperimentEvaluation:{len(evaluation_runs) + 1}",  # Generate temp ID
                         experiment_run_id=run_data["id"],  # pyright: ignore [reportUnknownArgumentType]
@@ -3264,6 +3282,7 @@ class AsyncExperiments:
         *,
         experiment: RanExperiment,
         evaluators: ExperimentEvaluators,
+        completed_by_run: Optional[Mapping[str, set[str]]] = None,
         dry_run: bool = False,
         print_summary: bool = True,
         timeout: Optional[int] = DEFAULT_TIMEOUT_IN_SECONDS,
@@ -3390,6 +3409,7 @@ class AsyncExperiments:
             task_runs,
             evaluators_by_name,
             examples_by_id,
+            completed_by_run,
         )
 
         # Run evaluations
@@ -3467,22 +3487,16 @@ class AsyncExperiments:
         example, repetition_number = test_case.example, test_case.repetition_number
         cache_key = (example["id"], repetition_number)
 
-        # Check if we have a cached result
+        # Retry a lost write without repeating the task or changing its repetition.
         if cache_key in task_result_cache:
-            cached_value = cast(ExperimentRun, task_result_cache[cache_key])
-            # Retry only the POST when a completed task's write was not confirmed.
+            cached = cast(ExperimentRun, task_result_cache[cache_key])
             if not dry_run:
-                try:
-                    resp = await self._client.post(
-                        f"v1/experiments/{experiment['id']}/runs",
-                        json=cached_value,
-                        timeout=timeout,
-                    )
-                    resp.raise_for_status()
-                except HTTPStatusError as e:
-                    if e.response.status_code != 409:
-                        raise
-            return cached_value
+                resp = await self._client.post(
+                    f"v1/experiments/{experiment['id']}/runs", json=cached, timeout=timeout
+                )
+                resp.raise_for_status()
+                cached["id"] = resp.json()["data"]["id"]
+            return cached
 
         output = None
         error: Optional[BaseException] = None
@@ -3546,7 +3560,7 @@ class AsyncExperiments:
             "repetition_number": repetition_number,
             "start_time": start_time.isoformat(),
             "end_time": end_time.isoformat(),
-            "id": f"temp-{random.randint(1000, 9999)}",
+            "id": f"temp-{example['id']}-{repetition_number}",
             "experiment_id": experiment["id"],
         }
 
@@ -3560,17 +3574,11 @@ class AsyncExperiments:
         task_result_cache[cache_key] = exp_run
 
         if not dry_run:
-            try:
-                resp = await self._client.post(
-                    f"v1/experiments/{experiment['id']}/runs",
-                    json=exp_run,
-                    timeout=timeout,
-                )
-                resp.raise_for_status()
-                exp_run = {**exp_run, "id": resp.json()["data"]["id"]}
-            except HTTPStatusError as e:
-                if e.response.status_code != 409:
-                    raise
+            resp = await self._client.post(
+                f"v1/experiments/{experiment['id']}/runs", json=exp_run, timeout=timeout
+            )
+            resp.raise_for_status()
+            exp_run["id"] = resp.json()["data"]["id"]
 
         # Re-raise exception if task failed
         if error is not None:
@@ -3688,6 +3696,7 @@ class AsyncExperiments:
                     input=example["input"],
                     metadata=example["metadata"],
                     example=example,
+                    experiment_run_id=experiment_run["id"],
                 )
             except Exception as exc:
                 span.record_exception(exc)
@@ -3761,14 +3770,16 @@ class AsyncExperiments:
                     evaluator.name if len(results_to_submit) == 1 else f"{evaluator.name}-{idx + 1}"
                 )
 
+            res = _validate_score(res)
             metadata = dict(res.get("metadata") or {}) if isinstance(res, dict) else {}
+            result_error = res.get("error") if isinstance(res, dict) else None
             eval_run = ExperimentEvaluationRun(
                 experiment_run_id=experiment_run["id"],
                 start_time=start_time,
                 end_time=end_time,
                 name=eval_name,
                 annotator_kind=evaluator.kind,
-                error=repr(error) if error else metadata.get("grader_error"),
+                error=repr(error) if error else metadata.get("grader_error") or result_error,
                 metadata=metadata,
                 result=res,  # pyright: ignore[reportUnknownArgumentType]
                 trace_id=trace_id,

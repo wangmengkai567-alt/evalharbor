@@ -685,6 +685,7 @@ def evaluate_experiment(
     *,
     experiment: RanExperiment,
     evaluators: ExperimentEvaluators,
+    completed_by_run: Optional[Mapping[str, set[str]]] = None,
     dry_run: bool = False,
     print_summary: bool = True,
     timeout: Optional[int] = DEFAULT_TIMEOUT_IN_SECONDS,
@@ -794,6 +795,7 @@ def evaluate_experiment(
         timeout=timeout,
         rate_limit_errors=rate_limit_errors,
         retries=retries,
+        completed_by_run=completed_by_run,
     )
 
 
@@ -878,6 +880,7 @@ async def async_evaluate_experiment(
     *,
     experiment: RanExperiment,
     evaluators: ExperimentEvaluators,
+    completed_by_run: Optional[Mapping[str, set[str]]] = None,
     dry_run: bool = False,
     print_summary: bool = True,
     timeout: Optional[int] = DEFAULT_TIMEOUT_IN_SECONDS,
@@ -940,6 +943,7 @@ async def async_evaluate_experiment(
         concurrency=concurrency,
         rate_limit_errors=rate_limit_errors,
         retries=retries,
+        completed_by_run=completed_by_run,
     )
 
 

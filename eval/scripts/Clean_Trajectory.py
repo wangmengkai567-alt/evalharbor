@@ -23,9 +23,8 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-EVAL_ROOT = Path(__file__).resolve().parents[1]
-if str(EVAL_ROOT) not in sys.path:
-    sys.path.insert(0, str(EVAL_ROOT))
+if (eval_root := str(Path(__file__).resolve().parents[1])) not in sys.path:
+    sys.path.insert(0, eval_root)
 
 from a2e.client import Client
 from a2e.client.experiments import evaluate_experiment, get_experiment
@@ -293,6 +292,7 @@ def _build_raw_view(
                 "length": len(str(output.get("model_patch") or "")),
             },
         },
+        "tool_observation": output.get("tool_observation"),
         "tool_history": _compact_tool_history(output, spans),
         "trace_id": run.get("trace_id"),
     }
@@ -358,7 +358,7 @@ def _precompute_evidence(
     *,
     client: Client,
     experiment: Mapping[str, Any],
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]],
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]],
     llm: LLM,
     timeout: int,
 ) -> dict[str, dict[str, Any]]:
@@ -368,7 +368,7 @@ def _precompute_evidence(
         timeout=timeout,
     )
     examples_by_id = {example["id"]: example for example in dataset.examples}
-    evidence_by_example_id: dict[str, dict[str, Any]] = {}
+    evidence_by_run_id: dict[str, dict[str, Any]] = {}
     for run in experiment.get("task_runs", []):
         run_dict = base._as_dict(run)
         example_id = str(run_dict.get("dataset_example_id") or "")
@@ -379,23 +379,20 @@ def _precompute_evidence(
         raw_view = _build_raw_view(
             example=example,
             run=run_dict,
-            spans=spans_by_example_id.get(example_id, []),
+            spans=spans_by_run_id.get(str(run_dict["id"]), []),
         )
         LOGGER.info("cleaning trajectory for example_id=%s", example_id)
-        evidence_by_example_id[example_id] = _clean_trajectory(llm, raw_view)
-    return evidence_by_example_id
-
-
-def _evidence_for(example: Any, evidence_by_example_id: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
-    example_id = str(getattr(example, "id", "") or base._as_dict(example).get("id") or "")
-    return evidence_by_example_id.get(example_id, {})
+        evidence = _clean_trajectory(llm, raw_view)
+        evidence["tool_observation"] = raw_view["tool_observation"]
+        evidence_by_run_id[str(run_dict["id"])] = evidence
+    return evidence_by_run_id
 
 
 def make_trajectory_evidence(
-    evidence_by_example_id: Mapping[str, dict[str, Any]],
+    evidence_by_run_id: Mapping[str, dict[str, Any]],
 ) -> Callable[..., dict[str, Any]]:
-    def trajectory_evidence(example: Any = None, **_: Any) -> dict[str, Any]:
-        evidence = _evidence_for(example, evidence_by_example_id)
+    def trajectory_evidence(experiment_run_id: str, **_: Any) -> dict[str, Any]:
+        evidence = evidence_by_run_id.get(experiment_run_id, {})
         if not evidence:
             return _unscored("no cleaned trajectory evidence")
         if evidence.get("cleaning_error"):
@@ -431,11 +428,11 @@ def _judge_from_evidence(
     choices: Sequence[str],
     positive: str,
     llm: LLM,
-    evidence_by_example_id: Mapping[str, dict[str, Any]],
+    evidence_by_run_id: Mapping[str, dict[str, Any]],
     score_map: Mapping[str, float] | None = None,
 ) -> Callable[..., dict[str, Any]]:
-    def evaluator(output: dict[str, Any], input: dict[str, Any], example: Any = None, **_: Any) -> dict[str, Any]:
-        evidence = _evidence_for(example, evidence_by_example_id)
+    def evaluator(output: dict[str, Any], input: dict[str, Any], experiment_run_id: str, **_: Any) -> dict[str, Any]:
+        evidence = evidence_by_run_id.get(experiment_run_id, {})
         if not evidence:
             return _unscored("no cleaned trajectory evidence")
         if evidence.get("cleaning_error"):
@@ -467,10 +464,10 @@ def _judge_from_evidence(
 
 
 def make_tool_recall_from_evidence(
-    evidence_by_example_id: Mapping[str, dict[str, Any]],
+    evidence_by_run_id: Mapping[str, dict[str, Any]],
 ) -> Callable[..., dict[str, Any]]:
-    def tool_recall(example: Any = None, **_: Any) -> dict[str, Any]:
-        evidence = _evidence_for(example, evidence_by_example_id)
+    def tool_recall(experiment_run_id: str, **_: Any) -> dict[str, Any]:
+        evidence = evidence_by_run_id.get(experiment_run_id, {})
         if not evidence:
             return _unscored("no cleaned trajectory evidence")
         if evidence.get("cleaning_error"):
@@ -478,6 +475,8 @@ def make_tool_recall_from_evidence(
                 f"trajectory cleaning failed: {evidence.get('cleaning_error')}",
                 metadata={"trajectory_evidence": evidence},
             )
+        if base._as_dict(evidence.get("tool_observation")).get("complete") is not True:
+            return _unscored("Cleaned trajectory cannot prove absence of unobserved tools")
         summary = base._as_dict(evidence.get("tool_use_summary"))
         raw_score = summary.get("tool_recall_score")
         label = str(summary.get("tool_recall_label") or "")
@@ -514,15 +513,15 @@ def make_tool_recall_from_evidence(
 def _build_cleaned_evaluators(
     *,
     metric_names: Sequence[str],
-    evidence_by_example_id: Mapping[str, dict[str, Any]],
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]],
+    evidence_by_run_id: Mapping[str, dict[str, Any]],
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]],
     llm: LLM,
     score_marker_suffix: float = 0.0,
 ) -> dict[str, Callable[..., Any]]:
     evaluators: dict[str, Callable[..., Any]] = {}
     for metric in metric_names:
         if metric == "trajectory_evidence":
-            fn = make_trajectory_evidence(evidence_by_example_id)
+            fn = make_trajectory_evidence(evidence_by_run_id)
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
                 _with_score_marker(fn, score_marker_suffix)
             )
@@ -534,14 +533,14 @@ def _build_cleaned_evaluators(
                 choices=tuple(spec["choices"]),
                 positive=str(spec["positive"]),
                 llm=llm,
-                evidence_by_example_id=evidence_by_example_id,
+                evidence_by_run_id=evidence_by_run_id,
                 score_map=base._as_dict(spec.get("score_map")),
             )
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
                 _with_score_marker(fn, score_marker_suffix)
             )
         elif metric == "tool_recall":
-            fn = make_tool_recall_from_evidence(evidence_by_example_id)
+            fn = make_tool_recall_from_evidence(evidence_by_run_id)
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
                 _with_score_marker(fn, score_marker_suffix)
             )
@@ -556,7 +555,7 @@ def _build_cleaned_evaluators(
                 choices=("correct", "incorrect"),
                 positive="correct",
                 llm=llm,
-                evidence_by_example_id=evidence_by_example_id,
+                evidence_by_run_id=evidence_by_run_id,
             )
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
                 _with_score_marker(fn, score_marker_suffix)
@@ -571,7 +570,7 @@ def _build_cleaned_evaluators(
                 choices=("faithful", "unfaithful"),
                 positive="unfaithful",
                 llm=llm,
-                evidence_by_example_id=evidence_by_example_id,
+                evidence_by_run_id=evidence_by_run_id,
             )
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
                 _with_score_marker(fn, score_marker_suffix)
@@ -583,18 +582,18 @@ def _build_cleaned_evaluators(
                 choices=("concise", "verbose"),
                 positive="concise",
                 llm=llm,
-                evidence_by_example_id=evidence_by_example_id,
+                evidence_by_run_id=evidence_by_run_id,
             )
             evaluators[metric] = create_evaluator(kind="LLM", name=metric)(
                 _with_score_marker(fn, score_marker_suffix)
             )
         elif metric == "total_token_usage":
-            fn = base.make_total_token_usage(spans_by_example_id)
+            fn = base.make_total_token_usage(spans_by_run_id)
             evaluators[metric] = create_evaluator(kind="CODE", name=metric)(
                 _with_score_marker(fn, score_marker_suffix)
             )
         elif metric == "cost":
-            fn = base.make_cost(spans_by_example_id)
+            fn = base.make_cost(spans_by_run_id)
             evaluators[metric] = create_evaluator(kind="CODE", name=metric)(
                 _with_score_marker(fn, score_marker_suffix)
             )
@@ -617,6 +616,7 @@ def _with_score_marker(evaluator: Callable[..., Any], score_marker_suffix: float
         reference: Any = None,
         metadata: Any = None,
         example: Any = None,
+        experiment_run_id: str = "",
     ) -> Any:
         payload = {
             "output": output,
@@ -625,6 +625,7 @@ def _with_score_marker(evaluator: Callable[..., Any], score_marker_suffix: float
             "reference": reference,
             "metadata": metadata,
             "example": example,
+            "experiment_run_id": experiment_run_id,
         }
         if accepts_kwargs:
             result = evaluator(**payload)
@@ -692,7 +693,7 @@ def main() -> None:
         LOGGER.info("No metrics selected; requested annotations already exist.")
         return
 
-    spans_by_example_id = base._fetch_spans_by_example_id(
+    spans_by_run_id = base._fetch_spans_by_run_id(
         client,
         experiment,
         project_name=project_name,
@@ -700,17 +701,17 @@ def main() -> None:
         timeout=args.timeout,
     )
     llm = base._create_llm(args)
-    evidence_by_example_id = _precompute_evidence(
+    evidence_by_run_id = _precompute_evidence(
         client=client,
         experiment=experiment,
-        spans_by_example_id=spans_by_example_id,
+        spans_by_run_id=spans_by_run_id,
         llm=llm,
         timeout=args.timeout,
     )
     evaluators = _build_cleaned_evaluators(
         metric_names=metric_names,
-        evidence_by_example_id=evidence_by_example_id,
-        spans_by_example_id=spans_by_example_id,
+        evidence_by_run_id=evidence_by_run_id,
+        spans_by_run_id=spans_by_run_id,
         llm=llm,
         score_marker_suffix=args.score_marker_suffix,
     )
@@ -725,6 +726,7 @@ def main() -> None:
     evaluated = evaluate_experiment(
         experiment=experiment,
         evaluators=evaluators,
+        completed_by_run=None if args.force else base._completed_metric_names_by_run(experiment),
         dry_run=args.dry_run,
         print_summary=True,
         timeout=args.timeout,

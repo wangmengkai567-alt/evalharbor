@@ -11,6 +11,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import Any, Literal
 
 GraderMode = Literal["posthoc", "inline"]
@@ -32,6 +33,14 @@ class GradeReport:
     official: bool = True
     source: str | None = None
     version: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.score is not None and not isfinite(self.score):
+            # Invalid JSON numbers must not prevent saving the rest of the trace.
+            object.__setattr__(self, "metadata", {**self.metadata, "invalid_score": str(self.score)})
+            object.__setattr__(self, "error", self.error or "Invalid numeric grade")
+            object.__setattr__(self, "score", None)
+            object.__setattr__(self, "passed", None)
 
     def as_dict(self) -> dict[str, Any]:
         """Return the JSON-friendly shape used by runners and upload sinks."""

@@ -8,6 +8,7 @@ from typing import Any
 from a2e.evals.llm import LLM
 
 from core.eval_common import (
+    _evidence_key,
     _as_dict,
     _dual_mode,
     _elapsed_seconds_from_spans,
@@ -37,7 +38,7 @@ def _count_answer_tokens(text: str) -> tuple[int, str]:
 
 
 def make_total_token_usage(
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]],
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]],
     *,
     benchmark: str = "",
 ) -> Callable[..., dict[str, Any]]:
@@ -46,11 +47,12 @@ def make_total_token_usage(
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
         example_dict = _as_dict(example)
-        example_id = str(example_dict.get("id") or "")
+        run_id = _evidence_key(experiment_run_id, example)
         metadata = example_dict.get("metadata") or {}
-        spans = spans_by_example_id.get(example_id, [])
+        spans = spans_by_run_id.get(run_id, [])
         total, source = total_tokens_preferred(
             spans=spans,
             benchmark=benchmark,
@@ -71,15 +73,16 @@ def make_total_token_usage(
     return total_token_usage
 
 
-def make_cost(spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]]) -> Callable[..., dict[str, Any]]:
+def make_cost(spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]]) -> Callable[..., dict[str, Any]]:
     def cost(
         output: dict[str, Any],
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
-        example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-        spans = spans_by_example_id.get(example_id, [])
+        run_id = _evidence_key(experiment_run_id, example)
+        spans = spans_by_run_id.get(run_id, [])
         total, source = _sum_cost(spans)
         if total == 0.0:
             output_dict = _task_output(output)
@@ -126,6 +129,8 @@ def make_answer_cost() -> Callable[..., dict[str, Any]]:
 def make_turn_count() -> Callable[..., dict[str, Any]]:
     def turn_count(output: dict[str, Any], expected: dict[str, Any], input: dict[str, Any]) -> dict[str, Any]:
         output_dict = _task_output(output)
+        if _as_dict(output_dict.get("model_activity")).get("aggregate"):
+            return _unscored("Observed model starts do not establish conversation turns")
         raw = output_dict.get("turns")
         if raw is None:
             raw = output_dict.get("turn_count")
@@ -157,6 +162,8 @@ def make_idle_turn_count() -> Callable[..., dict[str, Any]]:
         input: dict[str, Any],
     ) -> dict[str, Any]:
         del expected, input
+        if _as_dict(_task_output(output).get("model_activity")).get("aggregate"):
+            return _unscored("Observed model starts do not establish idle turns")
         count, source = idle_turn_count(output)
         if count is None:
             return _unscored(source)
@@ -172,22 +179,23 @@ def make_idle_turn_count() -> Callable[..., dict[str, Any]]:
 
 
 def make_wall_time(
-    spans_by_example_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    spans_by_run_id: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> Callable[..., dict[str, Any]]:
-    spans_map = spans_by_example_id or {}
+    spans_map = spans_by_run_id or {}
 
     def wall_time(
         output: dict[str, Any],
         expected: dict[str, Any],
         input: dict[str, Any],
         example: Any = None,
+        experiment_run_id: str | None = None,
     ) -> dict[str, Any]:
         output_dict = _task_output(output)
         raw = output_dict.get("elapsed_seconds") or output_dict.get("elapsed_time") or output_dict.get("duration")
         source = "task output"
         if raw is None:
-            example_id = str(getattr(example, "id", "") or _as_dict(example).get("id") or "")
-            derived = _elapsed_seconds_from_spans(spans_map.get(example_id, []))
+            run_id = _evidence_key(experiment_run_id, example)
+            derived = _elapsed_seconds_from_spans(spans_map.get(run_id, []))
             if derived is not None:
                 raw, source = derived
         if raw is None:

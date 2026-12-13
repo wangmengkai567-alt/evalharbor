@@ -35,6 +35,16 @@ function SpanDetail({ span }: { span: SpanNode }) {
 
   return (
     <div>
+      {kind === "model_activity" && (
+        <div className="detail-sec">
+          <p className="card-label">{displaySpanName(span)}</p>
+          <p>活动区间 · 首次启动至收到最终结果 · {fmtMs(Number(attrValue(a, "a2e.model_activity.duration_ms")))}</p>
+          <p>Token 总量 · {String(attrValue(a, "a2e.model_activity.total_tokens") ?? "未知")}</p>
+          <p>Token 来源 · {attrValue(a, "a2e.model_activity.token_source") === "usage.actual_total_tokens"
+            ? "SSE 最终结果 usage.actual_total_tokens" : "服务未提供"}</p>
+          <p className="muted">单次调用耗时未知。Token 总量只在运行级计入一次。</p>
+        </div>
+      )}
       {showsInputMessages ? (
         <div className="detail-sec">
           <p className="card-label">输入消息</p>
@@ -110,7 +120,7 @@ function TraceNodeRow({
   const color = kindColor(kind);
   const isErr = String(s.status_code).toUpperCase() === "ERROR";
   const hasKids = node.children.length > 0;
-  const tokens = tokenTotal(s.attributes ?? {});
+  const tokens = kind === "MODEL_ACTIVITY" ? null : tokenTotal(s.attributes ?? {});
 
   return (
     <>
@@ -139,7 +149,7 @@ function TraceNodeRow({
         <div className="trace-node-time">
           <div className="trace-time-meta">
             <span className="trace-node-meta">
-              {fmtMs(durMs)}
+              {kind === "MODEL_ACTIVITY" ? "活动区间 " : ""}{fmtMs(durMs)}
               {tokens ? ` · ${tokens} 个词元` : ""}
             </span>
             {isErr ? <span className="trace-status err">出错</span> : null}

@@ -1,9 +1,17 @@
 """Reconcile primary annotations against the immutable experiment snapshot."""
 
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from hashlib import sha256
+from itertools import chain
 from math import isfinite
+from statistics import fmean
 from typing import Any
 
-from sqlalchemy import and_, select
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from strawberry.relay import GlobalID
 
 from a2e.db.models import (
@@ -31,6 +39,8 @@ def _valid(score: float | None, label: str | None, error: str | None, metadata: 
         and isfinite(score)
         and not error
         and not metadata.get("grader_error")
+        and metadata.get("invalid_score") is None
+        and (label is None or isinstance(label, str))
         and (label or "").strip().lower()
         not in {"ungraded", "unscored", "unsupported", "not_applicable", "error"}
     )
@@ -53,94 +63,318 @@ def classify(summary: dict[str, Any]) -> str:
     return "grading_partial" if summary["valid"] else "grading_failed"
 
 
+@dataclass
+class ScoreSummary:
+    valid: int = 0
+    errors: int = 0
+    scored_examples: int = 0
+    run_mean: float | None = None
+    sample_mean: float | None = None
+
+
+@dataclass
+class ResultSummary:
+    metric: str | None
+    grading_version: str | None
+    example_count: int
+    planned: int
+    snapshot: str
+    recorded: int = 0
+    missing: int = 0
+    duplicates: int = 0
+    unexpected: int = 0
+    succeeded: int = 0
+    failed: int = 0
+    unknown: int = 0
+    calculated: int = 0
+    persisted: int = 0
+    valid: int = 0
+    succeeded_valid: int = 0
+    conflicts: int = 0
+    version_mismatches: int = 0
+    recorded_versions: list[str] = field(default_factory=list)
+    primary: ScoreSummary = field(default_factory=ScoreSummary)
+    embedded: ScoreSummary = field(default_factory=ScoreSummary)
+    metrics: dict[str, ScoreSummary] = field(default_factory=dict)
+    revision: str = ""
+
+
+class _Scores:
+    def __init__(self) -> None:
+        self.by_example: dict[int, list[float]] = defaultdict(list)
+        self.errors = 0
+
+    def add(
+        self, example: int, score: Any, label: str | None, error: str | None, meta: dict
+    ) -> float | None:
+        if not isinstance(meta, dict):
+            self.errors += 1
+            return None
+        if _valid(score, label, error, meta):
+            self.by_example[example].append(score)
+            return score
+        if (
+            error
+            or meta.get("grader_error")
+            or meta.get("invalid_score") is not None
+            or (
+                label is not None
+                and (not isinstance(label, str) or label.strip().lower() == "error")
+            )
+            or (isinstance(score, float) and not isfinite(score))
+        ):
+            self.errors += 1
+        return None
+
+    def summary(self) -> ScoreSummary:
+        groups = self.by_example.values()
+        count = sum(map(len, groups))
+        return ScoreSummary(
+            valid=count,
+            errors=self.errors,
+            scored_examples=len(groups),
+            run_mean=fmean(chain.from_iterable(groups)) if count else None,
+            sample_mean=fmean(map(fmean, groups)) if count else None,
+        )
+
+
+@dataclass(slots=True)
+class _Run:
+    example: int
+    succeeded: bool
+    embedded: float | None
+    primary: float | None = None
+    correctness: float | None = None
+
+
+class ExperimentStats:
+    """Accumulate one experiment without materializing its sample × repetition grid."""
+
+    def __init__(self, experiment: Experiment, examples: set[int]) -> None:
+        self.examples = examples
+        self.repetitions = experiment.repetitions
+        metadata = experiment.metadata_
+        metric = metadata.get("primary_metric")
+        version = metadata.get("grading_version")
+        snapshot = sha256(str(sorted(examples)).encode()).hexdigest()
+        self.result = ResultSummary(
+            metric=metric if isinstance(metric, str) and metric else None,
+            grading_version=str(version) if version is not None else None,
+            example_count=len(examples),
+            planned=len(examples) * self.repetitions,
+            snapshot=snapshot,
+        )
+        self.legacy_successful = self.legacy_failed = 0
+        self.seen: set[tuple[int, int]] = set()
+        self.runs: dict[int, _Run] = {}
+        self.versions: set[str] = set()
+        self.metrics: dict[str, _Scores] = defaultdict(_Scores)
+        self.reports = _Scores()
+        self.revision = sha256(str((snapshot, self.repetitions, metric, version)).encode())
+
+    def add_run(
+        self,
+        uid: int,
+        example: int,
+        rep: int,
+        error: str | None,
+        status: str | None,
+        task_error: str | None,
+        report: Any,
+        end_time: datetime,
+        trace_id: str | None,
+    ) -> None:
+        self.legacy_successful += int(error is None)
+        self.legacy_failed += int(error is not None)
+        self.revision.update(
+            str((uid, example, rep, end_time, trace_id, status, error, task_error)).encode()
+        )
+        result = self.result
+        if example not in self.examples or not 1 <= rep <= self.repetitions:
+            result.unexpected += 1
+            return
+        if (example, rep) in self.seen:
+            result.duplicates += 1
+            return
+        self.seen.add((example, rep))
+        failed = bool(error or task_error) or status in (
+            "error",
+            "failed",
+            "timeout",
+            "max_turns",
+            "cancelled",
+        )
+        succeeded = status == "ok" and not failed
+        result.failed += int(failed)
+        result.succeeded += int(succeeded)
+        embedded = None
+        if isinstance(report, dict):
+            embedded = self.reports.add(
+                example,
+                report.get("score"),
+                report.get("label"),
+                report.get("error"),
+                report.get("metadata") or {},
+            )
+            self.revision.update(str(report).encode())
+        self.runs[uid] = _Run(example, succeeded, embedded)
+
+    def add_annotation(
+        self,
+        run_id: int,
+        name: str,
+        score: float | None,
+        label: str | None,
+        error: str | None,
+        grader_error: str | None,
+        invalid: str | None,
+        version: str | None,
+        end_time: datetime,
+        annotation_id: int,
+    ) -> None:
+        self.revision.update(
+            str(
+                (
+                    annotation_id,
+                    run_id,
+                    name,
+                    end_time,
+                    score,
+                    label,
+                    error,
+                    grader_error,
+                    invalid,
+                    version,
+                )
+            ).encode()
+        )
+        run = self.runs.get(run_id)
+        if run is None:
+            return
+        result = self.result
+        if name == result.metric:
+            result.persisted += 1
+            if version is not None:
+                self.versions.add(str(version))
+            if result.grading_version and str(version) != result.grading_version:
+                result.version_mismatches += 1
+                self.metrics[name].errors += 1
+                return
+        meta = {"grader_error": grader_error}
+        if invalid is not None:
+            meta["invalid_score"] = invalid
+        value = self.metrics[name].add(run.example, score, label, error, meta)
+        if name == result.metric:
+            run.primary = value
+            result.succeeded_valid += int(run.succeeded and value is not None)
+        elif name == "correctness":
+            run.correctness = value
+
+    def finish(self) -> ResultSummary:
+        result = self.result
+        result.recorded = len(self.runs)
+        result.missing = result.planned - result.recorded
+        result.unknown = result.recorded - result.succeeded - result.failed
+        result.embedded = self.reports.summary()
+        result.calculated = result.embedded.valid
+        result.metrics = {name: scores.summary() for name, scores in self.metrics.items()}
+        if result.metric is not None and result.metric in result.metrics:
+            result.primary = result.metrics[result.metric]
+        result.valid = result.primary.valid
+        result.recorded_versions = sorted(self.versions)
+        result.conflicts = sum(
+            len({run.embedded, run.primary, run.correctness} - {None}) > 1
+            for run in self.runs.values()
+        )
+        result.revision = self.revision.hexdigest()
+        return result
+
+
+async def experiment_stats(
+    session: AsyncSession, experiments: Sequence[Experiment]
+) -> dict[int, ExperimentStats]:
+    """Batch the snapshot, run and annotation projections for an entire REST page."""
+    ids = [exp.id for exp in experiments]
+    snapshot = ExperimentDatasetExample
+    examples: dict[int, set[int]] = defaultdict(set)
+    for eid, example in await session.execute(
+        select(snapshot.experiment_id, snapshot.dataset_example_id).where(
+            snapshot.experiment_id.in_(ids)
+        )
+    ):
+        examples[eid].add(example)
+    stats = {exp.id: ExperimentStats(exp, examples[exp.id]) for exp in experiments}
+    run, annotation = ExperimentRun, ExperimentRunAnnotation
+    runs = (
+        select(
+            run.experiment_id,
+            run.id,
+            run.dataset_example_id,
+            run.repetition_number,
+            run.error,
+            run.output[("task_output", "status")].as_string(),
+            run.output[("task_output", "error")].as_string(),
+            run.output[("task_output", "grade_report")],
+            run.end_time,
+            run.trace_id,
+        )
+        .where(run.experiment_id.in_(ids))
+        .order_by(run.id)
+        .execution_options(yield_per=500)
+    )
+    async for row in await session.stream(runs):
+        stats[row[0]].add_run(*row[1:])
+    annotations = (
+        select(
+            run.experiment_id,
+            run.id,
+            annotation.name,
+            annotation.score,
+            annotation.label,
+            annotation.error,
+            annotation.metadata_["grader_error"].as_string(),
+            annotation.metadata_["invalid_score"].as_string(),
+            annotation.metadata_["version"].as_string(),
+            annotation.end_time,
+            annotation.id,
+        )
+        .join(annotation, annotation.experiment_run_id == run.id)
+        .where(run.experiment_id.in_(ids))
+        .order_by(annotation.id)
+        .execution_options(yield_per=500)
+    )
+    async for row in await session.stream(annotations):
+        stats[row[0]].add_annotation(*row[1:])
+    for item in stats.values():
+        item.finish()
+    return stats
+
+
 async def experiment_outcome(db: DbSessionFactory, experiment_id: int) -> dict[str, Any] | None:
     async with db() as session:
         experiment = await session.get(Experiment, experiment_id)
         if experiment is None:
             return None
         version_id = experiment.dataset_version_id
-        metric = experiment.metadata_.get("primary_metric")
-        if not isinstance(metric, str):
-            metric = None
-        examples = set(
-            await session.scalars(
-                select(ExperimentDatasetExample.dataset_example_id).where(
-                    ExperimentDatasetExample.experiment_id == experiment_id
-                )
-            )
+        result = (await experiment_stats(session, [experiment]))[experiment_id].result
+    # Preserve the job completion contract. Detailed live statistics belong to REST.
+    summary = {
+        key: getattr(result, key)
+        for key in (
+            "metric",
+            "planned",
+            "recorded",
+            "missing",
+            "duplicates",
+            "unexpected",
+            "succeeded",
+            "failed",
+            "unknown",
+            "calculated",
+            "persisted",
+            "valid",
         )
-        # Membership in the Cartesian product without allocating N * K keys.
-        repetitions = experiment.repetitions
-        planned = len(examples) * repetitions
-        run, annotation = ExperimentRun, ExperimentRunAnnotation
-        rows = await session.stream(
-            select(
-                run.dataset_example_id,
-                run.repetition_number,
-                run.error,
-                run.output,
-                annotation.id,
-                annotation.score,
-                annotation.label,
-                annotation.error,
-                annotation.metadata_,
-            )
-            .outerjoin(
-                annotation, and_(annotation.experiment_run_id == run.id, annotation.name == metric)
-            )
-            .where(run.experiment_id == experiment_id)
-            .execution_options(yield_per=100)
-        )
-        seen: set[tuple[int, int]] = set()
-        duplicates = unexpected = succeeded = failed = calculated = persisted = valid = 0
-        async for example, rep, error, payload, uid, score, label, grade_error, meta in rows:
-            if example not in examples or not 1 <= rep <= repetitions:
-                unexpected += 1
-                continue
-            if (example, rep) in seen:
-                duplicates += 1
-                continue
-            seen.add((example, rep))
-            output = payload.get("task_output")
-            if not isinstance(output, dict):
-                output = {}
-            status = output.get("status")
-            if (
-                error
-                or output.get("error")
-                or status in ("error", "failed", "timeout", "max_turns", "cancelled")
-            ):
-                failed += 1
-            elif status == "ok":
-                succeeded += 1
-            report = output.get("grade_report")
-            if isinstance(report, dict):
-                calculated += int(
-                    _valid(
-                        report.get("score"),
-                        report.get("label"),
-                        report.get("error"),
-                        report.get("metadata") or {},
-                    )
-                )
-            if uid is not None:
-                persisted += 1
-                valid += int(_valid(score, label, grade_error, meta or {}))
-
-    summary = dict(
-        metric=metric,
-        planned=planned,
-        recorded=len(seen),
-        missing=planned - len(seen),
-        duplicates=duplicates,
-        unexpected=unexpected,
-        succeeded=succeeded,
-        failed=failed,
-        unknown=len(seen) - succeeded - failed,
-        calculated=calculated,
-        persisted=persisted,
-        valid=valid,
-    )
+    }
     outcome = classify(summary)
     return {
         "experiment_id": str(GlobalID("Experiment", str(experiment_id))),

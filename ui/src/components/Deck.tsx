@@ -7,7 +7,7 @@ import { benchExperiments, benchmarkDisplayName, benchKey, normKey, type Benchma
 import type { useBenchmarkRuns } from "../hooks/useBenchmarkRuns";
 import { useDeck } from "../hooks/useDeck";
 import { isResultPage, type Navigate, type WorkspacePage } from "../navigation";
-import { defaultSelection, experimentRunCount } from "../utils/eval";
+import { coverage, defaultSelection, experimentRunCount } from "../utils/eval";
 import { applyModelPricing } from "../utils/pricing";
 import {
   agentDisplayName,
@@ -36,24 +36,27 @@ interface Props {
   benchmarks: Benchmark[];
   runState: ReturnType<typeof useBenchmarkRuns>;
   loading: boolean;
+  loadFailed: boolean;
   onRefreshExperiments: () => void;
 }
 
 export function Deck({
   page, navigate, requestedId, benchmarkIntent, experiments, datasets, availableExperiments,
-  benchmarkExperiments, benchmarks, runState, loading, onRefreshExperiments,
+  benchmarkExperiments, benchmarks, runState, loading, loadFailed, onRefreshExperiments,
 }: Props) {
   useDeck(page, navigate);
   const generatedExperiments = availableExperiments.filter((exp) => exp.metadata?.dataset_source === "generated");
   const resultPage = isResultPage(page);
   const [lastExperimentId, setLastExperimentId] = useState<string | null>(null);
   const selectedId = (resultPage && requestedId) || lastExperimentId
-    || defaultSelection(availableExperiments, benchmarks)?.exp.id || availableExperiments[0]?.id;
+    || defaultSelection(availableExperiments, benchmarks)?.exp.id || availableExperiments[0]?.id || experiments[0]?.id;
   const [result, setResult] = useState<{
     experimentId: string;
+    revision: string;
     records: ExperimentRecord[];
     context: ExperimentContext;
   } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [toast, setToast] = useState("");
   const [activeSample, setActiveSample] = useState(0);
   const { options, optionsError, adapters, adaptersError, runs, runsError, track } = runState;
@@ -70,15 +73,15 @@ export function Deck({
     return benchmark ? benchmarkDisplayName(benchmark) : id;
   }
 
-  const selectedExp = availableExperiments.find((exp) => exp.id === selectedId) ?? null;
+  const selectedExp = experiments.find((exp) => exp.id === selectedId) ?? null;
   const selectedBench = benchmarks.find((b) => selectedId && b.experimentIds?.includes(selectedId)) ?? null;
   const selectedAgent = selectedExp ? dbAgentFromExperiment(selectedExp) : null;
-  const selectedVersion = selectedExp?.metadata?.dataset_source === "generated"
-    ? selectedExp.dataset_version_id
-    : undefined;
+  const selectedVersion = selectedExp?.dataset_version_id;
+  const revision = selectedExp?.result_summary.revision;
+  const running = runs.some((run) => run.experiment_id === selectedId && isBenchmarkRunActive(run));
   const selectedDatasetName = selectedBench ? benchmarkDisplayName(selectedBench) : selectedExp?.dataset_name;
   const selectedRunCount = selectedExp ? experimentRunCount(selectedExp) : 0;
-  const activeResult = result?.experimentId === selectedId ? result : null;
+  const activeResult = result && result.experimentId === selectedId && result.revision === revision ? result : null;
   const context = activeResult?.context ?? null;
   const testedAgentModels = dbTestedAgentModelNamesForSelection(selectedExp, context, activeResult?.records ?? []);
   const testedAgentModel = testedAgentModels[0];
@@ -88,9 +91,10 @@ export function Deck({
   );
 
   const matchingExperiments = useMemo(() => {
-    if (selectedBench) return benchExperiments(selectedBench, availableExperiments);
-    return availableExperiments.filter((exp) => exp.dataset_id === selectedExp?.dataset_id);
-  }, [availableExperiments, selectedBench, selectedExp?.dataset_id]);
+    const matches = selectedBench ? benchExperiments(selectedBench, availableExperiments)
+      : availableExperiments.filter((exp) => exp.dataset_id === selectedExp?.dataset_id);
+    return selectedExp && !matches.includes(selectedExp) ? [selectedExp, ...matches] : matches;
+  }, [availableExperiments, selectedBench, selectedExp]);
 
   const agentOptions = useMemo(() => {
     const unique = new Map<string, { exp: ExperimentSummary; agent: AgentInfo }>();
@@ -137,11 +141,11 @@ export function Deck({
   }, [autoOpenJobId, runs, page, runDialog?.jobId, viewResult, onRefreshExperiments]);
 
   useEffect(() => {
-    if (!requestedResult || !availableExperiments.some((experiment) => experiment.id === requestedResult.id)) return;
+    if (!requestedResult || !experiments.some((experiment) => experiment.id === requestedResult.id)) return;
     navigate(requestedResult.panel === 1 ? "trace" : "evaluation", requestedResult.id);
     setRunDialog(null);
     setRequestedResult(null);
-  }, [availableExperiments, requestedResult, navigate]);
+  }, [experiments, requestedResult, navigate]);
 
   useEffect(() => {
     setActiveSample(0);
@@ -149,24 +153,29 @@ export function Deck({
   }, [selectedId]);
 
   useEffect(() => {
-    if (!resultPage || !selectedId || selectedRunCount === 0) return;
+    if (!resultPage || !selectedExp || selectedRunCount === 0) {
+      setToast("");
+      return;
+    }
     const controller = new AbortController();
 
-    async function loadResults(experimentId: string) {
+    // Polling replaces experiment objects even when the saved results are unchanged.
+    async function loadResults(exp: ExperimentSummary) {
+      const experimentId = exp.id;
       setToast("");
       try {
         const records = await getExperimentJson(experimentId, controller.signal);
         if (controller.signal.aborted) return;
-        const context = await getExperimentContext(experimentId, records);
-        if (!controller.signal.aborted) setResult({ experimentId, records, context });
+        const context = await getExperimentContext(exp, records);
+        if (!controller.signal.aborted) setResult({ experimentId, revision: exp.result_summary.revision, records, context });
       } catch (e) {
         if (!controller.signal.aborted) setToast(`加载实验结果失败。${e instanceof Error ? e.message : String(e)}`);
       }
     }
 
-    void loadResults(selectedId);
+    void loadResults(selectedExp);
     return () => controller.abort();
-  }, [resultPage, selectedId, selectedRunCount]);
+  }, [resultPage, selectedId, selectedRunCount, revision, attempt]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -209,7 +218,7 @@ export function Deck({
           </div>
           <BenchmarkRunList runs={runs} datasetName={jobDatasetName}
             error={runsError} onOpen={openJob} />
-          <ExperimentHistory experiments={experiments} benchmarks={benchmarks} loading={loading} navigate={navigate} />
+          <ExperimentHistory runs={runs} experiments={experiments} benchmarks={benchmarks} loading={loading} navigate={navigate} />
         </div>
       )}
 
@@ -226,7 +235,7 @@ export function Deck({
               </div>
             </div>
             {selectedExp && <TraceControls
-              benchmarkName={selectedVersion ? `${selectedExp.dataset_name} · ${datasetVersionLabel(selectedVersion)}` : selectedDatasetName ?? selectedExp.dataset_name}
+              benchmarkName={selectedVersion ? `${selectedDatasetName} · ${datasetVersionLabel(selectedVersion)}` : selectedDatasetName ?? selectedExp.dataset_name}
               runOptions={runOptions}
               agentOptions={agentOptions}
               selectedAgent={selectedAgent}
@@ -234,19 +243,31 @@ export function Deck({
               onRunChange={(id) => navigate(page, id)}
             />}
           </div>
-          {toast && <p className="console-alert" role="alert">{toast}</p>}
-          {!selectedExp && <p className="console-empty">{loading ? "正在加载实验…" : requestedId ? "找不到这场实验的结果。" : "暂无实验结果，可先运行一项评测。"}</p>}
-          {selectedExp && (page === "trace" ? (
-            <TracePanel records={records}
-              emptyMessage={!activeResult ? toast || "正在加载实验结果…" : undefined}
-              activeSample={activeSample} onActiveSampleChange={setActiveSample} />
-          ) : activeResult ? (
+          {toast && <p className="console-alert" role="alert">
+            {toast} <button className="console-link" onClick={() => setAttempt((n) => n + 1)}>重试</button>
+          </p>}
+          {!selectedExp && !loadFailed && <p className="console-empty">{loading ? "正在加载实验…" : requestedId ? "找不到这场实验。" : "暂无实验结果，可先运行一项评测。"}</p>}
+          {selectedExp && running && <p className="dashboard-note" role="status">
+            实验运行中 · 运行记录覆盖率 {coverage(selectedExp.result_summary.recorded, selectedExp.result_summary.planned)}
+          </p>}
+          {selectedExp && runsError && <p className="console-alert" role="alert">无法确认运行状态。{runsError}</p>}
+          {selectedExp && !running && !selectedRunCount && !loadFailed && !runsError && (
+            <p className="console-empty">该实验尚无运行记录。</p>
+          )}
+          {selectedExp && !toast && selectedRunCount > 0 && !activeResult && (
+            <p className="console-empty">正在加载实验结果…</p>
+          )}
+          {selectedExp && !toast && activeResult && page === "trace" && (
+            <TracePanel records={records} activeSample={activeSample} onActiveSampleChange={setActiveSample} />
+          )}
+          {selectedExp && !toast && page === "evaluation" && (activeResult || !selectedRunCount) && (
             <EvalPanel
+              summary={selectedExp.result_summary} repetitions={selectedExp.repetitions}
               benchmark={selectedBench} records={records} context={context} agent={selectedAgent}
               experimentDatasetName={selectedExp.dataset_name} datasetVersionId={selectedVersion}
               projectName={selectedExp.project_name} testedAgentModel={testedAgentModels.join("、")}
             />
-          ) : !toast && <p className="console-empty">正在加载实验结果…</p>)}
+          )}
         </>
       )}
 

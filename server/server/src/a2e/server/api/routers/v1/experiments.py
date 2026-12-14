@@ -1,4 +1,5 @@
 import json
+from collections.abc import Sequence
 from datetime import datetime
 from random import getrandbits
 from typing import Any, Optional
@@ -8,7 +9,7 @@ import pandas as pd
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import Field
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 from starlette.requests import Request
@@ -26,6 +27,7 @@ from a2e.server.api.routers.v1.datasets import DatasetExample
 from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.authorization import is_not_locked
 from a2e.server.bearer_auth import A2EUser
+from a2e.server.benchmark_outcomes import ExperimentStats, ResultSummary, experiment_stats
 from a2e.server.dml_event import ExperimentInsertEvent
 from a2e.server.experiments.utils import generate_experiment_project_name
 
@@ -67,10 +69,30 @@ class Experiment(V1RoutesBaseModel):
     created_at: datetime = Field(description="The creation timestamp of the experiment")
     updated_at: datetime = Field(description="The last update timestamp of the experiment")
     example_count: int = Field(description="Number of examples in the experiment")
-    successful_run_count: int = Field(description="Number of successful runs in the experiment")
+    result_summary: ResultSummary
+    successful_run_count: int = Field(description="Legacy count of runs without run-level errors")
     failed_run_count: int = Field(description="Number of failed runs in the experiment")
     missing_run_count: int = Field(
         description="Number of missing (not yet executed) runs in the experiment"
+    )
+
+
+def _experiment_response(exp: models.Experiment, stats: ExperimentStats) -> Experiment:
+    summary = stats.result
+    return Experiment(
+        id=str(GlobalID("Experiment", str(exp.id))),
+        dataset_id=str(GlobalID("Dataset", str(exp.dataset_id))),
+        dataset_version_id=str(GlobalID("DatasetVersion", str(exp.dataset_version_id))),
+        repetitions=exp.repetitions,
+        metadata=exp.metadata_,
+        project_name=exp.project_name,
+        created_at=exp.created_at,
+        updated_at=exp.updated_at,
+        example_count=summary.example_count,
+        successful_run_count=stats.legacy_successful,
+        failed_run_count=stats.legacy_failed,
+        missing_run_count=summary.planned - stats.legacy_successful - stats.legacy_failed,
+        result_summary=summary,
     )
 
 
@@ -244,41 +266,10 @@ async def create_experiment(
         )
         assert project_rowid is not None
 
-        experiment_globalid = GlobalID("Experiment", str(experiment.id))
-        if dataset_version_globalid_str is None:
-            dataset_version_globalid = GlobalID(
-                "DatasetVersion", str(experiment.dataset_version_id)
-            )
-
-        # Optimization: We just created this experiment, so we know there are 0 runs.
-        # No need to query ExperimentRun table - just count the examples.
-        example_count = await session.scalar(
-            select(func.count())
-            .select_from(models.ExperimentDatasetExample)
-            .where(models.ExperimentDatasetExample.experiment_id == experiment.id)
-        )
-
-        # No runs exist yet for a newly created experiment
-        successful_run_count = 0
-        failed_run_count = 0
-        missing_run_count = (example_count or 0) * experiment.repetitions
+        stats = (await experiment_stats(session, [experiment]))[experiment.id]
+        data = _experiment_response(experiment, stats)
     request.state.event_queue.put(ExperimentInsertEvent((experiment.id,)))
-    return CreateExperimentResponseBody(
-        data=Experiment(
-            id=str(experiment_globalid),
-            dataset_id=str(dataset_globalid),
-            dataset_version_id=str(dataset_version_globalid),
-            repetitions=experiment.repetitions,
-            metadata=experiment.metadata_,
-            project_name=experiment.project_name,
-            created_at=experiment.created_at,
-            updated_at=experiment.updated_at,
-            example_count=example_count or 0,
-            successful_run_count=successful_run_count or 0,
-            failed_run_count=failed_run_count or 0,
-            missing_run_count=missing_run_count,
-        )
-    )
+    return CreateExperimentResponseBody(data=data)
 
 
 class GetExperimentResponseBody(ResponseBody[Experiment]):
@@ -321,61 +312,8 @@ async def get_experiment(request: Request, experiment_id: str) -> GetExperimentR
                 status_code=404,
             )
 
-        dataset_globalid = GlobalID("Dataset", str(experiment.dataset_id))
-        dataset_version_globalid = GlobalID("DatasetVersion", str(experiment.dataset_version_id))
-
-        # Get counts efficiently: use CASE to count successful and failed in single table scan
-        run_counts_subq = (
-            select(
-                func.sum(case((models.ExperimentRun.error.is_(None), 1), else_=0)).label(
-                    "successful_run_count"
-                ),
-                func.sum(case((models.ExperimentRun.error.is_not(None), 1), else_=0)).label(
-                    "failed_run_count"
-                ),
-            )
-            .select_from(models.ExperimentRun)
-            .where(models.ExperimentRun.experiment_id == experiment_rowid)
-            .subquery()
-        )
-
-        counts_result = await session.execute(
-            select(
-                select(func.count())
-                .select_from(models.ExperimentDatasetExample)
-                .where(models.ExperimentDatasetExample.experiment_id == experiment_rowid)
-                .scalar_subquery()
-                .label("example_count"),
-                run_counts_subq.c.successful_run_count,
-                run_counts_subq.c.failed_run_count,
-            ).select_from(run_counts_subq)
-        )
-        counts = counts_result.one()
-        example_count = counts.example_count
-        successful_run_count = counts.successful_run_count
-        failed_run_count = counts.failed_run_count
-
-        # Calculate missing runs (no database query needed)
-        total_expected_runs = (example_count or 0) * experiment.repetitions
-        missing_run_count = (
-            total_expected_runs - (successful_run_count or 0) - (failed_run_count or 0)
-        )
-    return GetExperimentResponseBody(
-        data=Experiment(
-            id=str(experiment_globalid),
-            dataset_id=str(dataset_globalid),
-            dataset_version_id=str(dataset_version_globalid),
-            repetitions=experiment.repetitions,
-            metadata=experiment.metadata_,
-            project_name=experiment.project_name,
-            created_at=experiment.created_at,
-            updated_at=experiment.updated_at,
-            example_count=example_count or 0,
-            successful_run_count=successful_run_count or 0,
-            failed_run_count=failed_run_count or 0,
-            missing_run_count=missing_run_count,
-        )
-    )
+        stats = (await experiment_stats(session, [experiment]))[experiment.id]
+        return GetExperimentResponseBody(data=_experiment_response(experiment, stats))
 
 
 @router.delete(
@@ -661,60 +599,6 @@ async def list_experiments(
         if not experiments:
             return ListExperimentsResponseBody(data=[], next_cursor=None)
 
-        # Get example counts and successful run counts for all experiments in a single query
-        experiment_ids = [exp.id for exp in experiments]
-
-        # Create subqueries for counts
-        example_count_subq = (
-            select(
-                models.ExperimentDatasetExample.experiment_id, func.count().label("example_count")
-            )
-            .where(models.ExperimentDatasetExample.experiment_id.in_(experiment_ids))
-            .group_by(models.ExperimentDatasetExample.experiment_id)
-            .subquery()
-        )
-
-        # Optimize: Use CASE to count successful and failed in single table scan
-        run_counts_subq = (
-            select(
-                models.ExperimentRun.experiment_id,
-                func.sum(case((models.ExperimentRun.error.is_(None), 1), else_=0)).label(
-                    "successful_run_count"
-                ),
-                func.sum(case((models.ExperimentRun.error.is_not(None), 1), else_=0)).label(
-                    "failed_run_count"
-                ),
-            )
-            .where(models.ExperimentRun.experiment_id.in_(experiment_ids))
-            .group_by(models.ExperimentRun.experiment_id)
-            .subquery()
-        )
-
-        # Get all counts in one query using outer join
-        counts_result = await session.execute(
-            select(
-                func.coalesce(
-                    example_count_subq.c.experiment_id,
-                    run_counts_subq.c.experiment_id,
-                ).label("experiment_id"),
-                func.coalesce(example_count_subq.c.example_count, 0).label("example_count"),
-                func.coalesce(run_counts_subq.c.successful_run_count, 0).label(
-                    "successful_run_count"
-                ),
-                func.coalesce(run_counts_subq.c.failed_run_count, 0).label("failed_run_count"),
-            )
-            .select_from(example_count_subq)
-            .outerjoin(
-                run_counts_subq,
-                example_count_subq.c.experiment_id == run_counts_subq.c.experiment_id,
-            )
-        )
-
-        counts_by_experiment = {
-            row.experiment_id: (row.example_count, row.successful_run_count, row.failed_run_count)
-            for row in counts_result
-        }
-
         # Handle pagination: check if we have a next page
         next_cursor = None
         if len(experiments) == limit + 1:
@@ -722,42 +606,17 @@ async def list_experiments(
             next_cursor = str(GlobalID("Experiment", str(last_experiment.id)))
             experiments = experiments[:-1]  # Remove the extra overfetched experiment
 
-        data = []
-        for experiment in experiments:
-            counts = counts_by_experiment.get(experiment.id, (0, 0, 0))
-            example_count = counts[0]
-            successful_run_count = counts[1]
-            failed_run_count = counts[2]
+        stats = await experiment_stats(session, experiments)
+        data = [_experiment_response(exp, stats[exp.id]) for exp in experiments]
 
-            # Calculate missing runs (no database query needed)
-            total_expected_runs = example_count * experiment.repetitions
-            missing_run_count = total_expected_runs - successful_run_count - failed_run_count
-
-            data.append(
-                Experiment(
-                    id=str(GlobalID("Experiment", str(experiment.id))),
-                    dataset_id=str(GlobalID("Dataset", str(experiment.dataset_id))),
-                    dataset_version_id=str(
-                        GlobalID("DatasetVersion", str(experiment.dataset_version_id))
-                    ),
-                    repetitions=experiment.repetitions,
-                    metadata=experiment.metadata_,
-                    project_name=experiment.project_name,
-                    created_at=experiment.created_at,
-                    updated_at=experiment.updated_at,
-                    example_count=example_count,
-                    successful_run_count=successful_run_count,
-                    failed_run_count=failed_run_count,
-                    missing_run_count=missing_run_count,
-                )
-            )
-
-        return ListExperimentsResponseBody(data=data, next_cursor=next_cursor)
+    return ListExperimentsResponseBody(data=data, next_cursor=next_cursor)
 
 
 async def _get_experiment_runs_and_revisions(
     session: AsyncSession, experiment_rowid: int
-) -> tuple[models.Experiment, tuple[models.ExperimentRun], tuple[models.DatasetExampleRevision]]:
+) -> tuple[
+    models.Experiment, Sequence[tuple[models.ExperimentRun, models.DatasetExampleRevision, bool]]
+]:
     experiment = await session.get(models.Experiment, experiment_rowid)
     if not experiment:
         raise HTTPException(detail="Experiment not found", status_code=404)
@@ -776,10 +635,17 @@ async def _get_experiment_runs_and_revisions(
         .group_by(models.DatasetExampleRevision.dataset_example_id)
         .scalar_subquery()
     )
+    snapshot = select(models.ExperimentDatasetExample.dataset_example_id).where(
+        models.ExperimentDatasetExample.experiment_id == experiment_rowid
+    )
+    in_plan = and_(
+        models.ExperimentRun.dataset_example_id.in_(snapshot),
+        models.ExperimentRun.repetition_number.between(1, experiment.repetitions),
+    )
     runs_and_revisions = (
         (
             await session.execute(
-                select(models.ExperimentRun, models.DatasetExampleRevision)
+                select(models.ExperimentRun, models.DatasetExampleRevision, in_plan)
                 .join(
                     models.DatasetExample,
                     models.DatasetExample.id == models.ExperimentRun.dataset_example_id,
@@ -804,6 +670,7 @@ async def _get_experiment_runs_and_revisions(
             )
         )
         .unique()
+        .tuples()
         .all()
     )
     if not runs_and_revisions:
@@ -811,8 +678,7 @@ async def _get_experiment_runs_and_revisions(
             detail="Experiment has no runs",
             status_code=404,
         )
-    runs, revisions = zip(*runs_and_revisions)
-    return experiment, runs, revisions
+    return experiment, runs_and_revisions
 
 
 @router.get(
@@ -846,9 +712,7 @@ async def get_experiment_json(
         )
 
     async with request.app.state.db() as session:
-        experiment, runs, revisions = await _get_experiment_runs_and_revisions(
-            session, experiment_rowid
-        )
+        experiment, rows = await _get_experiment_runs_and_revisions(session, experiment_rowid)
         trace_projects = dict(
             (
                 await session.execute(
@@ -863,7 +727,7 @@ async def get_experiment_json(
             .all()
         )
         records = []
-        for run, revision in zip(runs, revisions):
+        for run, revision, in_plan in rows:
             annotations = []
             for annotation in run.annotations:
                 annotations.append(
@@ -883,6 +747,8 @@ async def get_experiment_json(
             record = {
                 "experiment_id": experiment_id,
                 "primary_metric": experiment.metadata_.get("primary_metric"),
+                "grading_version": experiment.metadata_.get("grading_version"),
+                "in_plan": in_plan,
                 "example_id": str(
                     GlobalID(models.DatasetExample.__name__, str(run.dataset_example_id))
                 ),
@@ -940,11 +806,9 @@ async def get_experiment_csv(
         )
 
     async with request.app.state.db() as session:
-        experiment, runs, revisions = await _get_experiment_runs_and_revisions(
-            session, experiment_rowid
-        )
+        experiment, rows = await _get_experiment_runs_and_revisions(session, experiment_rowid)
         records = []
-        for run, revision in zip(runs, revisions):
+        for run, revision, in_plan in rows:
             serialized_run_output = (
                 json.dumps(run.output["task_output"])
                 if isinstance(run.output["task_output"], dict)
@@ -953,6 +817,8 @@ async def get_experiment_csv(
             record = {
                 "experiment_id": experiment_id,
                 "primary_metric": experiment.metadata_.get("primary_metric"),
+                "grading_version": experiment.metadata_.get("grading_version"),
+                "in_plan": in_plan,
                 "example_id": str(GlobalID("DatasetExample", str(run.dataset_example_id))),
                 "repetition_number": run.repetition_number,
                 "input": json.dumps(revision.input),

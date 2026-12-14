@@ -313,6 +313,11 @@ def _select_metrics(
     *,
     force: bool,
 ) -> list[str]:
+    # The annotation key is (run_id, name). Even --force must preserve the primary grade.
+    primary = experiment["experiment_metadata"].get("primary_metric")
+    if primary in requested:
+        LOGGER.warning("skip extension %s reserved for primary grading", primary)
+        requested = [name for name in requested if name != primary]
     if force:
         return list(requested)
     task_run_ids = [str(run.get("id")) for run in experiment.get("task_runs", []) if run.get("id")]
@@ -767,7 +772,7 @@ def main() -> None:
 
     selected_metrics = _select_metrics(experiment, metric_names, force=args.force)
     if not selected_metrics:
-        LOGGER.info("No metrics selected; all requested annotations already exist.")
+        LOGGER.info("No extension metrics selected.")
         return
 
     if _metrics_require_spans(selected_metrics):

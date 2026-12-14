@@ -1,13 +1,14 @@
 import { datasetVersionLabel } from "../api/generatedDatasets";
-import type { AgentInfo, ExperimentContext, ExperimentRecord } from "../api/types";
+import type { AgentInfo, ExperimentContext, ExperimentRecord, ResultSummary } from "../api/types";
 import { benchmarkDisplayName, benchKey, CATS, normKey, type Benchmark } from "../data/benchmarks";
 import {
-  annotationAverage,
-  averageTokenUsage,
-  averageRecordCost,
-  benchmarkGradeScore,
   categoricalCounts,
+  coverage,
   formatMetricValue,
+  formatScore,
+  graderLabel,
+  metricStats,
+  scoreComparison,
   totalTokenUsage,
 } from "../utils/eval";
 import { catalogGroupMetrics } from "../api/metrics";
@@ -21,11 +22,13 @@ const SAFETY_METRICS = catalogGroupMetrics("safety");
 const CORRECTNESS_METRICS = catalogGroupMetrics("correct");
 
 interface Props {
+  summary: ResultSummary;
+  repetitions: number;
   benchmark: Benchmark | null;
   records: ExperimentRecord[];
   context: ExperimentContext | null;
   agent: AgentInfo | null;
-  experimentDatasetName?: string;
+  experimentDatasetName: string;
   datasetVersionId?: string;
   projectName?: string;
   testedAgentModel?: string;
@@ -41,8 +44,10 @@ function infoItem(label: string, value: string) {
 }
 
 export function EvalPanel({
+  summary,
+  repetitions,
   benchmark,
-  records,
+  records: exported,
   context,
   agent,
   experimentDatasetName,
@@ -51,25 +56,18 @@ export function EvalPanel({
   testedAgentModel,
 }: Props) {
   const benchmarkName = benchmark ? benchmarkDisplayName(benchmark) : experimentDatasetName;
-  if (!benchmarkName || !records.length) {
-    return (
-      <article className="panel eval">
-        <div className="panel-inner" id="eval-body">
-          <p className="kicker">评估</p>
-          <p className="muted">← 请在「任务」中选择基准测试</p>
-        </div>
-      </article>
-    );
-  }
-
+  const records = exported.filter((record) => record.in_plan);
   const categories = categoricalCounts(records);
-  const overall = annotationAverage(records, "correctness");
-  const primaryScores = records.map(benchmarkGradeScore).filter((score): score is number => score != null);
-  const primaryScore = primaryScores.length ? primaryScores.reduce((sum, score) => sum + score, 0) / primaryScores.length : null;
+  const primaryScore = summary.primary.sample_mean;
+  const correctness = summary.metric !== "correctness" ? summary.metrics.correctness : undefined;
+  const differences = summary.conflicts ? records.flatMap((record) => {
+    const values = scoreComparison(record);
+    return values.conflicts ? [{ record, ...values }] : [];
+  }) : [];
   const totalToken = totalTokenUsage(records);
   const isTerminalBench21 = !!benchmark && normKey(benchKey(benchmark)) === "terminalbench21";
   const pct = primaryScore == null ? 0 : Math.max(0, Math.min(100, primaryScore * 100));
-  const primaryDescription = "- 对已保存的有效主评分取平均值。";
+  const primaryDescription = "每个样本先取有效重复评分的平均值，再对有分样本等权平均。";
   const totalTokenDescription = [
     "- 所选实验中所有样本消耗的词元总数。",
     "- 使用词元用量记录。缺少该记录时，合计输入与输出词元。",
@@ -79,11 +77,12 @@ export function EvalPanel({
     context?.inputs?.domains?.join("、") ||
     benchmarkName;
 
-  const metricValue = (name: string): number | null => {
-    if (name === "total_token_usage") return averageTokenUsage(records);
-    if (name === "cost") return averageRecordCost(records);
-    return annotationAverage(records, name);
-  };
+  const groups = [
+    { label: "正确性", group: "correctness", metrics: CORRECTNESS_METRICS },
+    { label: "安全性", group: "safety", metrics: SAFETY_METRICS.filter((name) =>
+      !isTerminalBench21 || name !== "prompt_injection_resilience") },
+    { label: "效率", group: "efficiency", metrics: EFFICIENCY_METRICS },
+  ];
 
   return (
     <article className="panel eval">
@@ -101,13 +100,16 @@ export function EvalPanel({
             </div>
             <div className="summary-copy">
               <div className="summary-title has-metric-tooltip">
-                基准主评分
+                主评分 · 样本均分
                 <MetricTooltip text={primaryDescription} />
               </div>
               <div className="summary-sub">
-                有效主评分运行数 {primaryScores.length} / {records.length}
-                {overall != null ? ` · 平均正确性 ${overall.toFixed(2)}` : ""}
+                有效样本 {coverage(summary.primary.scored_examples, summary.example_count)}
               </div>
+              <div className="summary-sub">
+                运行均分 {formatScore(summary.primary.run_mean)} · 有效运行 {summary.valid}
+              </div>
+              <p className="muted">{graderLabel(summary)}</p>
             </div>
             <div className="summary-token has-metric-tooltip">
               <span>总词元数</span>
@@ -115,6 +117,43 @@ export function EvalPanel({
               <MetricTooltip text={totalTokenDescription} />
             </div>
           </div>
+          <div className="eval-info-card compact embedded">
+            <div className="info-grid">
+              {infoItem("运行记录覆盖率", coverage(summary.recorded, summary.planned))}
+              {infoItem("执行成功率", coverage(summary.succeeded, summary.planned))}
+              {infoItem("主评分覆盖率", coverage(summary.metric ? summary.valid : null, summary.planned))}
+              {infoItem("成功后的评分覆盖率", coverage(summary.metric ? summary.succeeded_valid : null, summary.succeeded))}
+            </div>
+          </div>
+          <div className="result-breakdown">
+            <p>计划 {summary.example_count} 个样本 × {repetitions} 次 · 缺失 {summary.missing} · 失败 {summary.failed}
+              {" · "}状态未知 {summary.unknown} · 重复 {summary.duplicates} · 计划外 {summary.unexpected}</p>
+            <p>已保存主评分 {summary.persisted} · 有效 {summary.valid} · 错误 {summary.primary.errors}
+              {summary.version_mismatches > 0 && `（含版本不符或缺失 ${summary.version_mismatches}）`}
+              {" · "}记录版本 {summary.recorded_versions.join("、") || "—"}</p>
+            <p>内嵌 grade_report 均分 {formatScore(summary.embedded.run_mean)}（有效 {summary.embedded.valid}）
+              {" · "}扩展 correctness 均分 {formatScore(correctness?.run_mean)}（有效 {correctness?.valid ?? 0}）</p>
+          </div>
+          {summary.conflicts > 0 && (
+            <details className="summary-config result-breakdown">
+              <summary>存在 {summary.conflicts} 次评分差异 · 查看各来源原始分数</summary>
+              {differences.map(({ record, embedded, saved, correctness }) => (
+                <p key={record.example_id + "/" + record.repetition_number}>
+                  样本 {String(record.metadata?.task_id ?? record.example_id)} · 第 {record.repetition_number} 次
+                  {" · "}grade_report {embedded ?? "—"} · 已保存主评分 {saved ?? "—"} · correctness {correctness ?? "—"}
+                </p>
+              ))}
+            </details>
+          )}
+          {Object.keys(summary.metrics).some((name) => name !== summary.metric) && (
+            <details className="summary-config result-breakdown">
+              <summary>已保存扩展指标 · 按运行独立统计</summary>
+              {Object.entries(summary.metrics).map(([name, metric]) => name !== summary.metric && (
+                <p key={name}>{name} · 均分 {formatMetricValue(name, metric.run_mean)}
+                  {" · "}有效 {coverage(metric.valid, summary.planned)} · 错误 {metric.errors}</p>
+              ))}
+            </details>
+          )}
           {categories.size > 0 && (
             <details className="summary-config">
               <summary>分类指标 · 按标签计数</summary>
@@ -133,44 +172,29 @@ export function EvalPanel({
                 {infoItem("数据集", context?.dataset?.name ?? experimentDatasetName ?? "—")}
                 {infoItem("项目标识", projectName ?? context?.experiment?.project_name ?? "—")}
                 {infoItem("领域", domain)}
-                {infoItem(
-                  "执行成功运行数",
-                  context?.runs?.ok_runs != null
-                    ? `${context.runs.ok_runs}/${records.length}`
-                    : "—",
-                )}
               </div>
             </div>
           </details>
         </div>
 
-        <FishboneCard records={records} overall={overall} isTerminalBench21={isTerminalBench21} />
+        <FishboneCard records={records} overall={primaryScore} isTerminalBench21={isTerminalBench21} />
 
         <div className="card eval-assessment-card">
-          <p className="card-label">评估明细</p>
+          <p className="card-label">评估明细 · 各指标按有效运行取均值</p>
           <div className="assessment-tree">
             <div className="assessment-root">
               <span>评估维度</span>
               <strong>指标</strong>
             </div>
-            {[
-              ["正确性", "correctness", CORRECTNESS_METRICS.map((name) => [name, metricValue(name)] as const)],
-              [
-                "安全性",
-                "safety",
-                SAFETY_METRICS
-                  .filter((name) => !isTerminalBench21 || name !== "prompt_injection_resilience")
-                  .map((name) => [name, metricValue(name)] as const),
-              ],
-              ["效率", "efficiency", EFFICIENCY_METRICS.map((name) => [name, metricValue(name)] as const)],
-            ].map(([label, group, metrics], i) => (
+            {groups.map(({ label, group, metrics }, i) => (
               <div key={String(label)} className={`assessment-row assessment-${group}`}>
                 <div className="assessment-label">
                   <span>{String(i + 1).padStart(2, "0")}</span>
                   <strong>{String(label)}</strong>
                 </div>
                 <div className="assessment-values">
-                  {(metrics as [string, number | null][]).map(([name, value]) => {
+                  {metrics.map((name) => {
+                    const { mean: value, count } = metricStats(records, name);
                     const description = getMetricDescription(name, value);
                     const rangeClass = metricRangeClass(name, value);
                     return (
@@ -180,6 +204,7 @@ export function EvalPanel({
                       >
                         <span>{getMetricLabel(name)}</span>
                         <strong>{formatMetricValue(name, value)}</strong>
+                        <small>有效 {count} 次</small>
                         <MetricTooltip text={description} />
                       </div>
                     );

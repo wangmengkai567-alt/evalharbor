@@ -23,6 +23,7 @@ _AGENT_SECONDS = 120
 _JUDGE_SECONDS = 60
 _CLEANUP_SECONDS = 30
 GRADE_VERSION = "2"
+PRIMARY_METRIC = "generated_correctness"
 
 
 async def _grade(
@@ -230,12 +231,12 @@ async def _run(args: argparse.Namespace) -> None:
         experiment = await client.experiments.run_experiment(
             dataset=dataset,
             task=run_case,
-            evaluators={"correctness": _correctness},
+            evaluators={PRIMARY_METRIC: _correctness},
             experiment_name=experiment_name,
             experiment_metadata=redact_credentials({
                 "dataset_source": "generated",
                 "grading_version": GRADE_VERSION,
-                "primary_metric": "correctness",
+                "primary_metric": PRIMARY_METRIC,
                 "generator_model": dataset.metadata.get("generator_model"),
                 "experiment_label": experiment_name,
                 "agent": args.adapter_label or project_name,

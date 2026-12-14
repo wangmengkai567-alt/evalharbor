@@ -404,10 +404,15 @@ async def _execute_job(
         worker = asyncio.create_task(_run_with_slot(db, job_id, command, slots, path))
         try:
             # Renew pending jobs too. Only actual execution consumes the batch budget.
+            experiment_id = None
             while not worker.done():
                 done, _ = await asyncio.wait([worker], timeout=_HEARTBEAT_SECONDS)
+                if not done and experiment_id is None and path.is_file():
+                    # record_creation publishes the identity before the first run is saved.
+                    experiment_id = _read_result(path, command)["experiment_id"]
                 if not done and not await _update_active(
-                    db, job_id, lease_expires_at=time() + _LEASE_SECONDS
+                    db, job_id, lease_expires_at=time() + _LEASE_SECONDS,
+                    experiment_id=experiment_id,
                 ):
                     return
             worker.result()

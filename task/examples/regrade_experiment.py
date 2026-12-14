@@ -54,6 +54,9 @@ async def regrade(experiment_id: str, base_url: str | None) -> None:
         spec = grader_for_dataset(config["dataset"])
         if metric != spec.id:
             raise ValueError("实验主评分与当前基准不匹配。")
+        version = config.get("grading_version")
+        if version is not None and version != spec.version:
+            raise ValueError("请使用实验原有版本的主评分器。")
         evaluator = platform_evaluator(spec)
     await experiments.resume_evaluation(
         experiment_id=experiment_id,

@@ -175,7 +175,7 @@ export default function App() {
       <div className="console-workspace" hidden={!workspacePage}>
         <Deck page={workspacePage} navigate={navigate} requestedId={route.targetId} benchmarkIntent={benchmarkIntent}
           experiments={data?.experiments ?? []} datasets={data?.datasets ?? []} availableExperiments={availableExperiments} benchmarkExperiments={benchmarkExperiments}
-          benchmarks={benchmarks} runState={runState} loading={!data && !error} onRefreshExperiments={refreshExperiments} />
+          benchmarks={benchmarks} runState={runState} loading={!data && !error} loadFailed={Boolean(error)} onRefreshExperiments={refreshExperiments} />
       </div>
     </ConsoleShell>
   );

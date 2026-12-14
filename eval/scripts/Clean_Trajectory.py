@@ -687,10 +687,9 @@ def main() -> None:
     project_name = args.project_name or header.get("project_name")
     experiment = get_experiment(experiment_id=args.experiment_id, client=client)
 
-    if not args.force:
-        metric_names = base._select_metrics(experiment, metric_names, force=False)
+    metric_names = base._select_metrics(experiment, metric_names, force=args.force)
     if not metric_names:
-        LOGGER.info("No metrics selected; requested annotations already exist.")
+        LOGGER.info("No extension metrics selected.")
         return
 
     spans_by_run_id = base._fetch_spans_by_run_id(

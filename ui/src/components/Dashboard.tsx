@@ -1,11 +1,11 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { getExperimentJson, type WorkspaceData } from "../api/experiments";
+import type { WorkspaceData } from "../api/experiments";
 import { datasetVersionLabel } from "../api/generatedDatasets";
 import type { ExperimentSummary } from "../api/types";
-import { benchKey, benchmarkDisplayName, type Benchmark } from "../data/benchmarks";
+import { benchmarkDisplayName, type Benchmark } from "../data/benchmarks";
 import type { ConsolePage, Navigate } from "../navigation";
 import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
-import { benchmarkGradeScore, experimentRunCount } from "../utils/eval";
+import { coverage, formatScore, graderLabel, resultDescription } from "../utils/eval";
 import { ConsoleIcon, type ConsoleIconName } from "./ConsoleIcon";
 import { HeroApparatus } from "./motion/HeroApparatus";
 import { NumberTicker } from "./motion/NumberTicker";
@@ -84,7 +84,7 @@ const WORKFLOW: { page: ConsolePage; title: string; detail: string; icon: Consol
 function ScoreTrend({ scores }: { scores: ScoredExperiment[] }) {
   const points = scores.flatMap(({ experiment, score }) => {
     const time = Date.parse(experiment.created_at ?? "");
-    return Number.isFinite(time) ? [{ id: experiment.id, time, score }] : [];
+    return Number.isFinite(time) ? [{ id: experiment.id, time, score, detail: resultDescription(experiment) }] : [];
   }).sort((a, b) => a.time - b.time);
   if (!points.length) return <p className="console-empty">暂无带时间的评分记录。</p>;
 
@@ -92,8 +92,8 @@ function ScoreTrend({ scores }: { scores: ScoredExperiment[] }) {
   const last = points[points.length - 1].time;
   const low = Math.min(0, ...points.map(({ score }) => score));
   const high = Math.max(1, ...points.map(({ score }) => score));
-  const plot = points.map(({ id, time, score }) => ({
-    id, score, time,
+  const plot = points.map(({ id, time, score, detail }) => ({
+    id, score, time, detail,
     x: first === last ? 160 : 10 + (time - first) / (last - first) * 300,
     y: 88 - (score - low) / (high - low) * 76,
   }));
@@ -104,7 +104,7 @@ function ScoreTrend({ scores }: { scores: ScoredExperiment[] }) {
       <div className="dashboard-trend-scale" aria-hidden="true">
         <span>{high.toFixed(2)}</span><span>{((high + low) / 2).toFixed(2)}</span><span>{low.toFixed(2)}</span>
       </div>
-      <svg viewBox="0 0 320 100" preserveAspectRatio="none" role="img" aria-label={plot.map(({ time, score }) => `${dateLabel.format(time)} 得分 ${score.toFixed(3)}`).join("，")}>
+      <svg viewBox="0 0 320 100" preserveAspectRatio="none" role="img" aria-label={plot.map(({ time, detail }) => `${dateLabel.format(time)} ${detail}`).join("，")}>
         <defs>
           <linearGradient id="dashboard-score-fill" x2="0" y2="1">
             <stop offset="0%" stopColor="#5b57d1" stopOpacity=".18" />
@@ -126,7 +126,7 @@ function ScoreTrend({ scores }: { scores: ScoredExperiment[] }) {
             vectorEffect="non-scaling-stroke"
           />
         </>}
-        {plot.map(({ id, x, y, score, time }, index) => (
+        {plot.map(({ id, x, y, score, time, detail }, index) => (
           <circle
             className="trend-point"
             key={id}
@@ -138,7 +138,7 @@ function ScoreTrend({ scores }: { scores: ScoredExperiment[] }) {
             strokeWidth="1.5"
             style={{ animationDelay: `${140 + index * 55}ms` }}
           >
-            <title>{dateLabel.format(time)} · {score.toFixed(3)}</title>
+            <title>{dateLabel.format(time)} · {score.toFixed(3)}{"\n"}{detail}</title>
           </circle>
         ))}
       </svg>
@@ -148,44 +148,15 @@ function ScoreTrend({ scores }: { scores: ScoredExperiment[] }) {
 }
 
 export function Dashboard({ data, experiments, benchmarks, runnableCount, navigate }: Props) {
-  const [grades, setGrades] = useState<{ id: string; score: number }[]>([]);
-  const [scoresLoading, setScoresLoading] = useState(false);
-  const [scoreError, setScoreError] = useState(false);
   const [selectedCohort, setSelectedCohort] = useState("");
   const [ringReady, setRingReady] = useState(false);
   useEffect(() => {
     const frame = requestAnimationFrame(() => setRingReady(true));
     return () => cancelAnimationFrame(frame);
   }, []);
-  const recentIds = JSON.stringify(
-    experiments.slice(0, 12).map((experiment) => [experiment.id, experiment.successful_run_count, experiment.failed_run_count]),
-  );
-
-  useEffect(() => {
-    const recent = JSON.parse(recentIds) as [string, number | null, number | null][];
-    const controller = new AbortController();
-    setScoresLoading(recent.length > 0);
-    setScoreError(false);
-    void Promise.allSettled(recent.map(async ([id]) => {
-      const records = await getExperimentJson(id, controller.signal);
-      const grades = records.map(benchmarkGradeScore).filter((score) => score !== null);
-      return { id, score: grades.length ? grades.reduce((a, b) => a + b, 0) / grades.length : null };
-    })).then((results) => {
-      if (controller.signal.aborted) return;
-      setGrades(results.flatMap((result) =>
-        result.status === "fulfilled" && result.value.score !== null
-          ? [{ id: result.value.id, score: result.value.score }]
-          : [],
-      ));
-      setScoreError(results.some((result) => result.status === "rejected"));
-      setScoresLoading(false);
-    });
-    return () => controller.abort();
-  }, [recentIds]);
-
-  const scores: ScoredExperiment[] = grades.flatMap(({ id, score }) => {
-    const experiment = experiments.find((item) => item.id === id);
-    return experiment ? [{ experiment, score }] : [];
+  const scores: ScoredExperiment[] = experiments.slice(0, 12).flatMap((experiment) => {
+    const score = experiment.result_summary.primary.sample_mean;
+    return score == null ? [] : [{ experiment, score }];
   });
   const benchmarkFor = (id: string) => benchmarks.find(({ experimentIds }) => experimentIds?.includes(id));
   const experimentTitle = (experiment: ExperimentSummary) => {
@@ -193,23 +164,34 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
     return benchmark ? benchmarkDisplayName(benchmark) : experiment.dataset_name;
   };
   const cohort = (experiment: ExperimentSummary) => {
-    const benchmark = benchmarkFor(experiment.id);
-    return benchmark ? benchKey(benchmark) : `${experiment.dataset_id}/${experiment.dataset_version_id ?? ""}`;
+    const s = experiment.result_summary;
+    const version = s.grading_version ?? (s.recorded_versions.length === 1 && s.recorded_versions[0]);
+    if (!experiment.dataset_version_id || !version) return experiment.id;
+    return JSON.stringify([experiment.dataset_id, experiment.dataset_version_id, s.snapshot,
+      experiment.repetitions, s.metric, version, experiment.metadata?.judge_model]);
   };
   const cohorts = new Map<string, string>();
   for (const { experiment } of scores) {
-    const version = experiment.metadata?.dataset_source === "generated" && experiment.dataset_version_id;
-    cohorts.set(cohort(experiment), version ? `${experimentTitle(experiment)} · ${datasetVersionLabel(version)}` : experimentTitle(experiment));
+    const key = cohort(experiment);
+    if (cohorts.has(key)) continue;
+    const version = experiment.dataset_version_id;
+    const s = experiment.result_summary;
+    cohorts.set(key, [
+      experimentTitle(experiment), version ? datasetVersionLabel(version) : "数据版本未知",
+      `${s.example_count} 样本 × ${experiment.repetitions} 次`, graderLabel(s),
+      experiment.metadata?.judge_model, `组内最新 ${runLabel(experiment)}`,
+    ].filter(Boolean).join(" · "));
   }
   const activeCohort = cohorts.has(selectedCohort) ? selectedCohort : cohorts.keys().next().value;
   const scopedScores = scores.filter(({ experiment }) => cohort(experiment) === activeCohort);
   const average = scopedScores.length ? scopedScores.reduce((sum, { score }) => sum + score, 0) / scopedScores.length : null;
-  const sampleCount = scopedScores.reduce((sum, { experiment }) => sum + experimentRunCount(experiment), 0);
-  const ranking = new Map<string, { label: string; score: number; id: string }>();
+  const covered = scopedScores.reduce((sum, { experiment }) => sum + experiment.result_summary.valid, 0);
+  const planned = scopedScores.reduce((sum, { experiment }) => sum + experiment.result_summary.planned, 0);
+  const ranking = new Map<string, ScoredExperiment & { label: string }>();
   for (const { experiment, score } of scopedScores) {
     const agent = dbAgentFromExperiment(experiment);
     if (agent && !ranking.has(agent.id)) {
-      ranking.set(agent.id, { label: agentDisplayName(agent.label), score, id: experiment.id });
+      ranking.set(agent.id, { label: agentDisplayName(agent.label), score, experiment });
     }
   }
   const ranked = [...ranking.values()].sort((a, b) => b.score - a.score);
@@ -234,7 +216,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
     { label: "测试集", value: data ? datasetCount : "—", detail: `${generatedCount} 个为生成测试集`, icon: "tasks", page: "datasets" },
     { label: "已评测框架", value: data ? frameworkCount : "—", detail: "按实验记录统计", icon: "agent", page: "evaluation" },
   ];
-  const scoreMessage = !data || scoresLoading ? "正在加载评分…" : scoreError ? "暂时无法读取评分。" : "暂无评分记录。";
+  const scoreMessage = data ? "最近 12 场有运行记录的实验中暂无有效主评分。" : "正在加载评分…";
 
   return (
     <main className="dashboard" aria-label="首页">
@@ -274,12 +256,13 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
           {average === null ? <p className="console-empty">{scoreMessage}</p> : (
             <>
               <dl className="dashboard-score-summary">
-                <div><ConsoleIcon name="target" /><dt>平均主评分</dt><dd>{average.toFixed(2)}</dd></div>
+                <div><ConsoleIcon name="target" /><dt>实验等权均分</dt><dd>{average.toFixed(2)}</dd></div>
                 <div><ConsoleIcon name="tasks" /><dt>有评分的实验</dt><dd>{scopedScores.length}</dd></div>
-                <div><ConsoleIcon name="experiments" /><dt>执行样本</dt><dd>{sampleCount}</dd></div>
+                <div><ConsoleIcon name="experiments" /><dt>主评分覆盖</dt><dd>{covered}/{planned}</dd></div>
               </dl>
               <ScoreTrend scores={scopedScores} />
-              {scoreError && <p className="dashboard-note">部分评分读取失败。</p>}
+              <p className="dashboard-note">{activeCohort && cohorts.get(activeCohort)}</p>
+              <p className="dashboard-note">最近 12 场有记录的实验中，仅比较相同数据版本、样本、重复次数和评分配置的样本均分。覆盖范围可能不同。</p>
             </>
           )}
         </section>
@@ -289,34 +272,40 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
             <button type="button" className="console-link" onClick={() => navigate("experiments")}>查看全部 <ConsoleIcon name="arrow" size={15} /></button>
           </div>
           <ul className="dashboard-recent">
-            {experiments.slice(0, 3).map((experiment) => {
+            {data?.experiments.slice(0, 3).map((experiment) => {
               const agent = dbAgentFromExperiment(experiment);
-              const score = scores.find((item) => item.experiment.id === experiment.id)?.score;
-              const hasFailedSamples = (experiment.failed_run_count ?? 0) > 0;
+              const s = experiment.result_summary;
+              const version = experiment.dataset_version_id;
               return (
                 <li key={experiment.id}>
-                  <button type="button" onClick={() => navigate("evaluation", experiment.id)}>
+                  <button type="button" title={resultDescription(experiment)} onClick={() => navigate("evaluation", experiment.id)}>
                     <span className="dashboard-icon dashboard-icon--experiments"><ConsoleIcon name="experiments" size={19} /></span>
-                    <span><strong title={experimentTitle(experiment)}>{experimentTitle(experiment)}</strong><small title={`${agent ? agentDisplayName(agent.label) + " · " : ""}${runLabel(experiment)}`}>{agent ? agentDisplayName(agent.label) + " · " : ""}{runLabel(experiment)}</small></span>
-                    <span className="dashboard-result-status" data-failed={hasFailedSamples}>{hasFailedSamples ? "有失败样本" : "已有结果"}</span>
-                    <b>{score === undefined ? "—" : score.toFixed(2)}</b>
+                    <span>
+                      <strong>{experimentTitle(experiment)} {version && datasetVersionLabel(version)}</strong>
+                      <small>{agent && agentDisplayName(agent.label) + " · "}{runLabel(experiment)}</small>
+                    </span>
+                    <span className="dashboard-result-status" data-failed={s.failed > 0 || s.valid < s.planned}>
+                      主评分 {coverage(s.metric ? s.valid : null, s.planned)}
+                      <small>成功 {coverage(s.succeeded, s.planned)}</small>
+                    </span>
+                    <b>{formatScore(s.primary.sample_mean)}<small>样本均分</small></b>
                   </button>
                 </li>
               );
             })}
           </ul>
-          {!experiments.length && <p className="console-empty">{data ? "暂无已产出结果的实验。" : "正在加载实验…"}</p>}
+          {!data?.experiments.length && <p className="console-empty">{data ? "暂无实验。" : "正在加载实验…"}</p>}
         </section>
         <section className="dashboard-card dashboard-module">
           <div className="dashboard-module-heading"><h2>框架表现</h2></div>
-          {activeCohort && <p className="dashboard-module-caption">{cohorts.get(activeCohort)} · 各框架最近得分</p>}
+          {activeCohort && <p className="dashboard-module-caption">{cohorts.get(activeCohort)} · 最近 12 场有运行记录的实验中，同组各框架最新有效样本均分与主评分覆盖率</p>}
           <ol className="dashboard-ranking">
-            {ranked.map(({ id, label, score }, index) => (
-              <li key={id}>
-                <button type="button" onClick={() => navigate("evaluation", id)}>
+            {ranked.map(({ experiment, label, score }, index) => (
+              <li key={experiment.id}>
+                <button type="button" title={resultDescription(experiment)} onClick={() => navigate("evaluation", experiment.id)}>
                   <span className="dashboard-rank">{index + 1}</span>
                   <span><strong title={label}>{label}</strong><span className="dashboard-ranking-track"><i style={{ width: `${Math.max(0, score) / Math.max(1, ranked[0].score) * 100}%` }} /></span></span>
-                  <b>{score.toFixed(2)}</b>
+                  <b>{score.toFixed(2)}<small>{coverage(experiment.result_summary.valid, experiment.result_summary.planned)}</small></b>
                 </button>
               </li>
             ))}

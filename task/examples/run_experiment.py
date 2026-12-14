@@ -578,6 +578,7 @@ def main() -> int:
             "run_id": identity.run_id,
             "dataset": args.dataset,
             "primary_metric": grader_spec.id,
+            "grading_version": grader_spec.version,
             "sampling_strategy": selection.strategy,
             "sample_seed": selection.seed,
             "requested_n": selection.requested_n,

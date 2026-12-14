@@ -8,7 +8,45 @@ declare global {
   }
 }
 
+export interface ScoreSummary {
+  valid: number;
+  errors: number;
+  scored_examples: number;
+  run_mean: number | null;
+  sample_mean: number | null;
+}
+
+export interface ResultSummary {
+  metric: string | null;
+  grading_version: string | null;
+  example_count: number;
+  planned: number;
+  snapshot: string;
+  recorded: number;
+  missing: number;
+  duplicates: number;
+  unexpected: number;
+  succeeded: number;
+  failed: number;
+  unknown: number;
+  calculated: number;
+  persisted: number;
+  valid: number;
+  succeeded_valid: number;
+  conflicts: number;
+  version_mismatches: number;
+  recorded_versions: string[];
+  primary: ScoreSummary;
+  embedded: ScoreSummary;
+  metrics: Record<string, ScoreSummary>;
+  revision: string;
+}
+
 export interface ExperimentSummary {
+  repetitions: number;
+  missing_run_count: number;
+  updated_at: string;
+  result_summary: ResultSummary;
   id: string;
   dataset_id: string;
   dataset_version_id?: string;
@@ -28,12 +66,15 @@ export interface Annotation {
   score?: number | null;
   explanation?: string;
   error?: string | null;
-  metadata?: { grader_error?: string | null; invalid_score?: string; passed?: boolean | null };
+  end_time?: string;
+  metadata?: { version?: string | null; grader_error?: string | null; invalid_score?: string; passed?: boolean | null };
 }
 
 export interface ExperimentRecord {
   experiment_id: string;
   primary_metric: string | null;
+  grading_version: string | null;
+  in_plan: boolean;
   example_id: string;
   repetition_number: number;
   input?: Record<string, unknown>;

@@ -4,7 +4,7 @@ import { catalogMetricGroups } from "../api/metrics";
 import type { ExperimentRecord } from "../api/types";
 import { SpanTree } from "./SpanTree";
 import { pretty } from "../utils/format";
-import { annotationScore, benchmarkGradeScore, evaluationState, fmtMs, formatMetricValue, recordCost, recordTokenUsage } from "../utils/eval";
+import { annotationScore, evaluationState, fmtMs, formatMetricValue, recordCost, recordTokenUsage, scoreComparison } from "../utils/eval";
 import { getMetricDescription, getMetricLabel, metricRangeClass } from "../utils/metricDescriptions";
 import { MetricTooltip } from "./MetricTooltip";
 
@@ -98,7 +98,7 @@ function SampleCard({
       ].filter(Boolean).join("\n")
     : null;
   const primary = rec.annotations?.find((a) => a.name === rec.primary_metric);
-  const mainScore = benchmarkGradeScore(rec);
+  const { embedded, saved: mainScore, correctness, conflicts } = scoreComparison(rec);
   const traceId = rec.trace_id;
   const projectName = rec.trace_project_name;
   const turnValue = scoreForMetric(rec, "turn_count") ?? numericValue(out.turns);
@@ -206,6 +206,17 @@ function SampleCard({
                 <MetricTooltip text={getMetricDescription("tool_call_count", toolCallCount)} />
               </div>
             </div>
+            {!rec.in_plan && <p className="muted">计划外运行 · 不参与实验摘要统计</p>}
+            {rec.primary_metric && (
+              <p className="muted">
+                主评分器 {rec.primary_metric} · 版本 {rec.grading_version ?? primary?.metadata?.version ?? "未知"}
+                {primary && rec.grading_version && String(primary.metadata?.version) !== String(rec.grading_version)
+                  && ` · 保存版本 ${primary.metadata?.version ?? "未知"}，未计入主评分`}
+              </p>
+            )}
+            {conflicts && (
+              <p className="muted">评分差异 · grade_report {embedded ?? "—"} · 已保存主评分 {mainScore ?? "—"} · correctness {correctness ?? "—"}</p>
+            )}
             {rec.primary_metric && !primary && grade != null && (
               <p className="muted">主评分尚未确认写入，原始判分报告已保留。</p>
             )}

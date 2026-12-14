@@ -212,6 +212,7 @@ def main() -> int:
             "run_id": identity.run_id,
             "dataset": "tau-bench",
             "primary_metric": grader.id,
+            "grading_version": grader.version,
             "sampling_strategy": selection.strategy,
             "sample_seed": selection.seed,
             "requested_n": selection.requested_n,

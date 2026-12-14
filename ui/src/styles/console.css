@@ -771,6 +771,9 @@
   border-radius: 8px;
 }
 .dashboard-recent .dashboard-icon svg { width: 55%; height: 55%; }
+.dashboard-ranking b small { display: block; font-weight: var(--fw-medium); }
+.dashboard-ranking b { text-align: right; }
+.dashboard-module-caption, .dashboard-note, .dashboard-score-summary dd { overflow-wrap: anywhere; }
 .dashboard-ranking { margin-top: 6px !important; }
 .dashboard-rank {
   display: grid;
@@ -1070,7 +1073,29 @@
 /* the experiment table has one column fewer (no difficulty / category split) */
 .catalog-table--runs .catalog-head,
 .catalog-table--runs .catalog-items li {
-  grid-template-columns: auto minmax(0, 2.1fr) minmax(120px, 0.9fr) minmax(104px, 0.6fr) minmax(60px, 0.35fr) minmax(60px, 0.35fr) 196px;
+  grid-template-columns: auto minmax(0, 1.6fr) minmax(0, 1fr) minmax(118px, 1fr) minmax(118px, 1fr) 82px 196px;
+}
+.catalog-table--runs .catalog-num {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.catalog-num small, .assessment-metric small, .submetric-main small {
+  display: block;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.eval-summary-main .summary-copy {
+  flex: 1 1 250px;
+  overflow-wrap: anywhere;
+}
+.result-breakdown {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.result-breakdown p { margin: 6px 0; }
+.result-breakdown summary {
+  font-size: var(--fs-sm);
 }
 
 .catalog-cell {
@@ -1318,6 +1343,7 @@
     row-gap: 6px;
   }
   .catalog-cell { grid-column: 2; }
+  .catalog-num::before { content: attr(data-title) " "; }
   .catalog-status { grid-column: 2; }
   .catalog-items .catalog-actions,
   .catalog-table--runs .catalog-items .catalog-actions { grid-column: 3; grid-row: 1 / 3; }

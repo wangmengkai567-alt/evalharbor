@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ExperimentRecord } from "../api/types";
 import { catalogGroupMetrics } from "../api/metrics";
-import { annotationAverage, formatMetricValue, formatScore } from "../utils/eval";
+import { formatMetricValue, formatScore, metricStats } from "../utils/eval";
 import { getMetricDescription, getMetricLabel, metricRangeClass } from "../utils/metricDescriptions";
 import { MetricTooltip } from "./MetricTooltip";
 
-type SubMetric = [string, number | null];
+type SubMetric = [string, number | null, number];
 
 interface FishboneNode {
   id: string;
@@ -30,7 +30,7 @@ function SubFishbone({ parentNode, subMetrics }: { parentNode: string; subMetric
           </div>
         </div>
         <div className="submetric-grid">
-          {subMetrics.map(([name, score], i) => {
+          {subMetrics.map(([name, score, count], i) => {
             const description = getMetricDescription(name, score);
             const rangeClass = metricRangeClass(name, score);
             return (
@@ -42,6 +42,7 @@ function SubFishbone({ parentNode, subMetrics }: { parentNode: string; subMetric
                 <div className="submetric-main">
                   <span>{getMetricLabel(name)}</span>
                   <strong>{formatMetricValue(name, score)}</strong>
+                  <small>有效 {count} 次</small>
                 </div>
                 <MetricTooltip text={description} />
               </div>
@@ -66,7 +67,10 @@ export function FishboneCard({
   const [openId, setOpenId] = useState<string | null>(null);
 
   const groupMetrics = (group: string): SubMetric[] =>
-    catalogGroupMetrics(group).map((name) => [name, annotationAverage(records, name)]);
+    catalogGroupMetrics(group).map((name) => {
+      const { mean, count } = metricStats(records, name);
+      return [name, mean, count];
+    });
   const planSubMetrics = groupMetrics("plan");
   const toolSubMetrics = groupMetrics("tool").filter(
     ([name]) => !isTerminalBench21 || name !== "tool_recall",
@@ -75,15 +79,15 @@ export function FishboneCard({
   const toolMetric = isTerminalBench21 ? "tool_invocation" : "tool_recall";
 
   const finalResultDescription = [
-    "- 所选实验中已评分样本的平均正确性。",
+    "- 已保存主评分的样本等权均值。",
     "- 选择此节点可查看正确性指标。",
   ].join("\n");
 
   const nodes: FishboneNode[] = [
-    { id: "plan", node: "规划", metric: "plan_grade", score: annotationAverage(records, "plan_grade"), sub: planSubMetrics },
+    { id: "plan", node: "规划", metric: "plan_grade", score: metricStats(records, "plan_grade").mean, sub: planSubMetrics },
     { id: "memory", node: "记忆", metric: "", score: null, tooltipMetric: null, empty: true },
     { id: "skill", node: "技能", metric: "", score: null, tooltipMetric: null, empty: true },
-    { id: "tool", node: "工具", metric: toolMetric, score: annotationAverage(records, toolMetric), sub: toolSubMetrics },
+    { id: "tool", node: "工具", metric: toolMetric, score: metricStats(records, toolMetric).mean, sub: toolSubMetrics },
     { id: "final", node: "最终结果", metric: "final_result", score: overall, sub: finalSubMetrics, tooltipMetric: null, description: finalResultDescription },
   ];
 

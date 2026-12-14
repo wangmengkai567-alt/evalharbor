@@ -1,9 +1,34 @@
-import type { AgentInfo, Annotation, ExperimentRecord, ExperimentSummary } from "../api/types";
+import type { AgentInfo, Annotation, ExperimentRecord, ExperimentSummary, ResultSummary } from "../api/types";
 import { benchExperiments, normKey, type Benchmark } from "../data/benchmarks";
 import { dbAgentFromExperiment } from "./dbIdentity";
 
 export function experimentRunCount(experiment: ExperimentSummary): number {
-  return (experiment.successful_run_count ?? 0) + (experiment.failed_run_count ?? 0);
+  const { recorded, duplicates, unexpected } = experiment.result_summary;
+  return recorded + duplicates + unexpected;
+}
+
+export function coverage(count: number | null, total: number): string {
+  if (count == null || !Number.isFinite(total) || total <= 0) return "—";
+  return `${count}/${total} · ${Number(((100 * count) / total).toFixed(1))}%`;
+}
+
+export function graderLabel(summary: ResultSummary): string {
+  if (!summary.metric) return "未指定主评分器";
+  const version = summary.grading_version ?? summary.recorded_versions.join("、");
+  return `${summary.metric} · 版本 ${version || "未知"}`;
+}
+
+export function resultDescription(exp: ExperimentSummary): string {
+  const s = exp.result_summary;
+  return [
+    graderLabel(s), `计划 ${s.example_count} × ${exp.repetitions}`,
+    `记录 ${coverage(s.recorded, s.planned)}`, `成功 ${coverage(s.succeeded, s.planned)}`,
+    `失败 ${s.failed} · 未知 ${s.unknown} · 缺失 ${s.missing} · 重复 ${s.duplicates} · 计划外 ${s.unexpected}`,
+    `主评分 ${coverage(s.metric ? s.valid : null, s.planned)}`,
+    `成功后评分 ${coverage(s.metric ? s.succeeded_valid : null, s.succeeded)}`,
+    `样本均分 ${formatScore(s.primary.sample_mean)}（${s.primary.scored_examples} 个有效样本）`,
+    `运行均分 ${formatScore(s.primary.run_mean)}`,
+  ].join("\n");
 }
 
 export function agentTokens(agent: AgentInfo): string[] {
@@ -72,35 +97,34 @@ export function categoricalCounts(records: ExperimentRecord[]) {
   return counts;
 }
 
-function numericScore(result?: Annotation): number | null {
+function numericScore(result?: Partial<Annotation>): number | null {
   return evaluationState(result) === "numeric" && result?.score != null ? result.score : null;
 }
 
 export function benchmarkGradeScore(record: ExperimentRecord): number | null {
-  return numericScore(record.annotations?.find((a) => a.name === record.primary_metric));
+  const saved = record.annotations?.find((a) => a.name === record.primary_metric);
+  if (record.grading_version && String(saved?.metadata?.version) !== String(record.grading_version)) return null;
+  return numericScore(saved);
 }
 
-export function annotationAverage(records: ExperimentRecord[], name: string): number | null {
-  const xs = records
-    .map((record) => annotationScore(record, name))
-    .filter((value): value is number => value != null);
-  return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null;
-}
-
-export function annotationSum(records: ExperimentRecord[], name: string): number | null {
-  const xs = records
-    .map((record) => annotationScore(record, name))
-    .filter((value): value is number => value != null);
-  return xs.length ? xs.reduce((s, x) => s + x, 0) : null;
+export function scoreComparison(record: ExperimentRecord) {
+  const embedded = numericScore(record.output?.grade_report as Partial<Annotation> | undefined);
+  const saved = benchmarkGradeScore(record);
+  const correctness = annotationScore(record, "correctness");
+  const conflicts = new Set([embedded, saved, correctness].filter((value) => value != null)).size > 1;
+  return { embedded, saved, correctness, conflicts };
 }
 
 const LEGACY_METRIC_ALIASES: Record<string, string[]> = {
-  correctness: ["correct", "accuracy", "resolved", "tb_resolved", "swe_resolved"],
   task_completion: ["task_succeeded"],
   wall_time: ["elapsed_time"],
 };
 
 export function metricAnnotation(record: ExperimentRecord, name: string): Annotation | undefined {
+  if (name === "correctness") {
+    if (record.primary_metric === name) return undefined;
+    return record.annotations?.find((annotation) => annotation.name === name);
+  }
   const candidates = [name, ...(LEGACY_METRIC_ALIASES[name.toLowerCase()] ?? [])].map((candidate) =>
     candidate.toLowerCase(),
   );
@@ -176,18 +200,16 @@ export function recordTokenUsage(record: ExperimentRecord): number | null {
   return null;
 }
 
-export function averageTokenUsage(records: ExperimentRecord[]): number | null {
-  const values = records.map(recordTokenUsage).filter((value): value is number => value != null);
-  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
-}
-
 export function recordCost(record: ExperimentRecord): number | null {
   const evaluated = annotationScore(record, "cost");
   if (evaluated != null) return evaluated;
   return typeof record.calculated_cost === "number" ? record.calculated_cost : null;
 }
 
-export function averageRecordCost(records: ExperimentRecord[]): number | null {
-  const values = records.map(recordCost).filter((value): value is number => value != null);
-  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+export function metricStats(records: ExperimentRecord[], name: string) {
+  const read = name === "total_token_usage" ? recordTokenUsage
+    : name === "cost" ? recordCost : (record: ExperimentRecord) => annotationScore(record, name);
+  const values = records.map(read).filter((x): x is number => x != null && Number.isFinite(x));
+  const mean = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  return { mean, count: values.length };
 }

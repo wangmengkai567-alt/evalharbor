@@ -22,18 +22,7 @@ export interface WorkspaceData {
   experiments: ExperimentSummary[];
 }
 
-interface ExperimentRow {
-  id: string;
-  dataset_id: string;
-  dataset_version_id?: string;
-  name?: string;
-  created_at?: string;
-  example_count?: number;
-  successful_run_count?: number;
-  failed_run_count?: number;
-  project_name?: string;
-  metadata?: Record<string, unknown>;
-}
+type ExperimentRow = Omit<ExperimentSummary, "dataset_name">;
 
 interface Page<T> {
   data?: T[];
@@ -64,27 +53,11 @@ export async function listWorkspaceData(signal?: AbortSignal): Promise<Workspace
       signal,
     );
     for (const exp of experiments) {
-      out.push({
-        id: exp.id,
-        dataset_id: exp.dataset_id,
-        dataset_version_id: exp.dataset_version_id,
-        name: exp.name,
-        dataset_name: ds.name ?? ds.id,
-        created_at: exp.created_at,
-        example_count: exp.example_count,
-        successful_run_count: exp.successful_run_count,
-        failed_run_count: exp.failed_run_count,
-        project_name: exp.project_name,
-        metadata: exp.metadata,
-      });
+      out.push({ ...exp, dataset_name: ds.name ?? ds.id });
     }
   }
   out.sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
   return { datasets, experiments: out };
-}
-
-export async function listExperiments(): Promise<ExperimentSummary[]> {
-  return (await listWorkspaceData()).experiments;
 }
 
 export async function getExperimentJson(experimentId: string, signal?: AbortSignal): Promise<ExperimentRecord[]> {
@@ -94,29 +67,6 @@ export async function getExperimentJson(experimentId: string, signal?: AbortSign
   );
   if (Array.isArray(data)) return data;
   return data.data ?? [];
-}
-
-export async function getLatestExperiment(): Promise<{
-  experiment: ExperimentSummary | null;
-  records: ExperimentRecord[];
-}> {
-  const experiments = await listExperiments();
-  if (!experiments.length) return { experiment: null, records: [] };
-  const experiment = experiments[0];
-  const records = await getExperimentJson(experiment.id);
-  return { experiment, records };
-}
-
-interface ExperimentDetail {
-  id: string;
-  dataset_id: string;
-  name?: string;
-  project_name?: string;
-  created_at?: string;
-  metadata?: Record<string, unknown>;
-  successful_run_count?: number;
-  failed_run_count?: number;
-  example_count?: number;
 }
 
 interface DatasetDetail {
@@ -148,14 +98,10 @@ async function observedModelsFromTraceSpans(records: ExperimentRecord[]): Promis
 }
 
 export async function getExperimentContext(
-  experimentId: string,
+  exp: ExperimentSummary,
   records: ExperimentRecord[],
 ): Promise<ExperimentContext> {
   try {
-    const expRes = await fetchJSON<{ data: ExperimentDetail }>(
-      `/v1/experiments/${encodeURIComponent(experimentId)}`,
-    );
-    const exp = expRes.data;
     const dsRes = await fetchJSON<{ data: DatasetDetail }>(
       `/v1/datasets/${encodeURIComponent(exp.dataset_id)}`,
     );
@@ -175,10 +121,6 @@ export async function getExperimentContext(
         expectedOutputs.push(...ref.expected_outputs.map(String));
       }
     }
-    const okRuns = records.filter((r) => {
-      const status = String(r.output?.status ?? "").toLowerCase();
-      return !r.error && !r.output?.error && status === "ok";
-    }).length;
     const latencies = records.map((r) => r.latency_ms).filter((x): x is number => typeof x === "number");
     const metadataModels = dbModelNamesFromMetadata(exp.metadata);
     const recordModels = dbModelNamesFromRecords(records);
@@ -198,8 +140,8 @@ export async function getExperimentContext(
       },
       dataset: { name: dsRes.data.name, description: dsRes.data.description },
       runs: {
-        runs: (exp.successful_run_count ?? 0) + (exp.failed_run_count ?? 0),
-        ok_runs: okRuns,
+        runs: exp.result_summary.recorded,
+        ok_runs: exp.result_summary.succeeded,
         avg_latency_ms: latencies.length
           ? latencies.reduce((s, x) => s + x, 0) / latencies.length
           : undefined,

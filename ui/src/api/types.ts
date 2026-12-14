@@ -84,6 +84,7 @@ export interface ExperimentRecord {
   annotations?: Annotation[];
   trace_id: string | null;
   trace_project_name: string | null;
+  trace_has_spans: boolean;
   latency_ms?: number;
   prompt_token_count?: number;
   completion_token_count?: number;

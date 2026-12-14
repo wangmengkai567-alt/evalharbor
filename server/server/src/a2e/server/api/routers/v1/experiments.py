@@ -713,21 +713,17 @@ async def get_experiment_json(
 
     async with request.app.state.db() as session:
         experiment, rows = await _get_experiment_runs_and_revisions(session, experiment_rowid)
-        trace_projects = dict(
-            (
-                await session.execute(
-                    select(models.Trace.trace_id, models.Project.name)
-                    .select_from(models.ExperimentRun)
-                    .join(models.ExperimentRun.trace)
-                    .join(models.Trace.project)
-                    .where(models.ExperimentRun.experiment_id == experiment_rowid)
-                )
-            )
-            .tuples()
-            .all()
+        trace_rows = await session.execute(
+            select(models.Trace.trace_id, models.Project.name, models.Trace.spans.any())
+            .select_from(models.ExperimentRun)
+            .join(models.ExperimentRun.trace)
+            .join(models.Trace.project)
+            .where(models.ExperimentRun.experiment_id == experiment_rowid)
         )
+        traces = {trace_id: (project, has_spans) for trace_id, project, has_spans in trace_rows}
         records = []
         for run, revision, in_plan in rows:
+            trace = traces.get(run.trace_id) if run.trace_id else None
             annotations = []
             for annotation in run.annotations:
                 annotations.append(
@@ -762,7 +758,8 @@ async def get_experiment_json(
                 "start_time": run.start_time.isoformat(),
                 "end_time": run.end_time.isoformat(),
                 "trace_id": run.trace_id,
-                "trace_project_name": trace_projects.get(run.trace_id) if run.trace_id else None,
+                "trace_project_name": trace[0] if trace else None,
+                "trace_has_spans": bool(trace and trace[1]),
                 "prompt_token_count": run.prompt_token_count,
                 "completion_token_count": run.completion_token_count,
                 "annotations": annotations,

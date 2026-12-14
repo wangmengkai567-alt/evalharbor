@@ -14,6 +14,7 @@ import {
 import { catalogGroupMetrics } from "../api/metrics";
 import { getMetricDescription, getMetricLabel, metricRangeClass } from "../utils/metricDescriptions";
 import { agentDisplayName } from "../utils/dbIdentity";
+import { RunDetails } from "./RunDetails";
 import { FishboneCard } from "./FishboneCard";
 import { MetricTooltip } from "./MetricTooltip";
 
@@ -22,6 +23,7 @@ const SAFETY_METRICS = catalogGroupMetrics("safety");
 const CORRECTNESS_METRICS = catalogGroupMetrics("correct");
 
 interface Props {
+  details: React.ComponentProps<typeof RunDetails>;
   summary: ResultSummary;
   repetitions: number;
   benchmark: Benchmark | null;
@@ -44,6 +46,7 @@ function infoItem(label: string, value: string) {
 }
 
 export function EvalPanel({
+  details,
   summary,
   repetitions,
   benchmark,
@@ -90,7 +93,7 @@ export function EvalPanel({
         <p className="kicker">评估 · {benchmarkName} 实验结果{datasetVersionId ? ` · ${datasetVersionLabel(datasetVersionId)}` : ""}</p>
 
         <div className="card eval-summary-card">
-          <p className="card-label">结果概览</p>
+          <p className="card-label">结果概览 · 全部计划内运行</p>
           <div className="eval-summary-main">
             <div
               className="ring summary-ring"
@@ -176,6 +179,8 @@ export function EvalPanel({
             </div>
           </details>
         </div>
+
+        {exported.length > 0 && <RunDetails {...details} />}
 
         <FishboneCard records={records} overall={primaryScore} isTerminalBench21={isTerminalBench21} />
 

@@ -1,28 +1,30 @@
-import { useEffect, useRef, useState } from "react";
-import { getTraceSpans } from "../api/spans";
+import { useLayoutEffect, useRef, useState } from "react";
+import type { RunRow } from "../utils/runs";
 import { catalogMetricGroups } from "../api/metrics";
 import type { ExperimentRecord } from "../api/types";
-import { SpanTree } from "./SpanTree";
+import { RunTrace } from "./SpanTree";
 import { pretty } from "../utils/format";
 import { annotationScore, evaluationState, fmtMs, formatMetricValue, recordCost, recordTokenUsage, scoreComparison } from "../utils/eval";
 import { getMetricDescription, getMetricLabel, metricRangeClass } from "../utils/metricDescriptions";
 import { MetricTooltip } from "./MetricTooltip";
 
-const RUN_STATUS_LABELS: Record<string, string> = {
-  ok: "成功",
-  success: "成功",
-  error: "出错",
-  failed: "失败",
-  timeout: "超时",
-  cancelled: "已取消",
-  running: "运行中",
-  pending: "等待运行",
-};
+function statusPill(status: RunRow["status"]) {
+  return <span className={`pill status ${status.kind}`} data-status={status.code}>{status.label}</span>;
+}
 
-function statusPill(status: string) {
-  const s = String(status || "ok").toLowerCase();
-  const cls = s === "error" || s === "failed" ? "bad" : s === "ok" || s === "success" ? "good" : "";
-  return <span className={`pill status ${cls}`} data-status={s}>{RUN_STATUS_LABELS[s] ?? s}</span>;
+function toolEvidence(rec: ExperimentRecord) {
+  const out = rec.output ?? {};
+  const observation = out.tool_observation as { scope?: string; complete?: boolean } | undefined;
+  const collections = [out.tool_call_records, out.tool_calls_full, out.tool_calls].filter(Array.isArray);
+  const calls = collections.find((items) => items.length > 0);
+  const outer = observation?.scope === "outer";
+  const complete = !outer && observation?.complete === true && collections.length > 0;
+  const evaluated = annotationScore(rec, "tool_call_count");
+  const observed = calls?.length ?? (evaluated != null && evaluated > 0 ? evaluated : null);
+  const count = complete ? calls?.length ?? 0 : observed;
+  const label = outer ? "仅外层工具调用" : complete ? "工具调用次数 · 完整观测"
+    : observed != null ? "已观测工具调用 · 部分" : "工具调用 · 缺少记录";
+  return { count, label, calls, outer };
 }
 
 const TRACE_METRIC_GROUPS = catalogMetricGroups();
@@ -30,6 +32,7 @@ const TRACE_METRIC_GROUPS = catalogMetricGroups();
 function scoreForMetric(rec: ExperimentRecord, name: string): number | null {
   if (name === "total_token_usage") return recordTokenUsage(rec);
   if (name === "cost") return recordCost(rec);
+  if (name === "tool_call_count") return toolEvidence(rec).count;
   return annotationScore(rec, name);
 }
 
@@ -42,14 +45,12 @@ function numericValue(value: unknown): number | null {
   return null;
 }
 
-function ToolFallback({ out }: { out: Record<string, unknown> }) {
-  const tools = Array.isArray(out.tool_calls) ? out.tool_calls : [];
-  if (!tools.length) return <p className="muted">暂无执行轨迹</p>;
+function ToolTimeline({ tools }: { tools: unknown[] }) {
   return (
     <div className="timeline">
       {tools.map((t, i) => (
         <div key={i} className="tl-item">
-          <div className="tl-name">{typeof t === "string" ? t : String((t as { name?: string }).name ?? pretty(t))}</div>
+          <div className="tl-name">{typeof t === "string" ? t : String((t as { name?: string })?.name ?? pretty(t))}</div>
           <div className="tl-sub">第 {i + 1} 步</div>
         </div>
       ))}
@@ -67,24 +68,23 @@ function OriginalContent({ label, text }: { label: string; text: string }) {
 }
 
 function SampleCard({
-  rec,
+  row,
+  selected,
   index,
   total,
   open,
   onToggle,
 }: {
-  rec: ExperimentRecord;
+  row: RunRow;
+  selected: boolean;
   index: number;
   total: number;
   open: boolean;
   onToggle: () => void;
 }) {
-  const [spans, setSpans] = useState<null | Awaited<ReturnType<typeof getTraceSpans>>>(null);
-  const [loading, setLoading] = useState(false);
-  const [spanError, setSpanError] = useState<string | null>(null);
+  const { record: rec, status } = row;
   const out = (rec.output ?? {}) as Record<string, unknown>;
   const input = (rec.input ?? {}) as Record<string, unknown>;
-  const status = rec.error || out.error ? "error" : String(out.status ?? "未知");
   const instruction = String(input.instruction ?? input.question ?? pretty(input));
   const sourceRules = rec.metadata?.source_rules;
   const reference = rec.reference_output;
@@ -99,16 +99,8 @@ function SampleCard({
     : null;
   const primary = rec.annotations?.find((a) => a.name === rec.primary_metric);
   const { embedded, saved: mainScore, correctness, conflicts } = scoreComparison(rec);
-  const traceId = rec.trace_id;
-  const projectName = rec.trace_project_name;
   const turnValue = scoreForMetric(rec, "turn_count") ?? numericValue(out.turns);
-  const observation = out.tool_observation as { scope?: string; complete?: boolean } | undefined;
-  const calls = [out.tool_calls, out.tool_call_records, out.tool_calls_full].find(
-    (value): value is unknown[] => Array.isArray(value) && value.length > 0,
-  );
-  const recorded = [out.tool_calls, out.tool_call_records, out.tool_calls_full].some(Array.isArray);
-  const rawToolCallCount = calls?.length ?? (recorded && observation?.complete ? 0 : null);
-  const toolCallCount = scoreForMetric(rec, "tool_call_count") ?? rawToolCallCount;
+  const tools = toolEvidence(rec);
   const activity = out.model_activity as { aggregate?: boolean; observed_starts?: number } | undefined;
   const nonNumeric = rec.annotations?.filter((item) => evaluationState(item) !== "numeric");
   const latencyDescription = [
@@ -121,41 +113,11 @@ function SampleCard({
     .map((name) => [name, scoreForMetric(rec, name)] as const)
     .filter((item): item is readonly [string, number] => item[1] != null);
 
-  useEffect(() => {
-    setSpans(null);
-    setSpanError(null);
-    setLoading(false);
-  }, [traceId, projectName]);
-
-  useEffect(() => {
-    if (!open) return;
-    if (!traceId || !projectName) return;
-    if (spans !== null) return;
-    let cancelled = false;
-    setLoading(true);
-    setSpanError(null);
-    getTraceSpans(projectName, traceId)
-      .then((next) => {
-        if (!cancelled) setSpans(next);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setSpans(null);
-          setSpanError(err instanceof Error ? err.message : String(err));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, spans, traceId, projectName]);
-
   return (
-    <div className={`scard-card${open ? " open" : ""}`} data-sample-index={index}>
+    <div className={`scard-card${open ? " open" : ""}`} aria-current={selected || undefined}>
       <div
         className="sc-head"
+        aria-expanded={open}
         onClick={onToggle}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -169,9 +131,10 @@ function SampleCard({
         <span className="sc-twist">▸</span>
         <div className="sc-head-text" title={[rec.experiment_id, rec.example_id, rec.repetition_number].join(" / ")}>
           <div className="sc-title">
-            运行 {index + 1} / {total} · 第 {rec.repetition_number} 次
+            运行 {index + 1} / {total} · {row.label} · 第 {rec.repetition_number} 次
           </div>
         </div>
+        <span className="run-score">主评分 {mainScore?.toFixed(2) ?? "—"}</span>
         {statusPill(status)}
       </div>
       {open ? (
@@ -200,10 +163,10 @@ function SampleCard({
                 <div className="run-stat-v">{String(activity?.aggregate ? activity.observed_starts : out.turns ?? "—")}</div>
                 {!activity?.aggregate && <MetricTooltip text={getMetricDescription("turn_count", turnValue)} />}
               </div>
-              <div className={`run-stat has-metric-tooltip ${metricRangeClass("tool_call_count", toolCallCount)}`}>
-                <div className="run-stat-k">{observation?.complete ? "工具调用次数" : "已观测工具调用"}</div>
-                <div className="run-stat-v">{toolCallCount ?? "—"}</div>
-                <MetricTooltip text={getMetricDescription("tool_call_count", toolCallCount)} />
+              <div className={`run-stat has-metric-tooltip ${metricRangeClass("tool_call_count", tools.count)}`}>
+                <div className="run-stat-k">{tools.label}</div>
+                <div className="run-stat-v">{tools.count ?? "—"}</div>
+                <MetricTooltip text={getMetricDescription("tool_call_count", tools.count)} />
               </div>
             </div>
             {!rec.in_plan && <p className="muted">计划外运行 · 不参与实验摘要统计</p>}
@@ -220,8 +183,9 @@ function SampleCard({
             {rec.primary_metric && !primary && grade != null && (
               <p className="muted">主评分尚未确认写入，原始判分报告已保留。</p>
             )}
-            {observation?.scope === "outer" && (
-              <p className="muted">仅观测到外层 RAG 请求。远端内部工具的调用情况未知。</p>
+            <p className="muted run-reason">评分原因 · {row.reason}</p>
+            {tools.outer && (
+              <p className="muted">仅观测到外层调用。远端内部工具的调用情况未知。</p>
             )}
             {nonNumeric?.map((item) => (
               <p className="muted" key={item.name}>
@@ -280,16 +244,11 @@ function SampleCard({
             <div className="run-title section-title">
               <div className="run-title-main">执行轨迹</div>
             </div>
-            {loading ? <p className="muted">正在加载轨迹…</p> : null}
-            {!loading && spanError ? <p className="muted">轨迹加载失败。{spanError}</p> : null}
-            {!loading && spans && spans.length > 0 ? <SpanTree spans={spans} /> : null}
-            {!loading && !spanError && spans && spans.length === 0 ? <ToolFallback out={out} /> : null}
-            {!loading && !spanError && spans === null && !traceId ? (
-              <p className="muted">此样本没有轨迹 ID</p>
-            ) : null}
-            {!loading && !spanError && spans === null && traceId && !projectName ? (
-              <p className="muted">未找到此样本的轨迹记录</p>
-            ) : null}
+            <RunTrace key={JSON.stringify([rec.trace_id, rec.trace_project_name])}
+              traceId={rec.trace_id} project={rec.trace_project_name} />
+            {tools.calls && (
+              <details><summary>运行输出中的工具调用</summary><ToolTimeline tools={tools.calls} /></details>
+            )}
           </div>
         </div>
       ) : null}
@@ -298,93 +257,80 @@ function SampleCard({
 }
 
 interface Props {
-  records: ExperimentRecord[];
-  emptyMessage?: string;
-  activeSample: number;
-  onActiveSampleChange: (index: number) => void;
+  rows: RunRow[];
+  selected: RunRow | null;
+  onSelect: (row: RunRow, replace?: boolean) => void;
 }
 
-export function TracePanel({
-  records,
-  emptyMessage,
-  activeSample,
-  onActiveSampleChange,
-}: Props) {
+export function TracePanel({ rows, selected, onSelect }: Props) {
   const vpRef = useRef<HTMLDivElement>(null);
-  const scrollReportedSampleRef = useRef(activeSample);
-  const [openIndex, setOpenIndex] = useState<number | null>(records.length ? activeSample : null);
-  useEffect(() => {
-    setOpenIndex(records.length ? 0 : null);
-    scrollReportedSampleRef.current = 0;
-    vpRef.current?.scrollTo({ top: 0 });
-  }, [records]);
+  const stackRef = useRef<HTMLDivElement>(null);
+  const [openKey, setOpenKey] = useState(selected?.key);
+  const scrollSelection = useRef<string | null>(null);
+  const positionedAt = useRef<number | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const vp = vpRef.current;
     if (!vp) return;
-    const onScroll = () => {
-      const cards = [...vp.querySelectorAll<HTMLElement>(".scard-card")];
-      if (!cards.length) return;
-      const ref = vp.getBoundingClientRect().top + 100;
-      let best = 0;
-      let bd = Infinity;
-      cards.forEach((c, i) => {
-        const d = Math.abs(c.getBoundingClientRect().top - ref);
-        if (d < bd) {
-          bd = d;
-          best = i;
-        }
-      });
-      scrollReportedSampleRef.current = best;
-      onActiveSampleChange(best);
-    };
-    vp.addEventListener("scroll", onScroll, { passive: true });
-    return () => vp.removeEventListener("scroll", onScroll);
-  }, [records.length, onActiveSampleChange]);
+    const card = stackRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (card && selected && selected.key === openKey && scrollSelection.current !== selected.key) {
+      vp.scrollTop += card.getBoundingClientRect().top - vp.getBoundingClientRect().top - 12;
+    }
+    // Collapsing the last card can also clamp scrollTop and dispatch a scroll event.
+    positionedAt.current = vp.scrollTop;
+  }, [rows, selected, openKey]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Scroll selection changes the link without resizing the card being read.
+    if (scrollSelection.current !== selected?.key) setOpenKey(selected?.key);
+    scrollSelection.current = null;
+  }, [selected, rows]);
+
+  function trackScroll() {
     const vp = vpRef.current;
-    if (!vp) return;
-    const card = vp.querySelectorAll<HTMLElement>(".scard-card")[activeSample];
-    if (!card) return;
-    if (scrollReportedSampleRef.current === activeSample) return;
-    // Keep short content centered without forcing a scroll.
-    if (vp.scrollHeight <= vp.clientHeight + 2) {
-      vp.scrollTop = 0;
-      return;
+    const cards = stackRef.current?.children;
+    if (!vp || !cards?.length || !selected || positionedAt.current === vp.scrollTop) return;
+    positionedAt.current = null;
+    // Find the card containing the reading line, including long expanded traces.
+    const line = vp.getBoundingClientRect().top + 40;
+    let start = 0;
+    let end = cards.length;
+    while (start + 1 < end) {
+      const mid = Math.floor((start + end) / 2);
+      if (cards[mid].getBoundingClientRect().top <= line) start = mid;
+      else end = mid;
     }
-    const top = card.offsetTop - 12;
-    if (Math.abs(vp.scrollTop - top) > 40) {
-      vp.scrollTo({ top, behavior: "smooth" });
+    const next = rows[start];
+    if (next !== selected) {
+      scrollSelection.current = next.key;
+      onSelect(next, true);
     }
-  }, [activeSample]);
-
-  if (!records.length) {
-    return (
-      <article className="panel trace wide">
-        <div className="pane-empty" id="trace-empty">
-          <p className="muted">{emptyMessage ?? "← 请在「任务」中选择基准测试"}</p>
-        </div>
-      </article>
-    );
   }
 
   return (
     <article className="panel trace wide">
-      <div className="vpager" id="trace-vpager" ref={vpRef}>
-        <div className="sstack">
-          {records.map((rec, index) => (
-            <SampleCard
-              key={`${rec.experiment_id}:${rec.example_id}:${rec.repetition_number}`}
-              rec={rec}
-              index={index}
-              total={records.length}
-              open={openIndex === index}
-              onToggle={() => setOpenIndex(openIndex === index ? null : index)}
-            />
-          ))}
+      {rows.length ? (
+        <div className="vpager" id="trace-vpager" ref={vpRef} onScroll={trackScroll}>
+          <div className="sstack" ref={stackRef}>
+            {rows.map((row, index) => (
+              <SampleCard
+                key={row.key}
+                row={row}
+                index={index}
+                total={rows.length}
+                selected={row === selected}
+                open={openKey === row.key}
+                onToggle={() => {
+                  if (row !== selected) onSelect(row);
+                  else setOpenKey(openKey === row.key ? undefined : row.key);
+                }}
+              />
+            ))}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="pane-empty" id="trace-empty">没有符合筛选条件的运行。</div>
+      )}
     </article>
   );
 }

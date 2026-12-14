@@ -7,13 +7,8 @@ import { Dashboard } from "./components/Dashboard";
 import { benchmarksFromExperiments } from "./data/benchmarks";
 import { useBenchmarkRuns } from "./hooks/useBenchmarkRuns";
 import { useReducedMotion } from "./hooks/useReducedMotion";
-import { isResultPage, isWorkspacePage, readRoute, type ConsolePage, type Navigate } from "./navigation";
+import { isWorkspacePage, readRoute, routeUrl, type RouteState, type Navigate } from "./navigation";
 import { experimentRunCount } from "./utils/eval";
-
-interface RouteState {
-  page: ConsolePage;
-  targetId: string | null;
-}
 
 /** the subset of ViewTransition we rely on */
 interface ViewTransitionLike {
@@ -36,7 +31,7 @@ function supportsElementTransition() {
 }
 
 export default function App() {
-  const [route, setRoute] = useState<RouteState>(readRoute);
+  const [route, setRoute] = useState<RouteState>(() => readRoute());
   const [data, setData] = useState<WorkspaceData | null>(null);
   const [error, setError] = useState("");
   const [refreshAttempt, setRefreshAttempt] = useState(0);
@@ -78,7 +73,7 @@ export default function App() {
       }
 
       const el = contentRef.current as TransitionableElement | null;
-      if (!useViewTransition || !el || typeof el.startViewTransition !== "function") {
+      if (next.page === route.page || !useViewTransition || !el || typeof el.startViewTransition !== "function") {
         setRoute(next);
         return;
       }
@@ -108,24 +103,20 @@ export default function App() {
           if (activeTransition.current === transition) activeTransition.current = null;
         });
     },
-    [useViewTransition],
+    [route.page, useViewTransition],
   );
 
-  const navigate = useCallback<Navigate>((page, id) => {
-    const url = new URL(window.location.href);
-    const current = readRoute();
-    const targetId = id ?? (isResultPage(page) && isResultPage(current.page) ? current.targetId : null);
-    url.searchParams.delete("workspace");
-    url.searchParams.delete("experimentId");
-    url.searchParams.delete("datasetId");
-    if (page === "home") url.searchParams.delete("view");
-    else url.searchParams.set("view", page);
-    if (isResultPage(page) && targetId) url.searchParams.set("experimentId", targetId);
-    if (page === "datasets" && targetId) url.searchParams.set("datasetId", targetId);
-    if (url.href !== window.location.href) {
-      window.history.pushState(window.history.state, "", url);
-      transitionTo({ page, targetId });
+  const navigate = useCallback<Navigate>((page, id, changes) => {
+    // A late scroll from the outgoing page must not overwrite a newer navigation.
+    if (changes?.replace) {
+      const current = readRoute();
+      if (current.page !== page || (current.targetId && current.targetId !== id)) return;
     }
+    const url = routeUrl(page, id, changes);
+    if (url.href === window.location.href) return;
+    if (changes?.replace) window.history.replaceState(window.history.state, "", url);
+    else window.history.pushState(window.history.state, "", url);
+    transitionTo(readRoute(url));
   }, [transitionTo]);
 
   useEffect(() => {
@@ -173,7 +164,7 @@ export default function App() {
       {route.page === "home" && <Dashboard data={data} experiments={availableExperiments} benchmarks={benchmarks}
         runnableCount={runState.options ? Object.keys(runState.options).length : null} navigate={navigate} />}
       <div className="console-workspace" hidden={!workspacePage}>
-        <Deck page={workspacePage} navigate={navigate} requestedId={route.targetId} benchmarkIntent={benchmarkIntent}
+        <Deck page={workspacePage} navigate={navigate} requestedId={route.targetId} runQuery={route.runs} benchmarkIntent={benchmarkIntent}
           experiments={data?.experiments ?? []} datasets={data?.datasets ?? []} availableExperiments={availableExperiments} benchmarkExperiments={benchmarkExperiments}
           benchmarks={benchmarks} runState={runState} loading={!data && !error} loadFailed={Boolean(error)} onRefreshExperiments={refreshExperiments} />
       </div>

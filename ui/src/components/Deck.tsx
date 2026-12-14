@@ -6,8 +6,9 @@ import type { AgentInfo, ExperimentContext, ExperimentRecord, ExperimentSummary 
 import { benchExperiments, benchmarkDisplayName, benchKey, normKey, type Benchmark } from "../data/benchmarks";
 import type { useBenchmarkRuns } from "../hooks/useBenchmarkRuns";
 import { useDeck } from "../hooks/useDeck";
-import { isResultPage, type Navigate, type WorkspacePage } from "../navigation";
+import { isResultPage, type Navigate, type RunQuery, type WorkspacePage } from "../navigation";
 import { coverage, defaultSelection, experimentRunCount } from "../utils/eval";
+import { describeRun, matchesTarget, runTarget, visibleRuns, type RunRow } from "../utils/runs";
 import { applyModelPricing } from "../utils/pricing";
 import {
   agentDisplayName,
@@ -21,13 +22,14 @@ import { ConsoleIcon } from "./ConsoleIcon";
 import { ExperimentHistory } from "./ExperimentHistory";
 import { DatasetWorkshop } from "./DatasetWorkshop";
 import { EvalPanel } from "./EvalPanel";
-import { TraceControls } from "./TraceControls";
+import { RunControls, TraceControls } from "./TraceControls";
 import { TracePanel } from "./TracePanel";
 
 interface Props {
   page: WorkspacePage | null;
   navigate: Navigate;
   requestedId: string | null;
+  runQuery: RunQuery;
   benchmarkIntent: { id: string } | null;
   experiments: ExperimentSummary[];
   datasets: DatasetSummary[];
@@ -41,7 +43,7 @@ interface Props {
 }
 
 export function Deck({
-  page, navigate, requestedId, benchmarkIntent, experiments, datasets, availableExperiments,
+  page, navigate, requestedId, runQuery, benchmarkIntent, experiments, datasets, availableExperiments,
   benchmarkExperiments, benchmarks, runState, loading, loadFailed, onRefreshExperiments,
 }: Props) {
   useDeck(page, navigate);
@@ -58,7 +60,6 @@ export function Deck({
   } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [toast, setToast] = useState("");
-  const [activeSample, setActiveSample] = useState(0);
   const { options, optionsError, adapters, adaptersError, runs, runsError, track } = runState;
   const runnableBenchmarks = useMemo(() => options && new Set(Object.keys(options)), [options]);
   const [runDialog, setRunDialog] = useState<{ dataset: string; jobId?: string; generatedName?: string } | null>(null);
@@ -89,6 +90,29 @@ export function Deck({
     () => applyModelPricing(activeResult?.records ?? [], testedAgentModel),
     [activeResult, testedAgentModel],
   );
+
+  const { target, order, filter, threshold } = runQuery;
+  const rows = useMemo(() => records.map(describeRun), [records]);
+  const visible = useMemo(() => visibleRuns(rows, filter, order, threshold), [rows, filter, order, threshold]);
+  const requested = target ? rows.find(({ record }) => matchesTarget(record, target)) : undefined;
+  const selected = requested && visible.includes(requested) ? requested : null;
+  const targetState = !target || selected ? null : requested ? "hidden" : "missing";
+
+  const selectRun = useCallback((row: RunRow, replace = false) => {
+    navigate("trace", row.record.experiment_id, { target: runTarget(row.record), replace });
+  }, [navigate]);
+
+  function viewTrace(row: RunRow) {
+    // Restore the same row when the user returns to the analysis entry.
+    navigate("evaluation", row.record.experiment_id, { target: runTarget(row.record), replace: true });
+    selectRun(row);
+  }
+
+  useEffect(() => {
+    if (!resultPage || !selectedExp) return;
+    if (page === "trace" && !target && visible.length) selectRun(visible[0], true);
+    else if (!requestedId) navigate(page, selectedExp.id, { replace: true });
+  }, [page, resultPage, requestedId, selectedExp, target, visible, selectRun, navigate]);
 
   const matchingExperiments = useMemo(() => {
     const matches = selectedBench ? benchExperiments(selectedBench, availableExperiments)
@@ -148,7 +172,6 @@ export function Deck({
   }, [experiments, requestedResult, navigate]);
 
   useEffect(() => {
-    setActiveSample(0);
     setToast("");
   }, [selectedId]);
 
@@ -178,19 +201,19 @@ export function Deck({
   }, [resultPage, selectedId, selectedRunCount, revision, attempt]);
 
   useEffect(() => {
+    if (page !== "trace" || !visible.length) return;
     const onKey = (e: KeyboardEvent) => {
-      if (page !== "trace" || !records.length || e.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (e.defaultPrevented || document.querySelector("dialog[open]")) return;
       if (e.target instanceof HTMLElement && e.target.closest("button, select, input, textarea, [contenteditable]")) return;
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       e.preventDefault();
-      setActiveSample((cur) => {
-        const next = Math.max(0, Math.min(records.length - 1, cur + (e.key === "ArrowDown" ? 1 : -1)));
-        return next;
-      });
+      const index = selected ? visible.indexOf(selected) : e.key === "ArrowDown" ? -1 : visible.length;
+      const next = visible[index + (e.key === "ArrowDown" ? 1 : -1)];
+      if (next) selectRun(next);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [page, records.length]);
+  }, [page, visible, selected, selectRun]);
 
   const jobDatasetName = (id: string) => datasets.find((dataset) => dataset.id === id)?.name ?? benchmarkName(id);
 
@@ -242,6 +265,10 @@ export function Deck({
               selectedExperimentId={selectedExp.id}
               onRunChange={(id) => navigate(page, id)}
             />}
+            {selectedExp && !toast && (activeResult || (!selectedRunCount && target)) && (
+              <RunControls query={runQuery} count={visible.length} total={rows.length}
+                targetState={targetState} onChange={(changes) => navigate(page, selectedExp.id, changes)} />
+            )}
           </div>
           {toast && <p className="console-alert" role="alert">
             {toast} <button className="console-link" onClick={() => setAttempt((n) => n + 1)}>重试</button>
@@ -258,10 +285,11 @@ export function Deck({
             <p className="console-empty">正在加载实验结果…</p>
           )}
           {selectedExp && !toast && activeResult && page === "trace" && (
-            <TracePanel records={records} activeSample={activeSample} onActiveSampleChange={setActiveSample} />
+            <TracePanel key={selectedExp.id} rows={visible} selected={selected} onSelect={selectRun} />
           )}
           {selectedExp && !toast && page === "evaluation" && (activeResult || !selectedRunCount) && (
             <EvalPanel
+              details={{ rows: visible, selected, filtered: filter !== "all" || order !== "original", onView: viewTrace }}
               summary={selectedExp.result_summary} repetitions={selectedExp.repetitions}
               benchmark={selectedBench} records={records} context={context} agent={selectedAgent}
               experimentDatasetName={selectedExp.dataset_name} datasetVersionId={selectedVersion}

@@ -33,7 +33,7 @@ function normalizeSpan(raw: ApiSpan): SpanNode {
   };
 }
 
-export async function getTraceSpans(project: string, traceId: string): Promise<SpanNode[]> {
+export async function getTraceSpans(project: string, traceId: string, signal?: AbortSignal): Promise<SpanNode[]> {
   const p = encodeURIComponent(project);
   const spans: ApiSpan[] = [];
   let cursor: string | null | undefined = null;
@@ -42,6 +42,7 @@ export async function getTraceSpans(project: string, traceId: string): Promise<S
     if (cursor) params.set("cursor", cursor);
     const data = await fetchJSON<{ data?: ApiSpan[]; next_cursor?: string | null }>(
       `/v1/projects/${p}/spans?${params.toString()}`,
+      { signal },
     );
     spans.push(...(data.data ?? []));
     cursor = data.next_cursor;

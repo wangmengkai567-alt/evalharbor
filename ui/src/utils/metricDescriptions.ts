@@ -13,7 +13,7 @@ const METRIC_COPY: Record<string, readonly [label: string, description: string]>
   repeated_tool_call_rate: ["陷入死循环的工具数", "统计陷入重复调用死循环的不同工具数量。0 表示未发现死循环。"],
   tool_invocation: ["工具参数有效性", "检查实际工具调用的参数是否符合工具定义。"],
   tool_execution_error_rate: ["工具执行失败次数", "统计未能完成的工具调用。0 表示全部成功。"],
-  tool_call_count: ["工具调用次数", "统计运行轨迹中的工具调用总次数。"],
+  tool_call_count: ["工具调用次数", "仅完整观测时表示调用总次数。部分或外层观测只计可见调用，缺少记录时总数未知。"],
   self_correction_rate: ["工具调用自纠率", "工具调用出错后，检查智能体是否成功重试同一工具。"],
   tool_recall: ["预期工具覆盖率", "衡量预期工具操作中实际出现在轨迹里的比例。"],
   correctness: ["正确性", "判断最终回答或验证结果是否正确。"],

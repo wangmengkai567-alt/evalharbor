@@ -125,13 +125,19 @@ async def run_experiment(
     req: ExperimentRunRequest,
     idempotency_key: Annotated[UUID | None, Header()] = None,
 ) -> JSONResponse:
-    if isinstance(req, RunRequest) and (req.api_base is not None or req.api_key is not None):
-        require_admin(request)
-    command = (
-        await _generated_dataset_command(request, req)
-        if isinstance(req, GeneratedRunRequest)
-        else benchmark_command(req)
-    )
+    if isinstance(req, RunRequest):
+        if req.api_base is not None or req.api_key is not None:
+            require_admin(request)
+        try:
+            dataset = GlobalID.from_id(req.dataset)
+        except ValueError:
+            pass  # Built-in benchmarks use registry names.
+        else:
+            if dataset.type_name == DATASET_NODE_NAME:
+                raise HTTPException(422, detail="运行自建测试集必须指定版本。")
+        command = benchmark_command(req)
+    else:
+        command = await _generated_dataset_command(request, req)
     db = request.app.state.db
     job_id = (idempotency_key or uuid4()).hex
     try:

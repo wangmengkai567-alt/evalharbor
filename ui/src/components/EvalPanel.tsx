@@ -32,6 +32,7 @@ interface Props {
   agent: AgentInfo | null;
   experimentDatasetName: string;
   datasetVersionId?: string;
+  metadata?: Record<string, unknown>;
   projectName?: string;
   testedAgentModel?: string;
 }
@@ -45,6 +46,11 @@ function infoItem(label: string, value: string) {
   );
 }
 
+function configText(value: unknown, unit = "") {
+  if (typeof value === "number" && Number.isFinite(value)) return `${value}${unit}`;
+  return typeof value === "string" && value ? value : "—";
+}
+
 export function EvalPanel({
   details,
   summary,
@@ -55,10 +61,25 @@ export function EvalPanel({
   agent,
   experimentDatasetName,
   datasetVersionId,
+  metadata = {},
   projectName,
   testedAgentModel,
 }: Props) {
   const benchmarkName = benchmark ? benchmarkDisplayName(benchmark) : experimentDatasetName;
+  const taskIds = Array.isArray(metadata.sample_task_ids)
+    ? metadata.sample_task_ids.filter((id): id is string => typeof id === "string") : [];
+  function budgetText(key: string, unit = "") {
+    const value = configText(metadata[key], unit);
+    const sources = metadata.budget_sources;
+    if (!sources || typeof sources !== "object" || value === "—") return value;
+    const source = (sources as Record<string, unknown>)[key];
+    if (source === "cli") return `${value} · 命令行`;
+    if (source === "benchmark") return `${value} · 基准默认值`;
+    if (typeof source === "string" && source.startsWith("env:")) return `${value} · 环境变量`;
+    return value;
+  }
+  const seed = metadata.sample_seed;
+  const strategy = metadata.sampling_strategy;
   const records = exported.filter((record) => record.in_plan);
   const categories = categoricalCounts(records);
   const primaryScore = summary.primary.sample_mean;
@@ -90,7 +111,7 @@ export function EvalPanel({
   return (
     <article className="panel eval">
       <div className="panel-inner" id="eval-body">
-        <p className="kicker">评估 · {benchmarkName} 实验结果{datasetVersionId ? ` · ${datasetVersionLabel(datasetVersionId)}` : ""}</p>
+        <p className="kicker">评估 · {benchmarkName} 实验结果{datasetVersionId ? ` · 实际运行${datasetVersionLabel(datasetVersionId)}` : ""}</p>
 
         <div className="card eval-summary-card">
           <p className="card-label">结果概览 · 全部计划内运行</p>
@@ -169,13 +190,30 @@ export function EvalPanel({
             <summary>实验配置</summary>
             <div className="eval-info-card compact embedded">
               <div className="info-grid">
-                {infoItem("智能体框架", agent ? agentDisplayName(agent.label) : "—")}
+                {infoItem(metadata.dataset_source === "generated" ? "智能体适配器" : "智能体框架", agent ? agentDisplayName(agent.label) : "—")}
                 {infoItem("被测模型", testedAgentModel || "—")}
                 {infoItem("基准测试", benchmarkName)}
                 {infoItem("数据集", context?.dataset?.name ?? experimentDatasetName ?? "—")}
                 {infoItem("项目标识", projectName ?? context?.experiment?.project_name ?? "—")}
                 {infoItem("领域", domain)}
+                {infoItem("实际运行版本", datasetVersionId ? datasetVersionLabel(datasetVersionId) : "—")}
+                {infoItem("采样方式", strategy === "all" ? "全量" : strategy === "random" ? "随机无放回" : configText(strategy))}
+                {infoItem("采样种子", typeof seed === "number" && !Number.isSafeInteger(seed) ? "超出安全整数范围" : configText(seed))}
+                {infoItem("已选 / 可用样本", `${configText(metadata.selected_n)} / ${configText(metadata.available_n)}`)}
+                {infoItem("轮数上限", budgetText("max_turns"))}
+                {infoItem("Token 上限", budgetText("max_tokens"))}
+                {infoItem("模型请求超时", budgetText("llm_timeout", " 秒"))}
+                {infoItem("运行时限", budgetText("run_deadline", " 秒"))}
+                {infoItem("单题执行超时", configText(metadata.timeout_seconds, " 秒"))}
+                {infoItem("评分超时", configText(metadata.judge_timeout_seconds, " 秒"))}
+                {infoItem("主评分器", summary.metric ?? "—")}
+                {infoItem("评分器版本", summary.grading_version ?? "—")}
+                {infoItem("Judge 模型", metadata.judge_model === null ? "未使用" : configText(metadata.judge_model))}
               </div>
+              {taskIds.length > 0 && <details className="sample-task-ids">
+                <summary>采样任务 ID（{taskIds.length}）</summary>
+                <div className="info-value">{taskIds.join("、")}</div>
+              </details>}
             </div>
           </details>
         </div>

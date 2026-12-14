@@ -98,7 +98,6 @@ class TrialProcessRunner:
         stderr_path: Path,
         result_path: Path,
         timeout_seconds: float | None,
-        extra_env: dict[str, str] | None = None,
     ) -> TrialResult:
         env = dict(os.environ)
         env["A2E_TRIAL_MODEL_API_KEY"] = resolved_model.api_key.get_secret_value()
@@ -114,8 +113,6 @@ class TrialProcessRunner:
                 "A2E_TRIAL_ATTEMPT_DIR": str(result_path.parent.resolve()),
             }
         )
-        if extra_env:
-            env.update(extra_env)
         if pythonpath:
             env["PYTHONPATH"] = (
                 f"{pythonpath}{os.pathsep}{env['PYTHONPATH']}"

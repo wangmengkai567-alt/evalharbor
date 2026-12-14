@@ -41,6 +41,7 @@ from ageneval.task.runners import (
     resolve_run_settings,
     sample_dataset,
 )
+from ageneval.task.runners.settings import agent_turn_limits
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ _UPLOAD_SECONDS = 45
 def _build_examples(tasks):
     rows = []
     for t in tasks:
-        meta = {"task_id": t.task_id, **dict(t.metadata)}
+        meta = {**dict(t.metadata), "task_id": t.task_id}
         # Sandbox datasets carry their per-task sandbox spec on TaskInput.sandbox;
         # round-trip it through metadata so the sandbox task_fn can rebuild it.
         if t.sandbox is not None:
@@ -76,7 +77,8 @@ def _make_process_task_fn(
     harness: str,
     bind_kwargs: dict[str, Any],
     resolved_model: Any,
-    explicit_agent_kwargs: dict[str, str],
+    run_budget: dict[str, int | float],
+    pass_api_key: bool,
     project_name: str,
     endpoint: str | None,
     timeout_seconds: int,
@@ -149,7 +151,8 @@ def _make_process_task_fn(
                 "attempt": 1,
                 "timeout_seconds": timeout_seconds,
                 "judge_timeout_seconds": _JUDGE_SECONDS,
-                "agent_kwargs": explicit_agent_kwargs,
+                "run_budget": run_budget,
+                "pass_api_key": pass_api_key,
                 "trace_context": trace_context,
             },
             resolved_model=resolved_model,
@@ -167,18 +170,6 @@ def _make_process_task_fn(
                 / "process-result.json"
             ),
             timeout_seconds=timeout_seconds + _JUDGE_SECONDS + _SHUTDOWN_SECONDS,
-            extra_env={
-                "A2E_TRIAL_LEGACY_API_KEY": (
-                    resolved_model.api_key.get_secret_value()
-                    if "api_key" in explicit_agent_kwargs
-                    else ""
-                ),
-                "A2E_TRIAL_LEGACY_API_BASE": (
-                    resolved_model.base_url or ""
-                    if "api_base" in explicit_agent_kwargs
-                    else ""
-                ),
-            },
         )
         output = dict(result.output)
         if result.grades:
@@ -191,13 +182,9 @@ def _make_process_task_fn(
             output["error"] = result.error
         if not output.get("status") and result.status == "failed":
             output["status"] = "timeout" if result.error_type == "TimeoutError" else "failed"
-        return redact_credentials(output)
+        return redact_credentials(output, resolved_model.api_key.get_secret_value())
 
     return task_fn
-
-
-def _build_experiment_metadata(*, agent_name: str, agent: Any, sdk: str) -> dict[str, Any]:
-    return build_experiment_metadata(agent_name=agent_name, agent=agent, sdk=sdk)
 
 
 def _sandbox_outer_timeout(tasks: list[Any], buffer_seconds: int = 300) -> int:
@@ -332,10 +319,6 @@ def main() -> int:
         parser.error("--concurrency must be a positive integer")
     if args.timeout is not None and args.timeout <= 0:
         parser.error("--timeout must be a positive integer")
-    for option in ("max_turns", "max_tokens", "llm_timeout", "run_deadline"):
-        value = getattr(args, option)
-        if value is not None and value <= 0:
-            parser.error(f"--{option.replace('_', '-')} must be positive")
 
     # Resolve the unified profile before constructing any framework SDK. Legacy
     # flags remain authoritative and are folded into the runtime-only model.
@@ -370,15 +353,21 @@ def main() -> int:
     # pin sandbox tasks explicitly through benchmark.sample.task_ids.
     ds_entry = DATASETS[args.dataset]
     grader_spec = grader_for_dataset(args.dataset)
-    settings = resolve_run_settings(
-        ds_entry,
-        max_turns=args.max_turns,
-        max_tokens=args.max_tokens,
-        llm_timeout=args.llm_timeout,
-        run_deadline=args.run_deadline,
-    )
+    try:
+        settings = resolve_run_settings(
+            ds_entry,
+            max_turns=args.max_turns,
+            max_tokens=args.max_tokens,
+            llm_timeout=args.llm_timeout,
+            run_deadline=args.run_deadline,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     settings["grader"] = grader_spec.id
-    apply_run_settings(settings)
+    run_budget = {
+        key: settings[key] for key in ("max_turns", "max_tokens", "llm_timeout", "run_deadline")
+    }
+    apply_run_settings(run_budget)
     print(format_run_settings(settings, dataset=args.dataset))
     load_kwargs: dict[str, Any] = {"n": None}
     bind_kwargs: dict[str, Any] = {}
@@ -429,17 +418,18 @@ def main() -> int:
     # overrides (each builder ignores kwargs it doesn't accept).
     for _k, _v in (ds_entry.get("agent_overrides") or {}).items():
         agent_kwargs.setdefault(_k, _v)
-    agent_kwargs["max_turns"] = settings["max_turns"]
-    agent_kwargs["max_steps"] = settings["max_turns"]
+    agent_kwargs.update(agent_turn_limits(run_budget))
     agent = agent_entry["build"](**agent_kwargs)
 
     # 3. Give this invocation its own dataset, experiment, and trace project.
-    actual_model = (
-        getattr(agent, "model", None)
-        or getattr(agent, "_model_name", None)
-        or args.model
-        or "default-model"
+    agent_metadata = build_experiment_metadata(
+        agent_name=args.agent, agent=agent, sdk=framework_for_agent(args.agent)
     )
+    actual_model = agent_metadata["model"]
+    if not isinstance(actual_model, str) or not actual_model.strip():
+        raise ValueError("Agent did not resolve a model name")
+    if runtime_model is not None and actual_model != runtime_model.profile.model:
+        raise ValueError("Agent model does not match the resolved model profile")
     if runtime_model is None:
         from ageneval.model.gateway import ModelProfile, ResolvedModel
 
@@ -456,7 +446,7 @@ def main() -> int:
                 {
                     "id": f"legacy-{args.agent}",
                     "provider": "legacy",
-                    "model": str(actual_model),
+                    "model": actual_model,
                     "upstream_protocol": "openai_chat_completions",
                     "connection": {"api_key_env": "A2E_TRIAL_MODEL_API_KEY"},
                     "concurrency": {
@@ -472,15 +462,14 @@ def main() -> int:
         dataset_name=dataset.name,
         dataset_key=args.dataset,
         agent_name=args.agent,
-        model=str(actual_model),
+        model=actual_model,
         run_id=args.run_id,
     )
-    framework = framework_for_agent(args.agent)
     project_name = args.project_name or identity.project_name
     provider = setup_instrumentation(
         project_name=project_name,
         endpoint=args.endpoint,
-        framework=framework,
+        framework=agent_metadata["sdk"],
     )
 
     # 4. Upload dataset to A2E
@@ -538,11 +527,6 @@ def main() -> int:
         f"  execution: concurrency={args.concurrency}; "
         f"outer_timeout={outer_timeout}s; retries={0 if is_sandbox else 3}"
     )
-    explicit_agent_kwargs = {"model": str(actual_model)}
-    if args.api_base:
-        explicit_agent_kwargs["api_base"] = args.api_base
-    if args.api_key or model_runtime is not None:
-        explicit_agent_kwargs["api_key"] = "from-process-environment"
     legacy_run_root = (
         Path(os.environ.get("A2E_LEGACY_RUN_ROOT", ".a2e-legacy-runs"))
         / identity.run_id
@@ -552,7 +536,8 @@ def main() -> int:
         harness=args.agent,
         bind_kwargs=bind_kwargs,
         resolved_model=runtime_model,
-        explicit_agent_kwargs=explicit_agent_kwargs,
+        run_budget=run_budget,
+        pass_api_key=bool(args.api_key),
         project_name=project_name,
         endpoint=args.endpoint,
         timeout_seconds=outer_timeout,
@@ -570,22 +555,18 @@ def main() -> int:
             f"{args.agent} x {actual_model}"
         ),
         experiment_metadata=redact_credentials({
-            **_build_experiment_metadata(
-                agent_name=args.agent,
-                agent=agent,
-                sdk=framework,
-            ),
+            **agent_metadata,
+            **selection.metadata(),
+            **run_budget,
+            "budget_sources": settings["sources"],
+            "timeout_seconds": outer_timeout,
+            "judge_timeout_seconds": _JUDGE_SECONDS,
+            "judge_model": runtime_model.profile.model if grader_spec.factory is not None else None,
             "run_id": identity.run_id,
             "dataset": args.dataset,
             "primary_metric": grader_spec.id,
             "grading_version": grader_spec.version,
-            "sampling_strategy": selection.strategy,
-            "sample_seed": selection.seed,
-            "requested_n": selection.requested_n,
-            "available_n": selection.available_n,
-            "selected_n": selection.selected_n,
-            "sample_task_ids": list(selection.task_ids),
-        }),
+        }, runtime_model.api_key.get_secret_value()),
         # Leave time for grading, trial shutdown and the final run POST.
         timeout=outer_timeout + _JUDGE_SECONDS + _SHUTDOWN_SECONDS + _UPLOAD_SECONDS,
         on_experiment_created=lambda created: record_creation(args.result_file, created),

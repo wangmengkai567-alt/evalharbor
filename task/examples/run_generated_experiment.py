@@ -160,8 +160,10 @@ async def _run(args: argparse.Namespace) -> None:
         raise ValueError("--agent factory must be callable")
     a2e_url = args.base_url or str(get_base_url())
     client = AsyncClient(base_url=a2e_url)
+    if not args.version_id.strip():
+        raise ValueError("运行自建测试集必须指定版本。")
     dataset = await client.datasets.get_dataset(dataset=args.dataset_id, version_id=args.version_id)
-    if dataset.version_id != args.version_id:
+    if dataset.id != args.dataset_id or dataset.version_id != args.version_id:
         raise ValueError("加载的测试集版本与请求不一致。")
     if dataset.metadata.get("source") != "generated":
         raise ValueError("Select a dataset published from 生成测试集")
@@ -217,6 +219,11 @@ async def _run(args: argparse.Namespace) -> None:
     with ExitStack() as tracing:
         def start_tracing(created: Experiment) -> None:
             record_creation(args.result_file, created)
+            if (
+                created.get("dataset_id") != args.dataset_id
+                or created.get("dataset_version_id") != args.version_id
+            ):
+                raise RuntimeError("创建的实验与提交的测试集或版本不一致。")
             assigned_project = created["project_name"]
             if not assigned_project:
                 raise RuntimeError("The server did not assign an experiment project")
@@ -235,13 +242,21 @@ async def _run(args: argparse.Namespace) -> None:
             experiment_name=experiment_name,
             experiment_metadata=redact_credentials({
                 "dataset_source": "generated",
+                "requested_dataset_version_id": args.version_id,
+                "sampling_strategy": "all",
+                "sample_seed": None,
+                "available_n": len(dataset.examples),
+                "selected_n": len(dataset.examples),
+                "sample_task_ids": [example["metadata"]["task_id"] for example in dataset.examples],
+                "timeout_seconds": _AGENT_SECONDS,
+                "judge_timeout_seconds": _JUDGE_SECONDS,
+                "judge_model": judge.model if judge is not None else None,
                 "grading_version": GRADE_VERSION,
                 "primary_metric": PRIMARY_METRIC,
                 "generator_model": dataset.metadata.get("generator_model"),
                 "experiment_label": experiment_name,
                 "agent": args.adapter_label or project_name,
                 **({"agent_adapter_id": args.adapter_id} if args.adapter_id else {}),
-                **({"judge_model": judge.model} if judge is not None else {}),
             }),
             concurrency=1,
             timeout=_AGENT_SECONDS + _JUDGE_SECONDS + _CLEANUP_SECONDS,
@@ -249,7 +264,9 @@ async def _run(args: argparse.Namespace) -> None:
             print_summary=False,
             on_experiment_created=start_tracing,
         )
-    await finish_experiment(client, experiment, args.result_file)
+    await finish_experiment(
+        client, experiment, args.result_file, expected_version_id=args.version_id
+    )
 
 
 def main() -> None:

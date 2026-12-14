@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { listWorkspaceData, type WorkspaceData } from "./api/experiments";
+import { datasetVersionLabel } from "./api/generatedDatasets";
 import { Deck } from "./components/Deck";
 import { ConsoleShell } from "./components/ConsoleShell";
 import { Dashboard } from "./components/Dashboard";
@@ -38,9 +39,31 @@ export default function App() {
   const [benchmarkIntent, setBenchmarkIntent] = useState<{ id: string } | null>(null);
   const refreshExperiments = useCallback(() => setRefreshAttempt((value) => value + 1), []);
   const runState = useBenchmarkRuns();
+  const experiments = useMemo(() => {
+    const jobs = new Map(runState.runs.filter((run) => run.version_id && run.experiment_id)
+      .map((run) => [run.experiment_id, run]));
+    return (data?.experiments ?? []).map((exp) => {
+      const job = jobs.get(exp.id);
+      const requested = exp.metadata?.requested_dataset_version_id;
+      const actual = exp.dataset_version_id;
+      if (job && job.dataset !== exp.dataset_id) {
+        return { ...exp, versionError: "实验与提交的测试集不一致。" };
+      }
+      const mismatch = [job?.version_id, requested].find(
+        (id): id is string => typeof id === "string" && id !== actual,
+      );
+      if (mismatch) {
+        return { ...exp, versionError: `提交${datasetVersionLabel(mismatch)} 与实际运行版本不符。` };
+      }
+      if (!actual && exp.metadata?.dataset_source === "generated") {
+        return { ...exp, versionError: "自建实验缺少实际运行版本。" };
+      }
+      return exp;
+    });
+  }, [data, runState.runs]);
   const availableExperiments = useMemo(
-    () => (data?.experiments ?? []).filter((exp) => experimentRunCount(exp) > 0),
-    [data],
+    () => experiments.filter((exp) => !exp.versionError && experimentRunCount(exp) > 0),
+    [experiments],
   );
   const benchmarkExperiments = useMemo(
     () => availableExperiments.filter((exp) => exp.metadata?.dataset_source !== "generated"),
@@ -165,7 +188,7 @@ export default function App() {
         runnableCount={runState.options ? Object.keys(runState.options).length : null} navigate={navigate} />}
       <div className="console-workspace" hidden={!workspacePage}>
         <Deck page={workspacePage} navigate={navigate} requestedId={route.targetId} runQuery={route.runs} benchmarkIntent={benchmarkIntent}
-          experiments={data?.experiments ?? []} datasets={data?.datasets ?? []} availableExperiments={availableExperiments} benchmarkExperiments={benchmarkExperiments}
+          experiments={experiments} datasets={data?.datasets ?? []} availableExperiments={availableExperiments} benchmarkExperiments={benchmarkExperiments}
           benchmarks={benchmarks} runState={runState} loading={!data && !error} loadFailed={Boolean(error)} onRefreshExperiments={refreshExperiments} />
       </div>
     </ConsoleShell>

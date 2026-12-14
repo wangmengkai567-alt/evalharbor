@@ -20,10 +20,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 from sqlalchemy import select, update
+from strawberry.relay import GlobalID
 
 from a2e.datetime_utils import normalize_datetime
 from a2e.db.insertion.helpers import OnConflict, insert_on_conflict
-from a2e.db.models import BenchmarkRunJob
+from a2e.db.models import BenchmarkRunJob, DatasetVersion, Experiment
+from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.benchmark_outcomes import MESSAGES, classify
 from a2e.server.generated_adapters import GeneratedAdapter
 from a2e.server.types import DbSessionFactory
@@ -56,7 +58,7 @@ class GeneratedRunRequest(BaseModel):
 
     dataset: str
     agent: str
-    version_id: str
+    version_id: str = Field(min_length=1)
     n: Literal["all"] = "all"
 
 
@@ -238,6 +240,10 @@ class RunnerError(RuntimeError):
     """Only fixed, user-facing diagnostics may cross the job boundary."""
 
 
+class VersionError(RunnerError):
+    """The result cannot safely be associated with the selected version."""
+
+
 def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
     # The service already loaded its .env. Never pass the whole server environment.
     names = {
@@ -307,6 +313,8 @@ def _runner_error(output: str) -> str:
             "评测环境缺少依赖，请在仓库根目录执行 "
             "uv sync --project task --frozen --all-packages。"
         )
+    if "测试集版本与请求不一致" in diagnostic or "测试集或版本不一致" in diagnostic:
+        return "加载或创建实验时测试集版本与提交版本不一致。"
     if "unknown dataset" in diagnostic or "unknown agent" in diagnostic:
         return "评测环境中没有注册所选的基准测试或智能体框架。"
     if "requested" in diagnostic and "contains only" in diagnostic:
@@ -389,10 +397,47 @@ async def _run_with_slot(
 
 def _read_result(path: Path, command: ExperimentCommand) -> dict[str, Any]:
     result = json.loads(path.read_text(encoding="utf-8"))
-    if command.version_id is not None and result.get("dataset_version_id") != command.version_id:
-        raise RunnerError("实验使用的测试集版本与提交的版本不一致。")
+    if command.version_id is not None:
+        actual = result.get("dataset_version_id")
+        if not actual:
+            raise VersionError("自建实验结果缺少测试集版本，无法关联结果。")
+        if actual != command.version_id:
+            # Never include arbitrary result-file contents in a job message.
+            try:
+                number = from_global_id_with_expected_type(
+                    GlobalID.from_id(actual), "DatasetVersion"
+                )
+            except (TypeError, ValueError) as exc:
+                raise VersionError("实验返回的测试集版本无效，与提交版本不一致。") from exc
+            raise VersionError(f"实验返回的版本 #{number} 与提交版本不一致。")
     if not isinstance(result.get("experiment_id"), str) or not result["experiment_id"]:
         raise RunnerError("实验结果缺少实验编号。")
+    return result
+
+
+async def _verified_result(
+    db: DbSessionFactory, path: Path, command: ExperimentCommand
+) -> dict[str, Any]:
+    result = _read_result(path, command)
+    if command.version_id is None:
+        return result
+    try:
+        row_id = from_global_id_with_expected_type(
+            GlobalID.from_id(result["experiment_id"]), "Experiment"
+        )
+    except ValueError as exc:
+        raise RunnerError("实验结果的实验编号无效。") from exc
+    # A version uniquely identifies its owning dataset, verified at submission.
+    async with db() as session:
+        version = await session.scalar(
+            select(DatasetVersion.id)
+            .join(Experiment, Experiment.dataset_version_id == DatasetVersion.id)
+            .where(Experiment.id == row_id, Experiment.dataset_id == DatasetVersion.dataset_id)
+        )
+    if version is None:
+        raise VersionError("无法核实已保存实验的测试集和版本，已取消结果关联。")
+    if str(GlobalID("DatasetVersion", str(version))) != command.version_id:
+        raise VersionError(f"已保存实验的版本 #{version} 与提交版本不一致。")
     return result
 
 
@@ -409,14 +454,14 @@ async def _execute_job(
                 done, _ = await asyncio.wait([worker], timeout=_HEARTBEAT_SECONDS)
                 if not done and experiment_id is None and path.is_file():
                     # record_creation publishes the identity before the first run is saved.
-                    experiment_id = _read_result(path, command)["experiment_id"]
+                    experiment_id = (await _verified_result(db, path, command))["experiment_id"]
                 if not done and not await _update_active(
                     db, job_id, lease_expires_at=time() + _LEASE_SECONDS,
                     experiment_id=experiment_id,
                 ):
                     return
             worker.result()
-            result = _read_result(path, command)
+            result = await _verified_result(db, path, command)
             summary = result["summary"]
             outcome = classify(summary)
             if (
@@ -456,8 +501,12 @@ async def _finish_failure(
     message: str, outcome: str,
 ) -> None:
     experiment_id = None
-    with suppress(OSError, ValueError, RunnerError, AttributeError):
-        experiment_id = _read_result(path, command)["experiment_id"]
+    try:
+        experiment_id = (await _verified_result(db, path, command))["experiment_id"]
+    except VersionError as exc:
+        message = str(exc)
+    except (OSError, ValueError, RunnerError, AttributeError):
+        pass
     await _update_active(
         db, job_id, status="interrupted" if outcome == "interrupted" else "error",
         outcome=outcome, message=message, experiment_id=experiment_id,

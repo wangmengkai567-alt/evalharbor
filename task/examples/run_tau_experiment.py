@@ -32,6 +32,7 @@ import sys
 
 from ageneval.task.agents.langgraph import LangGraphTauAgent
 from ageneval.task.core import platform_evaluator, run_grader, setup_instrumentation
+from ageneval.task.core.budget import llm_timeout, max_tokens
 from ageneval.task.datasets.tau_bench import load_tau_bench_tasks
 from ageneval.task.runners import (
     DEFAULT_SAMPLE_SIZE,
@@ -41,6 +42,7 @@ from ageneval.task.runners import (
     sample_dataset,
     wrap_agent_for_dataset,
 )
+from experiment_result import redact_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +58,7 @@ def _build_examples(tasks):
                     "expected_outputs": list(t.expected_outputs),
                     "expected_actions": list(t.expected_actions),
                 },
-                "metadata": {"task_id": t.task_id, **dict(t.metadata)},
+                "metadata": {**dict(t.metadata), "task_id": t.task_id},
             }
         )
     return rows
@@ -112,7 +114,7 @@ def _make_task_fn(agent: LangGraphTauAgent):
             )
         )
         output["grade_report"] = report.as_dict()
-        return output
+        return redact_credentials(output, agent.api_key)
 
     return task_fn
 
@@ -203,7 +205,7 @@ def main() -> int:
         experiment_description=(
             f"tau-bench {args.domain} run {identity.run_id} via langgraph"
         ),
-        experiment_metadata={
+        experiment_metadata=redact_credentials({
             **build_experiment_metadata(
                 agent_name="langgraph",
                 agent=agent,
@@ -213,13 +215,12 @@ def main() -> int:
             "dataset": "tau-bench",
             "primary_metric": grader.id,
             "grading_version": grader.version,
-            "sampling_strategy": selection.strategy,
-            "sample_seed": selection.seed,
-            "requested_n": selection.requested_n,
-            "available_n": selection.available_n,
-            "selected_n": selection.selected_n,
-            "sample_task_ids": list(selection.task_ids),
-        },
+            **selection.metadata(),
+            "max_turns": agent.max_turns,
+            "max_tokens": max_tokens(),
+            "llm_timeout": llm_timeout(),
+            "judge_model": None,
+        }, args.api_key),
     )
 
     print()

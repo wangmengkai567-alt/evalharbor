@@ -51,7 +51,7 @@ export function Deck({
   const resultPage = isResultPage(page);
   const [lastExperimentId, setLastExperimentId] = useState<string | null>(null);
   const selectedId = (resultPage && requestedId) || lastExperimentId
-    || defaultSelection(availableExperiments, benchmarks)?.exp.id || availableExperiments[0]?.id || experiments[0]?.id;
+    || defaultSelection(availableExperiments, benchmarks)?.exp.id || availableExperiments[0]?.id || experiments.find((exp) => !exp.versionError)?.id;
   const [result, setResult] = useState<{
     experimentId: string;
     revision: string;
@@ -74,7 +74,8 @@ export function Deck({
     return benchmark ? benchmarkDisplayName(benchmark) : id;
   }
 
-  const selectedExp = experiments.find((exp) => exp.id === selectedId) ?? null;
+  const targetExp = experiments.find((exp) => exp.id === selectedId);
+  const selectedExp = targetExp && !targetExp.versionError ? targetExp : null;
   const selectedBench = benchmarks.find((b) => selectedId && b.experimentIds?.includes(selectedId)) ?? null;
   const selectedAgent = selectedExp ? dbAgentFromExperiment(selectedExp) : null;
   const selectedVersion = selectedExp?.dataset_version_id;
@@ -165,7 +166,13 @@ export function Deck({
   }, [autoOpenJobId, runs, page, runDialog?.jobId, viewResult, onRefreshExperiments]);
 
   useEffect(() => {
-    if (!requestedResult || !experiments.some((experiment) => experiment.id === requestedResult.id)) return;
+    if (!requestedResult) return;
+    const result = experiments.find((experiment) => experiment.id === requestedResult.id);
+    if (!result) return;
+    if (result.versionError) {
+      setRequestedResult(null);
+      return;
+    }
     navigate(requestedResult.panel === 1 ? "trace" : "evaluation", requestedResult.id);
     setRunDialog(null);
     setRequestedResult(null);
@@ -258,7 +265,7 @@ export function Deck({
               </div>
             </div>
             {selectedExp && <TraceControls
-              benchmarkName={selectedVersion ? `${selectedDatasetName} · ${datasetVersionLabel(selectedVersion)}` : selectedDatasetName ?? selectedExp.dataset_name}
+              benchmarkName={selectedVersion ? `${selectedDatasetName} · 实际运行${datasetVersionLabel(selectedVersion)}` : selectedDatasetName ?? selectedExp.dataset_name}
               runOptions={runOptions}
               agentOptions={agentOptions}
               selectedAgent={selectedAgent}
@@ -273,7 +280,8 @@ export function Deck({
           {toast && <p className="console-alert" role="alert">
             {toast} <button className="console-link" onClick={() => setAttempt((n) => n + 1)}>重试</button>
           </p>}
-          {!selectedExp && !loadFailed && <p className="console-empty">{loading ? "正在加载实验…" : requestedId ? "找不到这场实验。" : "暂无实验结果，可先运行一项评测。"}</p>}
+          {targetExp?.versionError && <p className="console-alert" role="alert">{targetExp.versionError}</p>}
+          {!targetExp && !loadFailed && <p className="console-empty">{loading ? "正在加载实验…" : requestedId ? "找不到这场实验。" : "暂无实验结果，可先运行一项评测。"}</p>}
           {selectedExp && running && <p className="dashboard-note" role="status">
             实验运行中 · 运行记录覆盖率 {coverage(selectedExp.result_summary.recorded, selectedExp.result_summary.planned)}
           </p>}
@@ -290,6 +298,7 @@ export function Deck({
           {selectedExp && !toast && page === "evaluation" && (activeResult || !selectedRunCount) && (
             <EvalPanel
               details={{ rows: visible, selected, filtered: filter !== "all" || order !== "original", onView: viewTrace }}
+              metadata={selectedExp.metadata}
               summary={selectedExp.result_summary} repetitions={selectedExp.repetitions}
               benchmark={selectedBench} records={records} context={context} agent={selectedAgent}
               experimentDatasetName={selectedExp.dataset_name} datasetVersionId={selectedVersion}
@@ -327,6 +336,7 @@ export function Deck({
             ? generatedExperiments.filter((experiment) => experiment.dataset_id === runDialog.dataset)
             : runBenchmark ? benchExperiments(runBenchmark, benchmarkExperiments) : []}
           run={selectedJob}
+          versionError={experiments.find((exp) => exp.id === selectedJob?.experiment_id)?.versionError}
           onClose={() => setRunDialog(null)}
           onSubmitted={onNewRun}
           onViewResult={viewResult}

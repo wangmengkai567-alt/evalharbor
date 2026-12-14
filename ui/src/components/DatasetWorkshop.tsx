@@ -271,7 +271,7 @@ export function DatasetWorkshop({ active, requestedDatasetId, experiments, runs,
                 <li className="dataset-saved" key={item.dataset_id} ref={requestedDatasetId === item.dataset_id ? requestedDataset : undefined}>
                   <div>
                     <strong>{item.name}</strong>
-                    <small>{item.project_name}</small>
+                    <small>{item.project_name} · 首次发布{datasetVersionLabel(item.version_id)}</small>
                   </div>
                   <button type="button" className="dataset-secondary" onClick={() => onRun(item.dataset_id, item.name)}>
                     运行评测
@@ -295,7 +295,7 @@ export function DatasetWorkshop({ active, requestedDatasetId, experiments, runs,
                   <span>{typeof experiment.metadata?.experiment_label === "string"
                     ? experiment.metadata.experiment_label
                     : experiment.dataset_name}</span>
-                  {experiment.dataset_version_id ? <small>{datasetVersionLabel(experiment.dataset_version_id)}</small> : null}
+                  {experiment.dataset_version_id ? <small>实际运行{datasetVersionLabel(experiment.dataset_version_id)}</small> : null}
                 </button>
               </li>)}
             </ul>

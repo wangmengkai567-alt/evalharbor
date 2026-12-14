@@ -7,6 +7,7 @@ Numeric budget precedence is:
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Any, Mapping
 
@@ -48,16 +49,24 @@ def resolve_run_settings(
     sources: dict[str, str] = {}
 
     def pick(cli: Any, env_keys: tuple[str, ...], key: str, cast: Any) -> Any:
-        if cli is not None:
-            sources[key] = "cli"
-            return cast(cli)
-        for name in env_keys:
-            raw = environ.get(name)
-            if raw is not None and str(raw).strip():
-                sources[key] = f"env:{name}"
-                return cast(raw)
-        sources[key] = "benchmark"
-        return defaults[key]
+        source = "cli"
+        value = cli
+        if value is None:
+            for name in env_keys:
+                raw = environ.get(name)
+                if raw is not None and raw.strip():
+                    source, value = f"env:{name}", raw
+                    break
+            else:
+                source, value = "benchmark", defaults[key]
+        sources[key] = source
+        try:
+            parsed = cast(value)
+        except (ValueError, OverflowError):
+            raise ValueError(f"{key} ({source}) must be numeric") from None
+        if parsed <= 0 or (isinstance(parsed, float) and not math.isfinite(parsed)):
+            raise ValueError(f"{key} ({source}) must be finite and positive")
+        return parsed
 
     return {
         "max_turns": pick(
@@ -83,6 +92,12 @@ def resolve_run_settings(
         "grader": defaults["grader"],
         "sources": sources,
     }
+
+
+def agent_turn_limits(budget: Mapping[str, Any]) -> dict[str, int]:
+    """Registry builders keep only the name supported by their framework."""
+    turns = int(budget["max_turns"])
+    return {"max_turns": turns, "max_steps": turns}
 
 
 def apply_run_settings(settings: Mapping[str, Any]) -> None:

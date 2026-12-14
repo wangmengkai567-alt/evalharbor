@@ -1316,8 +1316,14 @@ samp {
   content: " +";
   color: var(--accent);
 }
-.summary-config[open] summary::after {
+.summary-config details[open] > summary::after,
+.summary-config[open] > summary::after {
   content: " -";
+}
+.sample-task-ids {
+  margin-top: 12px;
+  max-height: 12rem;
+  overflow: auto;
 }
 .eval-info-card.embedded {
   margin-top: 9px;

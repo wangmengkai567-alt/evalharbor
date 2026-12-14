@@ -42,6 +42,17 @@ class SampleSelection:
     selected_n: int
     task_ids: tuple[str, ...]
 
+    def metadata(self) -> dict[str, object]:
+        return {
+            "sampling_strategy": self.strategy,
+            # A 63-bit seed must survive JSON parsing in browsers without rounding.
+            "sample_seed": str(self.seed) if self.seed is not None else None,
+            "requested_n": self.requested_n,
+            "available_n": self.available_n,
+            "selected_n": self.selected_n,
+            "sample_task_ids": list(self.task_ids),
+        }
+
 
 def _slug(value: object, *, fallback: str) -> str:
     text = _UNSAFE_NAME_CHARS.sub("-", str(value or "").strip())

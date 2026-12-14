@@ -24,7 +24,7 @@ export function BenchmarkRunList({ runs, datasetName, agentName = agentDisplayNa
           return (
             <li key={run.id}>
               <span>{datasetName(run.dataset)}</span>
-              <span className="muted">{agentName(run.agent)} · {run.version_id ? datasetVersionLabel(run.version_id) : run.n === "all" ? "全部样本" : `${run.n} 道题`}</span>
+              <span className="muted">{agentName(run.agent)} · {run.version_id ? `提交${datasetVersionLabel(run.version_id)}` : run.n === "all" ? "全部样本" : `${run.n} 道题`}</span>
               <button type="button" onClick={() => onOpen(run)} title={run.message}>
                 {benchmarkRunLabel(run)}
               </button>

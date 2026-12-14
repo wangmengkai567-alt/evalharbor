@@ -21,8 +21,10 @@ from ageneval.task.core import setup_instrumentation
 from ageneval.task.orchestrator.executor import _execute_attempt
 from ageneval.task.orchestrator.schema import LifecycleEvent, TrialResult
 from ageneval.task.orchestrator.state import atomic_write_json
-from ageneval.task.runners import framework_for_agent
+from ageneval.task.runners import apply_run_settings, framework_for_agent
+from ageneval.task.runners.settings import agent_turn_limits
 from ageneval.task.sandbox import set_activity_callback
+from experiment_result import redact_credentials
 
 
 def _read_initial_message(fd: int) -> tuple[bytes, bytes]:
@@ -146,6 +148,16 @@ async def _run(payload: dict[str, Any], protocol: Protocol) -> TrialResult:
         base_url=payload.get("base_url"),
         api_key=api_key,
     )
+    # CLI trials already resolved the budget. Campaigns use their model profile.
+    agent_kwargs_override = None
+    if "run_budget" in payload:
+        budget = payload["run_budget"]
+        apply_run_settings(budget)
+        agent_kwargs_override = {"model": profile.model, **agent_turn_limits(budget)}
+        if payload["pass_api_key"]:
+            agent_kwargs_override["api_key"] = api_key
+        if resolved.base_url:
+            agent_kwargs_override["api_base"] = resolved.base_url
     provider = setup_instrumentation(
         project_name=payload["project_name"],
         endpoint=payload.get("otel_endpoint"),
@@ -160,15 +172,6 @@ async def _run(payload: dict[str, Any], protocol: Protocol) -> TrialResult:
     )
     set_activity_callback(protocol.activity)
     context_token = attach(extract(payload.get("trace_context") or {}))
-    agent_kwargs_override = payload.get("agent_kwargs")
-    if isinstance(agent_kwargs_override, dict):
-        agent_kwargs_override = dict(agent_kwargs_override)
-        legacy_key = os.environ.get("A2E_TRIAL_LEGACY_API_KEY")
-        legacy_base = os.environ.get("A2E_TRIAL_LEGACY_API_BASE")
-        if legacy_key:
-            agent_kwargs_override["api_key"] = legacy_key
-        if legacy_base:
-            agent_kwargs_override["api_base"] = legacy_base
     try:
         return await _execute_attempt(
             cell=payload["cell"],
@@ -238,7 +241,10 @@ def main() -> int:
     if not result_path_value:
         raise RuntimeError("A2E_TRIAL_RESULT_PATH is missing")
     result_path = Path(result_path_value).resolve()
-    atomic_write_json(result_path, result.model_dump(mode="json"))
+    record = result.model_dump(mode="json")
+    # Keep protocol identity intact while scrubbing evidence before the first disk write.
+    record.update(redact_credentials({key: record[key] for key in ("output", "grades", "error")}))
+    atomic_write_json(result_path, record)
     raw = result_path.read_bytes()
     # os.write bypasses redirect_stdout and preserves the protocol channel.
     # The notification stays tiny regardless of agent output or CTRF size.

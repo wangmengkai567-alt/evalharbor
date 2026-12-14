@@ -21,6 +21,7 @@ interface Props {
   agentsError?: string;
   experiments: ExperimentSummary[];
   run: BenchmarkRun | undefined;
+  versionError?: string;
   onClose: () => void;
   onSubmitted: (run: BenchmarkRun) => void;
   onViewResult: (experimentId: string, panel: 1 | 2) => void;
@@ -32,7 +33,7 @@ function createSubmissionId() {
 }
 
 export function BenchmarkRunDialog({
-  dataset, name, generated, agents, agentsError, experiments, run, onClose, onSubmitted, onViewResult,
+  dataset, name, generated, agents, agentsError, experiments, run, versionError, onClose, onSubmitted, onViewResult,
 }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const attempt = useRef<{ snapshot: string; id: string } | null>(null);
@@ -47,8 +48,10 @@ export function BenchmarkRunDialog({
   const [submitError, setSubmitError] = useState("");
   const busy = submitting || Boolean(run && isBenchmarkRunActive(run));
   const selectedAgent = agents?.find(({ id }) => id === agentId) ?? agents?.[0];
-  const selectedVersion = versions?.find(({ version_id }) => version_id === versionId) ?? versions?.[0];
-  const history = generated ? experiments.filter((entry) => entry.dataset_version_id === selectedVersion?.version_id) : experiments;
+  const selectedVersion = versions?.find(({ version_id }) => version_id === versionId);
+  const history = generated
+    ? experiments.filter((entry) => selectedVersion && entry.dataset_id === dataset && entry.dataset_version_id === selectedVersion.version_id)
+    : experiments;
   const selectedHistory = history.find(({ id }) => id === historyId) ?? history[0];
   const showRunForm = generated || Boolean(agents?.length);
   const canRun = Boolean(selectedAgent && (!generated || selectedVersion));
@@ -111,7 +114,7 @@ export function BenchmarkRunDialog({
           <strong>{benchmarkRunLabel(run)}</strong>
           <span>
             {agents?.find(({ id }) => id === run.agent)?.label ?? agentDisplayName(run.agent)}
-            {" · "}{run.version_id ? datasetVersionLabel(run.version_id) : run.n === "all" ? "全部样本" : `${run.n} 道题`}
+            {" · "}{run.version_id ? `提交${datasetVersionLabel(run.version_id)}` : run.n === "all" ? "全部样本" : `${run.n} 道题`}
           </span>
           <p>{run.status === "done" && !isBenchmarkRunComplete(run) ? "历史任务缺少完整性记录。" : run.message}</p>
           {run.summary && (
@@ -128,7 +131,7 @@ export function BenchmarkRunDialog({
               )}
             </p>
           )}
-          {resultId ? (
+          {versionError ? <p role="alert">{versionError}</p> : resultId ? (
             <button type="button" onClick={() => onViewResult(resultId, isBenchmarkRunComplete(run) ? 2 : 1)}>
               {isBenchmarkRunComplete(run) ? "查看评估" : "查看轨迹"}
             </button>
@@ -146,9 +149,12 @@ export function BenchmarkRunDialog({
         {showRunForm ? (
           <fieldset className="bench-run-setup" disabled={busy}>
             {generated ? (
-              <label>测试集版本
-                <select value={selectedVersion?.version_id ?? ""} disabled={!versions?.length} onChange={(event) => setVersionId(event.currentTarget.value)}>
+              <label>可选版本
+                <select required value={selectedVersion?.version_id ?? ""} disabled={!versions?.length} onChange={(event) => setVersionId(event.currentTarget.value)}>
                   {!versions?.length ? <option value="">{versions === null && !versionsError ? "正在加载版本…" : "暂无可用版本"}</option> : null}
+                  {versions?.length && !selectedVersion ? (
+                    <option value="" disabled>{versionId ? "原版本不可用，请重新选择" : "请选择运行版本"}</option>
+                  ) : null}
                   {versions?.map(({ version_id }) => <option key={version_id} value={version_id}>{datasetVersionLabel(version_id)}</option>)}
                 </select>
               </label>
@@ -173,7 +179,7 @@ export function BenchmarkRunDialog({
                 {history.map((experiment) => {
                   const framework = dbAgentFromExperiment(experiment);
                   return <option key={experiment.id} value={experiment.id}>
-                    {runLabel(experiment)}{framework ? ` · ${agentDisplayName(framework.label)}` : ""}
+                    {experiment.dataset_version_id && `${datasetVersionLabel(experiment.dataset_version_id)} · `}{runLabel(experiment)}{framework ? ` · ${agentDisplayName(framework.label)}` : ""}
                   </option>;
                 })}
               </select>

@@ -206,12 +206,15 @@ async def create_experiment(
             dataset_version_globalid = GlobalID("DatasetVersion", str(dataset_version_id))
         else:
             dataset_version = await session.execute(
-                select(models.DatasetVersion).where(models.DatasetVersion.id == dataset_version_id)
+                select(models.DatasetVersion).where(
+                    models.DatasetVersion.id == dataset_version_id,
+                    models.DatasetVersion.dataset_id == dataset_rowid,
+                )
             )
             dataset_version = dataset_version.scalar()
             if not dataset_version:
                 raise HTTPException(
-                    detail=f"DatasetVersion with ID {dataset_version_globalid} does not exist",
+                    detail=f"Dataset {dataset_globalid} has no version {dataset_version_globalid}",
                     status_code=404,
                 )
         user_id: Optional[int] = None

@@ -44,7 +44,7 @@ export function ExperimentHistory({ runs, experiments, benchmarks, loading, navi
                   <span className="dashboard-icon dashboard-icon--experiments" aria-hidden="true"><ConsoleIcon name="experiments" size={21} /></span>
                   <div className="catalog-item-name" role="cell">
                     <strong>{benchmark ? benchmarkDisplayName(benchmark) : experiment.dataset_name}</strong>
-                    <small>{experiment.dataset_version_id && datasetVersionLabel(experiment.dataset_version_id)} · {runLabel(experiment)}</small>
+                    <small>{experiment.dataset_version_id ? `实际运行${datasetVersionLabel(experiment.dataset_version_id)}` : "版本未知"} · {runLabel(experiment)}</small>
                   </div>
                   <span className="catalog-cell" role="cell">{agent ? agentDisplayName(agent.label) : "—"}</span>
                   <span className="catalog-cell catalog-num" data-title="执行成功" role="cell">
@@ -60,8 +60,10 @@ export function ExperimentHistory({ runs, experiments, benchmarks, loading, navi
                     <small>运行 {formatScore(s.primary.run_mean)}</small>
                   </span>
                   <div className="catalog-actions" role="cell">
-                    <button type="button" className="console-secondary" onClick={() => navigate("trace", experiment.id)}>查看轨迹</button>
-                    <button type="button" className="console-primary" onClick={() => navigate("evaluation", experiment.id)}>查看结果</button>
+                    {experiment.versionError ? <span role="alert">{experiment.versionError}</span> : <>
+                      <button type="button" className="console-secondary" onClick={() => navigate("trace", experiment.id)}>查看轨迹</button>
+                      <button type="button" className="console-primary" onClick={() => navigate("evaluation", experiment.id)}>查看结果</button>
+                    </>}
                   </div>
                 </li>
               );

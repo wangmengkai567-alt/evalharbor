@@ -50,6 +50,7 @@ export interface ExperimentSummary {
   id: string;
   dataset_id: string;
   dataset_version_id?: string;
+  versionError?: string;
   name?: string;
   dataset_name: string;
   created_at?: string;

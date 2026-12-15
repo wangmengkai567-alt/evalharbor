@@ -17,14 +17,18 @@ from opentelemetry import trace
 from opentelemetry.trace import StatusCode
 
 API_BASE = "https://kb.mywmk.website/api"
+_STREAM_INTERRUPTED = "知识库问答连接在结束事件前断开。"
 _tracer = trace.get_tracer(__name__)
 
 
+class _RagStreamError(ValueError):
+    """Only fixed, local diagnostics may be saved with a failed run."""
+
+
 async def _read_rag_result(
-    response: httpx.Response,
-) -> tuple[dict[str, Any], list[tuple[int, dict[str, Any]]], int]:
+    response: httpx.Response, events: list[tuple[int, dict[str, Any]]],
+) -> tuple[dict[str, Any], int]:
     data: list[str] = []
-    events: list[tuple[int, dict[str, Any]]] = []
     result = None
     result_received_at = 0
     async for line in response.aiter_lines():
@@ -35,13 +39,13 @@ async def _read_rag_result(
             data.clear()
             if payload == "[DONE]":
                 if result is None:
-                    raise ValueError("知识库响应没有返回最终结果。")
-                return result, events, result_received_at
+                    raise _RagStreamError("知识库响应没有返回最终结果。")
+                return result, result_received_at
             message = json.loads(payload)
             if message["type"] == "error":
-                raise RuntimeError("知识库服务返回问答错误。")
+                raise _RagStreamError("知识库服务返回问答错误。")
             if result is not None:
-                raise ValueError("知识库在最终结果后发送了额外事件。")
+                raise _RagStreamError("知识库在最终结果后发送了额外事件。")
             if message["type"] == "event":
                 event = {
                     "sequence": message["sequence"],
@@ -55,7 +59,7 @@ async def _read_rag_result(
             if message["type"] == "result":
                 result_received_at = time_ns()
                 result = message
-    raise ValueError("知识库问答连接在结束事件前断开。")
+    raise _RagStreamError(_STREAM_INTERRUPTED)
 
 
 @dataclass
@@ -78,6 +82,8 @@ class KnowledgeBaseAgent(AgentRunner):
         url = f"{API_BASE}/v1/knowledge/bases/{first_base}/rag/query/stream"
         headers = {"Accept": "text/event-stream", "Authorization": f"Bearer {self.access_token}"}
         arguments = json.dumps(payload, ensure_ascii=False)
+        events: list[tuple[int, dict[str, Any]]] = []
+        observation = {"scope": "outer", "complete": False, "source": "rag_sse"}
         with _tracer.start_as_current_span(
             "tool.rag_query",
             attributes={
@@ -96,7 +102,29 @@ class KnowledgeBaseAgent(AgentRunner):
                     if response.status_code in (401, 403):
                         raise PermissionError("知识库令牌无效或账号没有该知识库的访问权限。")
                     response.raise_for_status()
-                    result, events, result_received_at = await _read_rag_result(response)
+                    try:
+                        result, result_received_at = await _read_rag_result(response, events)
+                    except (_RagStreamError, httpx.ReadError, httpx.RemoteProtocolError) as exc:
+                        reason = str(exc) if isinstance(exc, _RagStreamError) else _STREAM_INTERRUPTED
+                        starts = sum(event["kind"] == "model_started" for _, event in events)
+                        span.set_status(StatusCode.ERROR, reason)
+                        return TaskTrace(
+                            task_id=task.task_id,
+                            agent_name=self.name,
+                            status="error",
+                            error=reason,
+                            turns=starts,
+                            tool_calls=(ToolCall(name="rag_query", arguments=payload, error=reason),),
+                            raw={
+                                "tool_observation": observation,
+                                "execution_events": [event for _, event in events],
+                                "model_activity": {
+                                    "aggregate": True,
+                                    "observed_starts": starts,
+                                    "token_source": "unknown",
+                                },
+                            },
+                        )
 
             usage = result.get("usage")
             actual_tokens = usage.get("actual_total_tokens") if isinstance(usage, dict) else None
@@ -157,7 +185,7 @@ class KnowledgeBaseAgent(AgentRunner):
                 "final_state": {"rerank": False},
                 "agent_model": result["model"],
                 "evidence": sources,
-                "tool_observation": {"scope": "outer", "complete": False, "source": "rag_sse"},
+                "tool_observation": observation,
                 "model_activity": activity,
                 "execution_events": [event for _, event in events],
                 **({"total_token_usage": actual_tokens} if actual_tokens is not None else {}),

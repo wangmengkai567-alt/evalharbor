@@ -195,6 +195,9 @@ function SampleDetails({ row, metricGroup, setMetricGroup }: {
         {rec.primary_metric && !primary && grade != null && (
           <p className="muted">主评分尚未确认写入，原始判分报告已保留。</p>
         )}
+        {typeof out.error === "string" && out.error && (
+          <p className="muted run-reason">执行错误 · {out.error}</p>
+        )}
         <p className="muted run-reason">评分原因 · {row.reason}</p>
         {tools.outer && (
           <p className="muted">仅观测到外层调用。远端内部工具的调用情况未知。</p>

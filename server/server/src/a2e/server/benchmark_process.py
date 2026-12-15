@@ -29,6 +29,7 @@ def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
         "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR",
         "USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA", "LANG", "UV_CACHE_DIR",
         "UV_PYTHON_INSTALL_DIR", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
+        "HF_HOME", "HF_DATASETS_CACHE",
     }
     if spec:
         names.update({
@@ -42,7 +43,7 @@ def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
             names.update({"A2E_DATASET_JUDGE_MODEL", "A2E_KB_IDS", "A2E_KB_ACCESS_TOKEN"})
         else:
             names.update({
-                "HF_HOME", "HF_ENDPOINT", "HF_HUB_OFFLINE", "HF_DATASETS_CACHE", "HF_TOKEN",
+                "HF_ENDPOINT", "HF_HUB_OFFLINE", "HF_TOKEN",
                 "A2E_LEGACY_RUN_ROOT", "A2E_SANDBOX_CLEANUP", "DOCKER_HOST",
             })
             if "--agent=claude-sdk" in spec.arguments:
@@ -89,11 +90,11 @@ def installed_factories(entries: tuple[str, ...]) -> set[int]:
 
 
 def read_registry() -> dict[str, Any]:
-    command, root = _task_command("run_experiment.py", ("--list",))
+    command, root = _task_command("web_registry.py", ())
     completed = subprocess.run(
         command,
         cwd=root,
-        env=_task_env(),
+        env={**_task_env(), "HF_HUB_OFFLINE": "1"},
         capture_output=True,
         encoding="utf-8",
         errors="replace",

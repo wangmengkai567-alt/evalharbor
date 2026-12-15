@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from collections.abc import Callable, Coroutine
 from typing import Annotated, Any
 from uuid import UUID, uuid4
@@ -19,8 +18,8 @@ from a2e.db.insertion.helpers import insert_on_conflict
 from a2e.db.models import AdapterSettings, Dataset, DatasetVersion, WebModelProfile
 from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.authorization import is_admin, is_not_locked, require_admin
+from a2e.server.benchmark_capabilities import capabilities, load_registry, validate_combination
 from a2e.server.benchmark_commands import (
-    WORKSPACE_RUN_OPTIONS,
     ExperimentCommand,
     ExperimentRunRequest,
     GeneratedRunRequest,
@@ -29,7 +28,6 @@ from a2e.server.benchmark_commands import (
     generated_command,
 )
 from a2e.server.benchmark_outcomes import experiment_outcome
-from a2e.server.benchmark_process import read_registry
 from a2e.server.benchmark_runs import (
     read_jobs,
     register_job,
@@ -139,19 +137,17 @@ async def check_profile(request: Request, profile_id: str) -> dict[str, str]:
 
 @a2e_router.get("/registry")
 def get_registry() -> JSONResponse:
-    try:
-        return JSONResponse(read_registry())
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except subprocess.TimeoutExpired as exc:
-        raise HTTPException(status_code=503, detail="读取评测选项超时。") from exc
-    except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=503, detail="无法读取 task 环境中的评测选项。") from exc
+    return JSONResponse(load_registry())
+
+
+@a2e_router.get("/capabilities")
+async def get_capabilities(request: Request) -> dict[str, Any]:
+    return await capabilities(request.app.state.db)
 
 
 @a2e_router.get("/run-options")
-def get_workspace_run_options() -> dict[str, list[str]]:
-    return WORKSPACE_RUN_OPTIONS
+async def get_workspace_run_options(request: Request) -> dict[str, list[str]]:
+    return (await capabilities(request.app.state.db))["options"]
 
 
 @a2e_router.get("/generated-run-requirements")
@@ -262,8 +258,7 @@ async def run_experiment(
                 raise HTTPException(422, detail="运行自建测试集必须指定版本。")
         if req.model_profile and any(v is not None for v in (req.model, req.api_base, req.api_key)):
             raise HTTPException(422, "选用配置时不能覆盖模型、服务地址或凭据。")
-        if req.model_profile and req.agent not in WORKSPACE_RUN_OPTIONS.get(req.dataset, []):
-            raise HTTPException(422, "所选基准和框架不支持网页模型配置。")
+        await validate_combination(request.app.state.db, req)
         target = await resolve_profile(request.app.state.db, req.model_profile, "target")
         command = benchmark_command(req, target)
     else:

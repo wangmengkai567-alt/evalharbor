@@ -33,18 +33,23 @@ export const BENCHMARKS: Benchmark[] = [
   { name: "TruthfulQA", cat: 1, year: "2021", diff: "med", key: "truthfulqa", aliases: ["truthful-qa"] },
   { name: "GPQA", cat: 1, year: "2023", diff: "hard", key: "gpqa" },
   { name: "DeepSearchQA", cat: 2, year: "2025", diff: "front", dim: 2, key: "deepsearchqa", aliases: ["deep-search-qa"] },
-  { name: "GDPval", cat: 2, year: "2025", diff: "front", dim: 2, key: "gdpval", aliases: ["gdp-val"] },
+  { name: "GDPval", cat: 2, year: "2025", diff: "front", dim: 2, key: "gdpval-aa", aliases: ["gdpval", "gdp-val"] },
   { name: "Traject-Bench", cat: 3, year: "2025", diff: "hard", dim: 2, key: "traject-bench", aliases: ["trajectbench"] },
   { name: "τ-bench", cat: 3, year: "2024", diff: "hard", dim: 2, key: "tau-bench", aliases: ["taubench"] },
-  { name: "τ²-bench", cat: 3, year: "2025", diff: "front", dim: 2, key: "tau2-bench", aliases: ["tau2", "tau2bench"] },
-  { name: "τ³-bench", cat: 3, year: "2026", diff: "front", dim: 2, key: "tau3-bench", aliases: ["tau3", "tau3bench"] },
+  { name: "τ²-bench", cat: 3, year: "2025", diff: "front", dim: 2, key: "tau2", aliases: ["tau2-bench", "tau2bench"] },
+  { name: "τ³-bench", cat: 3, year: "2026", diff: "front", dim: 2, key: "tau3", aliases: ["tau3-bench", "tau3bench"] },
   { name: "Terminal-Bench 2.1", cat: 0, year: "2026", diff: "front", dim: 2, key: "terminal-bench-2.1", aliases: ["terminalbench21", "terminal-bench-2-1", "tb21"] },
 ];
 
 export function normKey(s: string): string {
   return String(s || "")
     .toLowerCase()
+    .replace(/τ/g, "tau").replace(/²/g, "2").replace(/³/g, "3")
     .replace(/[^a-z0-9]/g, "");
+}
+
+export function catalogId(id: string): string {
+  return BENCHMARKS.find((b) => b.aliases?.includes(id))?.key ?? id;
 }
 
 export function benchKey(b: Benchmark): string {
@@ -71,11 +76,11 @@ const BENCHMARK_DISPLAY_NAMES: Record<string, string> = {
   truthfulqa: "真实性问答",
   gpqa: "研究生级科学问答",
   deepsearchqa: "深度检索问答",
-  gdpval: "专业工作任务",
+  gdpvalaa: "专业工作任务",
   trajectbench: "工具调用轨迹",
   taubench: "对话式工具使用",
-  tau2bench: "对话式工具使用二代",
-  tau3bench: "对话式工具使用三代",
+  tau2: "对话式工具使用二代",
+  tau3: "对话式工具使用三代",
   terminalbench21: "终端操作基准 2.1",
 };
 
@@ -152,11 +157,5 @@ export function benchExperiments(b: Benchmark, experiments: ExperimentSummary[])
     const ids = new Set(b.experimentIds);
     return experiments.filter((e) => ids.has(e.id));
   }
-  const key = normKey(benchKey(b));
-  if (!key) return [];
-  return experiments.filter((e) => {
-    const metaAgent = String(e.metadata?.agent ?? "");
-    const haystack = normKey(`${e.name || ""} ${e.dataset_name || ""} ${e.project_name || ""} ${metaAgent}`);
-    return haystack.includes(key);
-  });
+  return experiments.filter((experiment) => staticBenchmarkForExperiment(experiment)?.key === b.key);
 }

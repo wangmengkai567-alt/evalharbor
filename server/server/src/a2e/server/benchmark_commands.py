@@ -10,8 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 from a2e.server.generated_adapters import AdapterId, GeneratedAdapter
 from a2e.server.model_profiles import ProfileChoice, ResolvedProfile, snapshot
 
-WORKSPACE_RUN_OPTIONS = {"mmlu": ["agno", "langgraph"], "mmlu-pro": ["agno", "langgraph"]}
-
 
 class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -53,11 +51,9 @@ def benchmark_command(
     request: RunRequest, target: ResolvedProfile | None = None,
 ) -> ExperimentCommand:
     args = [f"--dataset={request.dataset}", f"--agent={request.agent}", f"--n={request.n}"]
-    if request.domain:
-        args.append(f"--domain={request.domain}")
     if request.model:
         args.append(f"--model={request.model}")
-    overrides = {}
+    overrides = {"HF_HUB_OFFLINE": "1", "OPENAI_AGENTS_DISABLE_TRACING": "true"}
     if request.api_base:
         overrides["OPENAI_API_BASE"] = request.api_base
     if request.api_key:

@@ -200,8 +200,14 @@ def build_experiment_metadata(*, agent_name: str, agent: Any, sdk: str) -> dict[
 def list_registries() -> dict[str, Any]:
     """Return datasets, agents, and each benchmark-owned primary grader."""
     grader_meta = {}
+    missing_graders = {}
     for name in sorted(DATASETS):
-        spec = grader_for_dataset(name)
+        try:
+            spec = grader_for_dataset(name)
+        except ImportError as exc:
+            # A missing optional package only blocks the benchmarks that need it.
+            missing_graders[name] = exc.name or name
+            continue
         grader_meta[name] = {
             "id": spec.id,
             "mode": spec.mode,
@@ -226,7 +232,8 @@ def list_registries() -> dict[str, Any]:
         "dataset_meta": {
             name: {
                 "kind": meta.get("kind", "qa"),
-                "grader": grader_meta[name],
+                "grader": grader_meta.get(name),
+                "missing_grader_module": missing_graders.get(name),
             }
             for name, meta in DATASETS.items()
         },

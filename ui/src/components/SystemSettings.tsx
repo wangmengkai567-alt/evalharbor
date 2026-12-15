@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { listGeneratedAdapters, type BenchmarkRunOptions, type RunAgentOption } from "../api/benchmarkRuns";
+import { listGeneratedAdapters, type Capabilities, type RunAgentOption } from "../api/benchmarkRuns";
 import {
   checkLabels, checkProfile, purposes, saveAdapter, saveProfile, setProfileStatus, type ModelProfile, type Purpose,
 } from "../api/modelProfiles";
@@ -19,8 +19,9 @@ const initial: ModelProfile = {
   base_url: "", credential_ref: "", enabled: true, configured: false,
 };
 
-export function SystemSettings({ options, onAdaptersChanged }: {
-  options: BenchmarkRunOptions | null;
+export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged }: {
+  registry: Capabilities | null;
+  onProfilesChanged: () => void;
   onAdaptersChanged: () => void;
 }) {
   const { data, error, reload } = useProfiles();
@@ -62,6 +63,7 @@ export function SystemSettings({ options, onAdaptersChanged }: {
       const result = await (toggle ? setProfileStatus(profile) : saveProfile(profile));
       setEditing(undefined);
       reload();
+      onProfilesChanged();
       return `已保存 ${result.name} · v${result.version}，${result.enabled ? "已启用" : "已停用"}。`;
     });
   }
@@ -150,11 +152,13 @@ export function SystemSettings({ options, onAdaptersChanged }: {
       {data && !models && <>
         <section className="dataset-card">
           <h2>内置框架</h2>
-          {!options && <p>尚未取得框架列表。</p>}
-          {[...new Set(Object.values(options ?? {}).flat())].map((id) => (
-            <div className="settings-row" key={id}><strong>{agentDisplayName(id)}（{id}）</strong>
-              <p>{Object.keys(options ?? {}).filter((dataset) => options?.[dataset].includes(id)).join(" · ")}</p></div>
-          ))}
+          {!registry && <p>尚未取得框架列表。</p>}
+          {registry && Object.entries(registry.agents).map(([id, info]) => {
+            const supported = Object.keys(registry.options).filter((key) => registry.options[key].includes(id));
+            return <div className="settings-row" key={id}><strong>{agentDisplayName(id)}（{id}）</strong>
+              <p>{info.isolated ? "需要独立环境" : info.missing.length ? "依赖缺失" : supported.length ? supported.join(" · ") : "暂无可运行组合"}</p>
+            </div>;
+          })}
         </section>
         <section className="dataset-card dataset-fields">
           <h2>自定义适配器</h2>

@@ -1,0 +1,35 @@
+.benchmark-catalog .catalog-head .dashboard-icon { height: 0; }
+.bench-run-dialog:has(.bench-availability) {
+  width: min(540px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+.bench-availability {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.bench-availability-title, .bench-availability li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.bench-availability-title strong, .bench-availability li strong { color: var(--text); }
+.bench-availability-title button { flex-shrink: 0; padding: 4px 10px; }
+.bench-availability summary { cursor: pointer; color: var(--accent); padding-block: 4px; }
+.bench-availability ul { margin: 0; padding: 0; }
+.bench-availability li { padding-block: 6px; border-top: 1px solid var(--hair); }
+.bench-availability li strong { flex-shrink: 0; }
+.bench-availability li span { text-align: right; }
+.bench-availability small { display: block; }
+.bench-guidance {
+  padding: 7px 10px;
+  margin-block: 3px;
+  background: var(--card);
+  border-left: 3px solid var(--hair-strong);
+}

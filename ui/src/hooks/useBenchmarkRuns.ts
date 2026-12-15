@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
 import {
-  getBenchmarkRunOptions,
+  getCapabilities,
   isBenchmarkRunActive,
   listBenchmarkRuns,
   listGeneratedAdapters,
   type BenchmarkRun,
-  type BenchmarkRunOptions,
+  type Capabilities,
   type RunAgentOption,
 } from "../api/benchmarkRuns";
 
 export function useBenchmarkRuns() {
-  const [options, setOptions] = useState<BenchmarkRunOptions | null>(null);
+  const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
+  const [revision, setRevision] = useState(0);
   const [optionsError, setOptionsError] = useState("");
   const [adapterRevision, setAdapterRevision] = useState(0);
   const [adapters, setAdapters] = useState<RunAgentOption[] | null>(null);
@@ -21,9 +22,16 @@ export function useBenchmarkRuns() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void getBenchmarkRunOptions(controller.signal)
-      .then((value) => { if (!controller.signal.aborted) setOptions(value); })
+    setCapabilities(null);
+    setOptionsError("");
+    void getCapabilities(controller.signal)
+      .then((value) => { if (!controller.signal.aborted) setCapabilities(value); })
       .catch((error: Error) => { if (!controller.signal.aborted) setOptionsError(error.message); });
+    return () => controller.abort();
+  }, [revision]);
+
+  useEffect(() => {
+    const controller = new AbortController();
     setAdaptersError("");
     void listGeneratedAdapters(controller.signal)
       .then((value) => { if (!controller.signal.aborted) setAdapters(value); })
@@ -69,5 +77,10 @@ export function useBenchmarkRuns() {
     setRefresh((value) => value + 1);
   }
 
-  return { options, optionsError, adapters, adaptersError, runs, runsError, track, refreshAdapters: () => setAdapterRevision((value) => value + 1) };
+  return {
+    capabilities, options: capabilities?.options ?? null, optionsError,
+    adapters, adaptersError, runs, runsError, track,
+    refreshCapabilities: () => setRevision((value) => value + 1),
+    refreshAdapters: () => setAdapterRevision((value) => value + 1),
+  };
 }

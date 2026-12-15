@@ -7,6 +7,7 @@ import {
   isBenchmarkRunActive,
   startBenchmarkRun,
   type BenchmarkRun,
+  type Capabilities,
   type BenchmarkRunRequest,
   type RunAgentOption,
 } from "../api/benchmarkRuns";
@@ -15,6 +16,7 @@ import type { ProfileChoice } from "../api/modelProfiles";
 import { ProfileSelect, useProfiles } from "./ProfileSelect";
 import type { ExperimentSummary } from "../api/types";
 import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
+import { BenchmarkAvailability } from "./BenchmarkAvailability";
 import { runLabel } from "./TraceControls";
 
 interface Props {
@@ -23,6 +25,8 @@ interface Props {
   generated: boolean;
   agents: RunAgentOption[] | null;
   agentsError?: string;
+  capabilities: Capabilities | null;
+  refreshCapabilities: () => void;
   experiments: ExperimentSummary[];
   run: BenchmarkRun | undefined;
   versionError?: string;
@@ -37,7 +41,7 @@ function createSubmissionId() {
 }
 
 export function BenchmarkRunDialog({
-  dataset, name, generated, agents, agentsError, experiments, run, versionError, onClose, onSubmitted, onViewResult,
+  dataset, name, generated, agents, agentsError, capabilities, refreshCapabilities, experiments, run, versionError, onClose, onSubmitted, onViewResult,
 }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const attempt = useRef<{ snapshot: string; id: string } | null>(null);
@@ -52,6 +56,7 @@ export function BenchmarkRunDialog({
   const [submitError, setSubmitError] = useState("");
   const busy = submitting || Boolean(run && isBenchmarkRunActive(run));
   const profiles = useProfiles();
+  const capability = capabilities?.benchmarks[dataset];
   const [target, setTarget] = useState<ProfileChoice>();
   const [judge, setJudge] = useState<ProfileChoice>();
   const [requirements, setRequirements] = useState<GeneratedRequirements>();
@@ -126,6 +131,11 @@ export function BenchmarkRunDialog({
       attempt.current = null;
       onSubmitted(submitted);
     } catch (error) {
+      if (!generated) {
+        refreshCapabilities();
+        profiles.reload();
+        setTarget(undefined);
+      }
       setSubmitError(`提交实验失败。${error instanceof Error ? error.message : String(error)}`);
     } finally {
       submittingRef.current = false;
@@ -170,11 +180,13 @@ export function BenchmarkRunDialog({
         </div>
       ) : null}
 
-      {!showRunForm && !agentsError ? (
-        <p className="muted" role="status">
-          {agents === null ? "正在查询网页运行状态…" : "此基准暂未开放网页运行。"}
-        </p>
-      ) : null}
+      {!generated && <BenchmarkAvailability dataset={dataset} capabilities={capabilities} error={agentsError}
+        onRefresh={() => {
+          setSubmitError("");
+          refreshCapabilities();
+          profiles.reload();
+          setTarget(undefined);
+        }} />}
 
       <form onSubmit={(event) => void start(event)}>
         {showRunForm ? (
@@ -205,7 +217,7 @@ export function BenchmarkRunDialog({
             {requirements && !requirements.needs_judge && <small>全部用例按固定答案评分，无需裁判模型。</small>}
             {generated ? null : (
               <label>样本数
-                <input type="number" min={1} step={1} required value={n} onChange={(event) => setN(event.currentTarget.value)} />
+                <input type="number" min={1} max={capability?.samples ?? undefined} step={1} required value={n} onChange={(event) => setN(event.currentTarget.value)} />
               </label>
             )}
           </fieldset>

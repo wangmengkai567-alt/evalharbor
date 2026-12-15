@@ -3,7 +3,7 @@ import { isBenchmarkRunActive, isBenchmarkRunComplete, type BenchmarkRun } from 
 import { datasetVersionLabel } from "../api/generatedDatasets";
 import type { DatasetSummary } from "../api/experiments";
 import type { AgentInfo, ExperimentSummary } from "../api/types";
-import { benchExperiments, benchmarkDisplayName, benchKey, normKey, type Benchmark } from "../data/benchmarks";
+import { benchExperiments, benchmarkDisplayName, benchKey, catalogId, normKey, type Benchmark } from "../data/benchmarks";
 import type { useBenchmarkRuns } from "../hooks/useBenchmarkRuns";
 import { useExperimentResult } from "../hooks/useExperimentResult";
 import { useRunSelection } from "../hooks/useRunSelection";
@@ -49,7 +49,7 @@ export function Deck({
   const [lastExperimentId, setLastExperimentId] = useState<string | null>(null);
   const selectedId = (resultPage && requestedId) || lastExperimentId
     || defaultExperimentId(availableExperiments, benchmarks) || availableExperiments[0]?.id || experiments.find((exp) => !exp.versionError)?.id;
-  const { options, optionsError, adapters, adaptersError, runs, runsError, track } = runState;
+  const { capabilities, refreshCapabilities, options, optionsError, adapters, adaptersError, runs, runsError, track } = runState;
   const runnableBenchmarks = useMemo(() => options && new Set(Object.keys(options)), [options]);
   const [runDialog, setRunDialog] = useState<{ dataset: string; jobId?: string; generatedName?: string } | null>(null);
   const [autoOpenJobId, setAutoOpenJobId] = useState<string | null>(null);
@@ -59,7 +59,7 @@ export function Deck({
   const generatedDialog = runDialog?.generatedName !== undefined;
   const generatedAgentName = (id: string) => adapters?.find((adapter) => adapter.id === id)?.label ?? id;
   function benchmarkName(id: string): string {
-    const benchmark = benchmarks.find((entry) => benchKey(entry) === id);
+    const benchmark = benchmarks.find((entry) => benchKey(entry) === catalogId(id));
     return benchmark ? benchmarkDisplayName(benchmark) : id;
   }
 
@@ -105,7 +105,7 @@ export function Deck({
 
   function onNewRun(run: BenchmarkRun) {
     track(run);
-    setRunDialog({ dataset: run.dataset, jobId: run.id, generatedName: runDialog?.generatedName });
+    setRunDialog({ dataset: run.version_id ? run.dataset : catalogId(run.dataset), jobId: run.id, generatedName: runDialog?.generatedName });
     setAutoOpenJobId(run.id);
   }
 
@@ -148,16 +148,17 @@ export function Deck({
     const generatedName = run.version_id
       ? jobDatasetName(run.dataset)
       : undefined;
-    setRunDialog({ dataset: run.dataset, jobId: run.id, generatedName });
+    setRunDialog({ dataset: run.version_id ? run.dataset : catalogId(run.dataset), jobId: run.id, generatedName });
   }
 
   return (
     <main className={resultPage ? "workspace workspace--result" : "workspace"}>
-      {page === "settings" && <SystemSettings options={options} onAdaptersChanged={runState.refreshAdapters} />}
+      {page === "settings" && <SystemSettings registry={capabilities} onProfilesChanged={refreshCapabilities} onAdaptersChanged={runState.refreshAdapters} />}
       {page === "tasks" && (
         <BenchmarkCatalog benchmarks={benchmarks} experiments={benchmarkExperiments}
           selectedKey={selectedBench ? normKey(benchKey(selectedBench)) : null}
-          runnable={runnableBenchmarks} optionsError={optionsError}
+          runnable={runnableBenchmarks} capabilities={capabilities} optionsError={optionsError}
+          onRefresh={refreshCapabilities}
           onOpen={(dataset) => setRunDialog({ dataset })} onView={(id) => navigate("evaluation", id)} />
       )}
 
@@ -252,6 +253,8 @@ export function Deck({
           name={runDialog.generatedName ?? benchmarkName(runDialog.dataset)}
           generated={generatedDialog}
           agents={generatedDialog ? adapters : options && (options[runDialog.dataset] ?? []).map((id) => ({ id, label: `${agentDisplayName(id)}（${id}）` }))}
+          capabilities={capabilities}
+          refreshCapabilities={refreshCapabilities}
           agentsError={generatedDialog ? adaptersError : optionsError}
           experiments={generatedDialog
             ? generatedExperiments.filter((experiment) => experiment.dataset_id === runDialog.dataset)

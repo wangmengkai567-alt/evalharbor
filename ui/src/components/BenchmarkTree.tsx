@@ -73,7 +73,7 @@ function BenchGrid({
                     >
                       <span className="bench-name">{benchmarkDisplayName(b)}</span>
                       <span className="bench-run-availability">
-                        {runnableBenchmarks ? (runnable ? "可运行 · " : "暂未开放运行 · ") : ""}
+                        {runnableBenchmarks ? (runnable ? "可运行 · " : "暂未开放运行 · ") : "状态待确认 · "}
                         {experimentCount ? `${experimentCount} 次实验` : "暂无实验"}
                       </span>
                       {b.date ? <span className="bench-date">{b.date}</span> : null}

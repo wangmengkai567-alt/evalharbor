@@ -1,7 +1,43 @@
 import type { ProfileChoice, ProfileSnapshot } from "./modelProfiles";
 import { fetchJSON } from "./client";
 
-export type BenchmarkRunOptions = Record<string, string[]>;
+export const reasonLabels = {
+  unregistered: "未注册",
+  sandbox_required: "需要沙盒",
+  incompatible: "框架不兼容",
+  dependency_missing: "依赖缺失",
+  data_missing: "数据缺失",
+  unverified: "待验证",
+  model_missing: "模型未配置",
+};
+
+export type Blocker = keyof typeof reasonLabels;
+
+export interface BenchmarkCapability {
+  kind: string | null;
+  grader: { id: string; version: string; official: boolean } | null;
+  source: string | null;
+  samples: number | null;
+  missing: string[];
+  combinations: Record<string, { verified: boolean; runnable: boolean; reasons: Blocker[] }>;
+  available: string[];
+}
+
+export interface Capabilities {
+  model_ready: boolean;
+  agents: Record<string, { framework: string; missing: string[]; isolated: boolean }>;
+  benchmarks: Record<string, BenchmarkCapability>;
+  guidance: Record<Blocker, string>;
+  options: Record<string, string[]>;
+}
+
+export function benchmarkStatus(row?: BenchmarkCapability): string {
+  if (!row) return "状态待确认";
+  if (row.available.length) return "可运行";
+  const pairs = Object.values(row.combinations);
+  const preferred = pairs.find((pair) => pair.verified) ?? pairs[0];
+  return reasonLabels[preferred.reasons[0]];
+}
 export type BenchmarkRunStatus = "pending" | "running" | "done" | "error" | "interrupted";
 
 const outcomeLabels = {
@@ -69,8 +105,8 @@ export function isBenchmarkRunActive(run: BenchmarkRun): boolean {
   return run.status === "pending" || run.status === "running";
 }
 
-export function getBenchmarkRunOptions(signal: AbortSignal): Promise<BenchmarkRunOptions> {
-  return fetchJSON("/v1/a2e/run-options", { signal });
+export function getCapabilities(signal: AbortSignal): Promise<Capabilities> {
+  return fetchJSON("/v1/a2e/capabilities", { signal, cache: "no-store" });
 }
 
 export interface GeneratedRequirements {

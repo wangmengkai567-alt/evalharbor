@@ -45,6 +45,12 @@ function infoItem(label: string, value: string) {
   );
 }
 
+function profileText(value: unknown) {
+  if (!value || typeof value !== "object") return "未知";
+  const profile = value as Record<string, unknown>;
+  return [configText(profile.name), "v" + configText(profile.version), configText(profile.provider), configText(profile.model)].join(" · ");
+}
+
 function configText(value: unknown, unit = "") {
   if (typeof value === "number" && Number.isFinite(value)) return `${value}${unit}`;
   return typeof value === "string" && value ? value : "—";
@@ -190,6 +196,10 @@ export function EvalPanel({
               <div className="info-grid">
                 {infoItem(metadata.dataset_source === "generated" ? "智能体适配器" : "智能体框架", agent ? agentDisplayName(agent.label) : "—")}
                 {infoItem("被测模型", testedAgentModel || "—")}
+                {infoItem("被测模型配置", profileText(metadata.model_profile))}
+                {metadata.dataset_source === "generated" && infoItem("生成模型配置", profileText(metadata.generator_profile))}
+                {Boolean(metadata.judge_model) && infoItem("裁判模型配置", profileText(metadata.judge_profile))}
+                {infoItem("并发数", configText(metadata.concurrency))}
                 {infoItem("基准测试", benchmarkName)}
                 {infoItem("数据集", experimentDatasetName ?? "—")}
                 {infoItem("项目标识", projectName ?? "—")}

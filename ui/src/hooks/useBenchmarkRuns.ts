@@ -12,6 +12,7 @@ import {
 export function useBenchmarkRuns() {
   const [options, setOptions] = useState<BenchmarkRunOptions | null>(null);
   const [optionsError, setOptionsError] = useState("");
+  const [adapterRevision, setAdapterRevision] = useState(0);
   const [adapters, setAdapters] = useState<RunAgentOption[] | null>(null);
   const [adaptersError, setAdaptersError] = useState("");
   const [runs, setRuns] = useState<BenchmarkRun[]>([]);
@@ -23,11 +24,12 @@ export function useBenchmarkRuns() {
     void getBenchmarkRunOptions(controller.signal)
       .then((value) => { if (!controller.signal.aborted) setOptions(value); })
       .catch((error: Error) => { if (!controller.signal.aborted) setOptionsError(error.message); });
+    setAdaptersError("");
     void listGeneratedAdapters(controller.signal)
       .then((value) => { if (!controller.signal.aborted) setAdapters(value); })
       .catch((error: Error) => { if (!controller.signal.aborted) setAdaptersError(error.message); });
     return () => controller.abort();
-  }, []);
+  }, [adapterRevision]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -67,5 +69,5 @@ export function useBenchmarkRuns() {
     setRefresh((value) => value + 1);
   }
 
-  return { options, optionsError, adapters, adaptersError, runs, runsError, track };
+  return { options, optionsError, adapters, adaptersError, runs, runsError, track, refreshAdapters: () => setAdapterRevision((value) => value + 1) };
 }

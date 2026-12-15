@@ -52,6 +52,7 @@ def serialize_job(job: BenchmarkRunJob) -> dict[str, Any]:
         "status": job.status,
         "outcome": outcome,
         "summary": job.summary,
+        "snapshot": job.snapshot,
         "message": job.message,
         "created_at": normalize_datetime(job.created_at),
         "experiment_id": job.experiment_id,
@@ -60,13 +61,15 @@ def serialize_job(job: BenchmarkRunJob) -> dict[str, Any]:
 
 
 async def register_job(
-    db: DbSessionFactory, job_id: str, configuration: ExperimentRunRequest
+    db: DbSessionFactory, job_id: str, configuration: ExperimentRunRequest,
+    snapshot: dict[str, Any] | None = None,
 ) -> tuple[BenchmarkRunJob, bool]:
     fingerprint = sha256(configuration.model_dump_json().encode()).hexdigest()
     statement = insert_on_conflict(
         {
             "id": job_id,
             "request_fingerprint": fingerprint,
+            "snapshot": snapshot,
             "dataset": configuration.dataset,
             "dataset_version_id": (
                 configuration.version_id if isinstance(configuration, GeneratedRunRequest) else None

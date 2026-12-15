@@ -17,6 +17,7 @@ import { BenchmarkCatalog } from "./BenchmarkCatalog";
 import { ConsoleIcon } from "./ConsoleIcon";
 import { ExperimentHistory } from "./ExperimentHistory";
 import { DatasetWorkshop } from "./DatasetWorkshop";
+import { SystemSettings } from "./SystemSettings";
 import { EvalPanel } from "./EvalPanel";
 import { RunControls, TraceControls } from "./TraceControls";
 import { TracePanel } from "./TracePanel";
@@ -152,6 +153,7 @@ export function Deck({
 
   return (
     <main className={resultPage ? "workspace workspace--result" : "workspace"}>
+      {page === "settings" && <SystemSettings options={options} onAdaptersChanged={runState.refreshAdapters} />}
       {page === "tasks" && (
         <BenchmarkCatalog benchmarks={benchmarks} experiments={benchmarkExperiments}
           selectedKey={selectedBench ? normKey(benchKey(selectedBench)) : null}

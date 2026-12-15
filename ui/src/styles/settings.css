@@ -1,0 +1,32 @@
+.console-shell .settings-view {
+  display: grid;
+  gap: 16px;
+  max-width: 1100px;
+  margin-inline: auto;
+  align-content: start;
+}
+.settings-view .dataset-card { gap: 10px; padding: 20px 24px; }
+.settings-view > p { margin: 0; font-size: var(--fs-sm); }
+.settings-bar, .settings-row, .settings-view .settings-bar label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.settings-row {
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
+  justify-content: space-between;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.settings-row > div:first-child { flex: 1 1 240px; min-width: 0; }
+.settings-row > span { margin-right: 12px; color: var(--text-2); }
+.settings-row > .settings-ready { color: #13735c; }
+.settings-create { margin-left: auto; }
+.settings-row strong { font-size: var(--fs-body); }
+.settings-row p { margin-top: 4px; }
+.settings-view .dataset-columns { margin-block: 8px; }
+@media (max-width: 760px) {
+  .settings-view .dataset-columns { grid-template-columns: 1fr; }
+}

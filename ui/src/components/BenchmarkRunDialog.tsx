@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   benchmarkRunLabel,
+  getGeneratedRequirements,
+  type GeneratedRequirements,
   isBenchmarkRunComplete,
   isBenchmarkRunActive,
   startBenchmarkRun,
@@ -9,6 +11,8 @@ import {
   type RunAgentOption,
 } from "../api/benchmarkRuns";
 import { datasetVersionLabel, listSavedDatasetVersions, type SavedDatasetVersion } from "../api/generatedDatasets";
+import type { ProfileChoice } from "../api/modelProfiles";
+import { ProfileSelect, useProfiles } from "./ProfileSelect";
 import type { ExperimentSummary } from "../api/types";
 import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
 import { runLabel } from "./TraceControls";
@@ -47,14 +51,35 @@ export function BenchmarkRunDialog({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const busy = submitting || Boolean(run && isBenchmarkRunActive(run));
-  const selectedAgent = agents?.find(({ id }) => id === agentId) ?? agents?.[0];
+  const profiles = useProfiles();
+  const [target, setTarget] = useState<ProfileChoice>();
+  const [judge, setJudge] = useState<ProfileChoice>();
+  const [requirements, setRequirements] = useState<GeneratedRequirements>();
+  const [requirementError, setRequirementError] = useState("");
+  const selectedAgent = agentId ? agents?.find(({ id }) => id === agentId) : agents?.[0];
+  const needsTarget = !generated || selectedAgent?.accepts_model;
+  const recorded = run?.snapshot;
   const selectedVersion = versions?.find(({ version_id }) => version_id === versionId);
   const history = generated
     ? experiments.filter((entry) => selectedVersion && entry.dataset_id === dataset && entry.dataset_version_id === selectedVersion.version_id)
     : experiments;
   const selectedHistory = history.find(({ id }) => id === historyId) ?? history[0];
   const showRunForm = generated || Boolean(agents?.length);
-  const canRun = Boolean(selectedAgent && (!generated || selectedVersion));
+  const canRun = Boolean(selectedAgent && (!needsTarget || target)
+    && (!generated || (selectedVersion && requirements && (!requirements.needs_judge || judge))));
+
+  useEffect(() => {
+    if (!generated || !versionId) return;
+    const controller = new AbortController();
+    setRequirementError("");
+    setRequirements(undefined);
+    setJudge(undefined);
+    void getGeneratedRequirements(dataset, versionId, controller.signal).then(
+      (value) => { if (!controller.signal.aborted) setRequirements(value); },
+      (error: Error) => { if (!controller.signal.aborted) setRequirementError(error.message); },
+    );
+    return () => controller.abort();
+  }, [dataset, versionId, generated]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -73,16 +98,20 @@ export function BenchmarkRunDialog({
 
   async function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || submittingRef.current || !selectedAgent) return;
+    if (busy || submittingRef.current || !selectedAgent || !canRun) return;
 
     let request: BenchmarkRunRequest;
     if (generated) {
       if (!selectedVersion) return;
-      request = { dataset, agent: selectedAgent.id, n: "all", version_id: selectedVersion.version_id };
+      request = {
+        dataset, agent: selectedAgent.id, n: "all", version_id: selectedVersion.version_id,
+        model_profile: needsTarget ? target : undefined, judge_profile: judge,
+      };
     } else {
       const sampleCount = Number(n);
       if (!Number.isSafeInteger(sampleCount) || sampleCount < 1) return;
-      request = { dataset, agent: selectedAgent.id, n: sampleCount };
+      if (!target) return;
+      request = { dataset, agent: selectedAgent.id, n: sampleCount, model_profile: target };
     }
     const snapshot = JSON.stringify(request);
     const previous = attempt.current;
@@ -113,9 +142,11 @@ export function BenchmarkRunDialog({
         <div className="bench-run-detail" role={run.status === "error" ? "alert" : "status"}>
           <strong>{benchmarkRunLabel(run)}</strong>
           <span>
-            {agents?.find(({ id }) => id === run.agent)?.label ?? agentDisplayName(run.agent)}
+            {run.version_id && recorded ? recorded.agent : agentDisplayName(run.agent)}
             {" · "}{run.version_id ? `提交${datasetVersionLabel(run.version_id)}` : run.n === "all" ? "全部样本" : `${run.n} 道题`}
           </span>
+          {[recorded?.model_profile, recorded?.judge_profile].map((p) => p &&
+            <span key={p.id}>{p.purpose === "judge" ? "裁判" : "被测"} · {p.name} · v{p.version} · {p.model}</span>)}
           <p>{run.status === "done" && !isBenchmarkRunComplete(run) ? "历史任务缺少完整性记录。" : run.message}</p>
           {run.summary && (
             <p>
@@ -162,9 +193,16 @@ export function BenchmarkRunDialog({
             <label>{generated ? "智能体适配器" : "智能体框架"}
               <select value={selectedAgent?.id ?? ""} disabled={!agents?.length} onChange={(event) => setAgentId(event.currentTarget.value)}>
                 {!agents?.length ? <option value="">{agents === null && !agentsError ? "正在加载适配器…" : "暂无可用选项"}</option> : null}
+                {agents?.length && !selectedAgent ? <option value="" disabled>原选项已停用，请重新选择</option> : null}
                 {agents?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
               </select>
             </label>
+            {needsTarget && <ProfileSelect state={profiles} purpose="target" value={target} onChange={setTarget} />}
+            {selectedVersion && !requirements && !requirementError && <small>正在核对评分要求…</small>}
+            {requirementError && <span role="alert">{requirementError}</span>}
+            {requirements?.needs_judge && <ProfileSelect state={profiles} purpose="judge" value={judge}
+              onChange={setJudge} excludeModel={requirements.generator_model} />}
+            {requirements && !requirements.needs_judge && <small>全部用例按固定答案评分，无需裁判模型。</small>}
             {generated ? null : (
               <label>样本数
                 <input type="number" min={1} step={1} required value={n} onChange={(event) => setN(event.currentTarget.value)} />

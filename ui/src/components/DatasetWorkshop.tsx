@@ -42,7 +42,7 @@ export function DatasetWorkshop(props: Props) {
       <div className="dataset-layout">
         <section className="dataset-card" aria-labelledby="dataset-workshop-title">
           <h2 id="dataset-workshop-title">生成测试集</h2>
-          <DatasetGenerator onPublish={published} />
+          <DatasetGenerator active={active} onPublish={published} />
         </section>
         <PublishedDatasets {...props} datasets={datasets} listError={listError} />
       </div>

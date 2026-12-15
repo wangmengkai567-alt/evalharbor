@@ -555,7 +555,9 @@ def main() -> int:
             f"{args.agent} x {actual_model}"
         ),
         experiment_metadata=redact_credentials({
+            **json.loads(os.environ.get("A2E_WEB_SNAPSHOT", "{}")),
             **agent_metadata,
+            "concurrency": args.concurrency,
             **selection.metadata(),
             **run_budget,
             "budget_sources": settings["sources"],

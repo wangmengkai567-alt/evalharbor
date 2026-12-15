@@ -1,3 +1,4 @@
+import type { ProfileChoice } from "./modelProfiles";
 import { fetchJSON } from "./client";
 
 export const CASE_CATEGORIES = {
@@ -32,6 +33,7 @@ export interface GeneratedCase {
 export interface DatasetDraft {
   cases: GeneratedCase[];
   generator_model: string;
+  generator_profile?: ProfileChoice;
 }
 
 interface DatasetVersion {
@@ -80,11 +82,11 @@ export function datasetVersionLabel(id: string): string {
   return `版本 ${id}`;
 }
 
-export function generateDatasetDraft(project: AgentProject, categories: CaseCategory[], count: number) {
+export function generateDatasetDraft(project: AgentProject, categories: CaseCategory[], count: number, generator_profile: ProfileChoice) {
   return fetchJSON<DatasetDraft>(`${PATH}/draft`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ project, categories, count }),
+    body: JSON.stringify({ project, categories, count, generator_profile }),
   });
 }
 

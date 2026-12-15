@@ -28,6 +28,13 @@ from a2e.config import get_env_support_email
 from a2e.server.bearer_auth import A2EUser
 
 
+def is_admin(request: Request) -> bool:
+    if not request.app.state.authentication_enabled:
+        return True
+    user = getattr(request, "user", None)
+    return isinstance(user, A2EUser) and user.is_admin
+
+
 def require_admin(request: Request) -> None:
     """
     FastAPI dependency to restrict access to admin or system users only.
@@ -44,11 +51,7 @@ def require_admin(request: Request) -> None:
         - Raises HTTP 403 Forbidden if the user is not authorized.
         - Allows access if authentication is not enabled.
     """
-    if not request.app.state.authentication_enabled:
-        return
-    user = getattr(request, "user", None)
-    # System users have all privileges
-    if not (isinstance(user, A2EUser) and user.is_admin):
+    if not is_admin(request):
         raise HTTPException(
             status_code=403,
             detail="Only admin or system users can perform this action.",

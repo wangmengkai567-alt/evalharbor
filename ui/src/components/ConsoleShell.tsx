@@ -16,6 +16,7 @@ const NAVIGATION: { page: ConsolePage; icon: ConsoleIconName }[] = [
   { page: "trace", icon: "trace" },
   { page: "evaluation", icon: "evaluation" },
   { page: "datasets", icon: "datasets" },
+  { page: "settings", icon: "settings" },
 ];
 
 interface Props {
@@ -191,7 +192,7 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
       </div>
       <dialog ref={guide} className="console-search-dialog console-guide glass glass--2" aria-labelledby="console-guide-title">
         <h2 id="console-guide-title">开始第一次评测</h2>
-        <ol><li>进入「评测任务」，选一项可运行的基准。</li><li>点击「运行测试」，选择框架和样本数，再开始实验。</li><li>在「实验管理」打开这场实验，查看结果和执行轨迹。</li></ol>
+        <ol><li>进入「评测任务」，选一项可运行的基准。</li><li>点击「运行测试」，选择框架、被测模型和样本数，再开始实验。</li><li>在「实验管理」打开这场实验，查看结果和执行轨迹。</li></ol>
         <button type="button" className="console-secondary" onClick={() => guide.current?.close()}>关闭</button>
       </dialog>
       <dialog ref={dialog} className="console-search-dialog glass glass--2" aria-label="搜索评测工作台">

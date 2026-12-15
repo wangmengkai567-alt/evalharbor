@@ -11,9 +11,10 @@ import signal
 import subprocess
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from a2e.server.benchmark_commands import ExperimentCommand
+if TYPE_CHECKING:
+    from a2e.server.benchmark_commands import ExperimentCommand
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,15 @@ def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
                 names.update({"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"})
     env = {key: os.environ[key] for key in names if key in os.environ}
     if spec:
+        if (
+            spec.version_id and "model_profile" in spec.snapshot
+            and "judge_profile" not in spec.snapshot
+        ):
+            # Keep the legacy judge independent of an adapter's selected target.
+            env["A2E_JUDGE_API_BASE"] = env.get("OPENAI_API_BASE", "")
+            env["A2E_JUDGE_API_KEY"] = env.get("OPENAI_API_KEY", "")
         env.update(spec.overrides)
+        env["A2E_WEB_SNAPSHOT"] = json.dumps(spec.snapshot)
     return {**env, "PYTHONUTF8": "1", "UV_NO_ENV_FILE": "1"}
 
 
@@ -65,6 +74,18 @@ def _task_command(script_name: str, args: tuple[str, ...]) -> tuple[list[str], P
         raise RunnerError("找不到实验运行器，请从 A²E 仓库启动服务。")
     command = [uv, "run", "--project", "task", "--frozen", "--no-sync"]
     return [*command, "python", str(script), *args], root
+
+
+def installed_factories(entries: tuple[str, ...]) -> set[int]:
+    command, root = _task_command("generated_factory.py", entries)
+    try:
+        result = subprocess.run(
+            command, cwd=root, env=_task_env(), capture_output=True, timeout=30, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise RunnerError("无法检查 task 环境中的适配器。") from None
+    lines = set(result.stdout.splitlines())
+    return {i for i in range(len(entries)) if f"available {i}".encode() in lines}
 
 
 def read_registry() -> dict[str, Any]:
@@ -140,7 +161,18 @@ async def _stop_process(process: asyncio.subprocess.Process) -> None:
 
 
 async def run_process(job_id: str, spec: ExperimentCommand, result_file: Path) -> None:
-    command, root = _task_command(spec.script, (*spec.arguments, f"--result-file={result_file}"))
+    args = spec.arguments
+    if spec.version_id is None and (profile := spec.snapshot.get("model_profile")):
+        # The CLI receives only a temporary public gateway profile. Values stay in the child env.
+        path = result_file.with_name("profile.json")
+        path.write_text(json.dumps({
+            "id": profile["id"], "provider": profile["provider"], "model": profile["model"],
+            "upstream_protocol": "openai_chat_completions",
+            "connection": {"base_url_env": "OPENAI_API_BASE", "api_key_env": "OPENAI_API_KEY"},
+            "concurrency": {"group": profile["id"], "max_sessions": 3},
+        }), encoding="utf-8")
+        args = (*args, f"--model-profile={path}")
+    command, root = _task_command(spec.script, (*args, f"--result-file={result_file}"))
     process = await asyncio.create_subprocess_exec(
         *command,
         cwd=root,

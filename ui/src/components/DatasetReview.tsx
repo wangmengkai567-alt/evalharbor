@@ -113,7 +113,7 @@ export function DatasetReview({ project, draft, onPublish, onBack }: Props) {
         throw new Error("依据编号应为正整数。");
       }
       const version = await publishGeneratedDataset(datasetName.trim(), project, {
-        cases, generator_model: draft.generator_model,
+        cases, generator_model: draft.generator_model, generator_profile: draft.generator_profile,
       });
       onPublish({ name: datasetName.trim(), project_name: project.name, ...version }, cases.length);
     } catch (reason) {

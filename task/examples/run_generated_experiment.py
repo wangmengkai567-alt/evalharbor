@@ -6,7 +6,6 @@ import json
 import os
 import sys
 from contextlib import ExitStack
-from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +16,7 @@ from a2e.evals.llm import LLM
 from ageneval.task.core import AgentRunner, TaskInput, TaskTrace, setup_instrumentation
 from ageneval.task.core.instrumentation import shutdown
 from experiment_result import finish_experiment, record_creation, redact_credentials
+from generated_factory import load_factory
 from openinference.instrumentation import suppress_tracing
 
 _AGENT_SECONDS = 120
@@ -104,8 +104,9 @@ async def _grade(
 
 def _build_judge(generator_model: str) -> LLM:
     judge_model = os.getenv("A2E_DATASET_JUDGE_MODEL", "").strip()
-    base_url = os.getenv("OPENAI_API_BASE", "").strip()
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    prefix = "A2E_JUDGE" if "A2E_JUDGE_API_BASE" in os.environ else "OPENAI"
+    base_url = os.getenv(f"{prefix}_API_BASE", "").strip()
+    api_key = os.getenv(f"{prefix}_API_KEY", "").strip()
     if not (judge_model and base_url and api_key):
         raise ValueError(
             "Rubric grading requires A2E_DATASET_JUDGE_MODEL, OPENAI_API_BASE and OPENAI_API_KEY"
@@ -152,12 +153,7 @@ def _correctness(output: dict[str, Any] | None) -> dict[str, Any]:
 
 
 async def _run(args: argparse.Namespace) -> None:
-    module, _, factory_name = args.agent.partition(":")
-    if not module or not factory_name:
-        raise ValueError("--agent must be a local Python module:factory")
-    factory = getattr(import_module(module), factory_name)
-    if not callable(factory):
-        raise ValueError("--agent factory must be callable")
+    factory = load_factory(args.agent)
     a2e_url = args.base_url or str(get_base_url())
     client = AsyncClient(base_url=a2e_url)
     if not args.version_id.strip():
@@ -168,6 +164,8 @@ async def _run(args: argparse.Namespace) -> None:
     if dataset.metadata.get("source") != "generated":
         raise ValueError("Select a dataset published from 生成测试集")
     project_name = dataset.metadata["agent_project"]["name"]
+    snapshot = json.loads(os.environ.get("A2E_WEB_SNAPSHOT", "{}"))
+    target = snapshot.get("model_profile")
     judge = None
     if any(example["output"]["answer_mode"] == "rubric" for example in dataset.examples):
         judge = _build_judge(dataset.metadata["generator_model"])
@@ -187,6 +185,8 @@ async def _run(args: argparse.Namespace) -> None:
             return {"status": "timeout", "error": "Agent 执行超时。"}
         except Exception as exc:
             return {"status": "error", "error": f"Agent 执行失败 ({type(exc).__name__})"}
+        if target and trace.raw.get("agent_model") != target["model"]:
+            return {"status": "error", "error": "适配器报告的模型与所选配置不一致。"}
         grade_report = await _grade_report(task, trace, expected, judge)
         return redact_credentials({
             "final_answer": trace.final_answer,
@@ -241,6 +241,10 @@ async def _run(args: argparse.Namespace) -> None:
             evaluators={PRIMARY_METRIC: _correctness},
             experiment_name=experiment_name,
             experiment_metadata=redact_credentials({
+                **snapshot,
+                **({"model": target["model"]} if target else {}),
+                "generator_profile": dataset.metadata.get("generator_profile"),
+                "concurrency": 1,
                 "dataset_source": "generated",
                 "requested_dataset_version_id": args.version_id,
                 "sampling_strategy": "all",

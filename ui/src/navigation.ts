@@ -1,4 +1,4 @@
-export const WORKSPACE_PAGES = ["tasks", "experiments", "trace", "evaluation", "datasets"] as const;
+export const WORKSPACE_PAGES = ["tasks", "experiments", "trace", "evaluation", "datasets", "settings"] as const;
 export type WorkspacePage = typeof WORKSPACE_PAGES[number];
 export type ConsolePage = WorkspacePage | "home";
 export const RUN_FILTERS = {
@@ -43,6 +43,7 @@ export const PAGE_LABELS = {
   trace: "执行轨迹",
   evaluation: "评估分析",
   datasets: "测试集管理",
+  settings: "系统设置",
 } satisfies Record<ConsolePage, string>;
 
 export function isWorkspacePage(page: string): page is WorkspacePage {

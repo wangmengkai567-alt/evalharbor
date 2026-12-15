@@ -12,12 +12,13 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
-from sqlalchemy import select
+from sqlalchemy import select, update
 from strawberry.relay import GlobalID
 
-from a2e.db.models import Dataset, DatasetVersion
+from a2e.db.insertion.helpers import insert_on_conflict
+from a2e.db.models import AdapterSettings, Dataset, DatasetVersion, WebModelProfile
 from a2e.server.api.types.node import from_global_id_with_expected_type
-from a2e.server.authorization import is_not_locked, require_admin
+from a2e.server.authorization import is_admin, is_not_locked, require_admin
 from a2e.server.benchmark_commands import (
     WORKSPACE_RUN_OPTIONS,
     ExperimentCommand,
@@ -34,9 +35,19 @@ from a2e.server.benchmark_runs import (
     register_job,
     serialize_job,
 )
-from a2e.server.generated_adapters import generated_adapters
+from a2e.server.generated_adapters import AdapterEdit, approved_adapters
+from a2e.server.model_profiles import (
+    ProfileEdit,
+    ProfileInput,
+    ProfileStatus,
+    check_connection,
+    connections,
+    profile_view,
+    resolve_connection,
+    resolve_profile,
+)
 
-from .v1.datasets import DATASET_NODE_NAME, DATASET_VERSION_NODE_NAME
+from .v1.datasets import DATASET_NODE_NAME, DATASET_VERSION_NODE_NAME, _get_db_examples
 
 
 class _JobRoute(APIRoute):
@@ -58,6 +69,74 @@ a2e_router = APIRouter(prefix="/a2e", tags=["A2E"], route_class=_JobRoute)
 
 # ─── routes ─────────────────────────────────────────────────────────────
 
+_admin_write = [Depends(require_admin), Depends(is_not_locked)]
+
+
+@a2e_router.get("/model-profiles")
+async def get_profiles(request: Request) -> dict[str, Any]:
+    admin = is_admin(request)
+    query = select(WebModelProfile).order_by(WebModelProfile.name, WebModelProfile.id)
+    if not admin:
+        query = query.where(WebModelProfile.enabled.is_(True))
+    async with request.app.state.db() as session:
+        profiles = [profile_view(row, admin) for row in await session.scalars(query)]
+    return {
+        "admin": admin, "profiles": profiles,
+        "credentials": [
+            {"id": name, "base_url": conn.endpoint, "configured": bool(conn.key())}
+            for name, conn in connections().items()
+        ] if admin else [],
+    }
+
+
+@a2e_router.post("/model-profiles", dependencies=_admin_write, status_code=201)
+async def create_profile(request: Request, body: ProfileInput) -> dict[str, Any]:
+    row = WebModelProfile(id=uuid4().hex, version=1, **body.validated())
+    async with request.app.state.db() as session:
+        session.add(row)
+        return profile_view(row, True)
+
+
+@a2e_router.put("/model-profiles/{profile_id}", dependencies=_admin_write)
+async def edit_profile(request: Request, profile_id: str, body: ProfileEdit) -> dict[str, Any]:
+    return await _update_profile(request, profile_id, body.version, body.validated())
+
+
+@a2e_router.patch("/model-profiles/{profile_id}", dependencies=_admin_write)
+async def set_profile_status(
+    request: Request, profile_id: str, body: ProfileStatus,
+) -> dict[str, Any]:
+    # Deactivation must still work after the deployment removes a credential alias.
+    return await _update_profile(request, profile_id, body.version, {"enabled": body.enabled})
+
+
+async def _update_profile(
+    request: Request, profile_id: str, version: int, changes: dict[str, Any],
+) -> dict[str, Any]:
+    async with request.app.state.db() as session:
+        row = await session.scalar(
+            update(WebModelProfile)
+            .where(WebModelProfile.id == profile_id, WebModelProfile.version == version)
+            .values(**changes, version=version + 1)
+            .returning(WebModelProfile)
+        )
+        if row is None:
+            raise HTTPException(409, "配置不存在或版本已变更，请刷新后重试。")
+        if row.enabled:
+            resolve_connection(row)
+        return profile_view(row, True)
+
+
+@a2e_router.post("/model-profiles/{profile_id}/check", dependencies=[Depends(require_admin)])
+async def check_profile(request: Request, profile_id: str) -> dict[str, str]:
+    async with request.app.state.db() as session:
+        row = await session.get(WebModelProfile, profile_id)
+        if not row:
+            raise HTTPException(404, "模型配置不存在。")
+        resolved = resolve_connection(row)
+    return {"status": await check_connection(resolved)}
+
+
 @a2e_router.get("/registry")
 def get_registry() -> JSONResponse:
     try:
@@ -75,29 +154,25 @@ def get_workspace_run_options() -> dict[str, list[str]]:
     return WORKSPACE_RUN_OPTIONS
 
 
-async def _generated_dataset_command(
-    request: Request, selection: GeneratedRunRequest
-) -> ExperimentCommand:
-    try:
-        adapter = generated_adapters().get(selection.agent)
-    except ValueError as exc:
-        raise HTTPException(503, detail=str(exc)) from exc
-    if adapter is None:
-        raise HTTPException(422, detail="所选适配器尚未在服务端注册。")
+@a2e_router.get("/generated-run-requirements")
+async def generated_run_requirements(
+    request: Request, dataset: str, version: str,
+) -> dict[str, Any]:
 
     try:
         dataset_id = from_global_id_with_expected_type(
-            GlobalID.from_id(selection.dataset), DATASET_NODE_NAME
+            GlobalID.from_id(dataset), DATASET_NODE_NAME
         )
         version_id = from_global_id_with_expected_type(
-            GlobalID.from_id(selection.version_id), DATASET_VERSION_NODE_NAME
+            GlobalID.from_id(version), DATASET_VERSION_NODE_NAME
         )
     except ValueError as exc:
         raise HTTPException(422, detail="测试集或版本编号无效。") from exc
 
     async with request.app.state.db() as session:
-        version = await session.scalar(
-            select(DatasetVersion.id)
+        metadata = await session.scalar(
+            select(Dataset.metadata_)
+            .select_from(DatasetVersion)
             .join(Dataset, Dataset.id == DatasetVersion.dataset_id)
             .where(
                 DatasetVersion.id == version_id,
@@ -105,20 +180,68 @@ async def _generated_dataset_command(
                 Dataset.metadata_["source"].as_string() == "generated",
             )
         )
-    if version is None:
-        raise HTTPException(404, detail="在该自定义测试集中找不到所选版本。")
-    return generated_command(selection, adapter)
+        if metadata is None:
+            raise HTTPException(404, detail="在该自定义测试集中找不到所选版本。")
+        _, examples = await _get_db_examples(
+            session=session, id=dataset, version_id=version
+        )
+    return {
+        "needs_judge": any(item.output.get("answer_mode") == "rubric" for item in examples),
+        "generator_model": metadata.get("generator_model"),
+    }
+
+
+async def _generated_dataset_command(
+    request: Request, selection: GeneratedRunRequest
+) -> ExperimentCommand:
+    db = request.app.state.db
+    entry = (await approved_adapters(db)).get(selection.agent)
+    if not entry or not entry[1]:
+        raise HTTPException(422, "所选适配器未安装、未获批准或已停用。")
+    adapter = entry[0]
+    if not adapter.accepts_model and selection.model_profile:
+        raise HTTPException(422, "此适配器由外部服务决定被测模型。")
+    requirements = await generated_run_requirements(
+        request, selection.dataset, selection.version_id
+    )
+    target = None
+    if adapter.accepts_model:
+        target = await resolve_profile(db, selection.model_profile, "target")
+    judge = None
+    if requirements["needs_judge"]:
+        judge = await resolve_profile(db, selection.judge_profile, "judge")
+        if judge and judge.profile.model == requirements["generator_model"]:
+            raise HTTPException(422, "裁判模型不能与生成模型相同。")
+    elif selection.judge_profile:
+        raise HTTPException(422, "该版本仅含固定答案用例，无需指定裁判模型。")
+    return generated_command(selection, adapter, target, judge)
 
 
 @a2e_router.get("/generated-adapters")
-def list_generated_adapters() -> list[dict[str, str]]:
-    try:
-        return [
-            {"id": adapter_id, "label": adapter.label}
-            for adapter_id, adapter in generated_adapters().items()
-        ]
-    except ValueError as exc:
-        raise HTTPException(503, detail=str(exc)) from exc
+async def list_generated_adapters(
+    request: Request, include_disabled: bool = False,
+) -> list[dict[str, Any]]:
+    if include_disabled:
+        require_admin(request)
+    return [
+        {"id": key, "label": adapter.label, "enabled": enabled,
+         "accepts_model": adapter.accepts_model}
+        for key, (adapter, enabled) in (await approved_adapters(request.app.state.db)).items()
+        if enabled or include_disabled
+    ]
+
+
+@a2e_router.put("/generated-adapters/{adapter_id}", dependencies=_admin_write)
+async def edit_adapter(request: Request, adapter_id: str, body: AdapterEdit) -> dict[str, Any]:
+    db = request.app.state.db
+    if adapter_id not in await approved_adapters(db):
+        raise HTTPException(404, "只能维护已安装、已批准的适配器。")
+    async with db() as session:
+        await session.execute(insert_on_conflict(
+            {"id": adapter_id, **body.model_dump()}, table=AdapterSettings, dialect=db.dialect,
+            unique_by=("id",), constraint_name="pk_adapter_settings", set_=body.model_dump(),
+        ))
+    return {"id": adapter_id, **body.model_dump()}
 
 
 @a2e_router.post("/run-experiment", dependencies=[Depends(is_not_locked)])
@@ -137,13 +260,18 @@ async def run_experiment(
         else:
             if dataset.type_name == DATASET_NODE_NAME:
                 raise HTTPException(422, detail="运行自建测试集必须指定版本。")
-        command = benchmark_command(req)
+        if req.model_profile and any(v is not None for v in (req.model, req.api_base, req.api_key)):
+            raise HTTPException(422, "选用配置时不能覆盖模型、服务地址或凭据。")
+        if req.model_profile and req.agent not in WORKSPACE_RUN_OPTIONS.get(req.dataset, []):
+            raise HTTPException(422, "所选基准和框架不支持网页模型配置。")
+        target = await resolve_profile(request.app.state.db, req.model_profile, "target")
+        command = benchmark_command(req, target)
     else:
         command = await _generated_dataset_command(request, req)
     db = request.app.state.db
     job_id = (idempotency_key or uuid4()).hex
     try:
-        job, created = await register_job(db, job_id, req)
+        job, created = await register_job(db, job_id, req, command.snapshot)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if created:

@@ -1,3 +1,4 @@
+import type { ProfileChoice, ProfileSnapshot } from "./modelProfiles";
 import { fetchJSON } from "./client";
 
 export type BenchmarkRunOptions = Record<string, string[]>;
@@ -14,6 +15,7 @@ const outcomeLabels = {
 };
 
 export interface BenchmarkRun {
+  snapshot?: { agent: string; model_profile?: ProfileSnapshot; judge_profile?: ProfileSnapshot } | null;
   outcome?: keyof typeof outcomeLabels | null;
   summary?: {
     planned: number;
@@ -41,12 +43,14 @@ export interface BenchmarkRun {
 }
 
 export type BenchmarkRunRequest =
-  | { dataset: string; agent: string; n: number }
-  | { dataset: string; agent: string; n: "all"; version_id: string };
+  | { dataset: string; agent: string; n: number; model_profile: ProfileChoice }
+  | { dataset: string; agent: string; n: "all"; version_id: string; model_profile?: ProfileChoice; judge_profile?: ProfileChoice };
 
 export interface RunAgentOption {
   id: string;
   label: string;
+  accepts_model?: boolean;
+  enabled?: boolean;
 }
 
 export function benchmarkRunLabel(run: BenchmarkRun): string {
@@ -69,8 +73,18 @@ export function getBenchmarkRunOptions(signal: AbortSignal): Promise<BenchmarkRu
   return fetchJSON("/v1/a2e/run-options", { signal });
 }
 
-export function listGeneratedAdapters(signal: AbortSignal): Promise<RunAgentOption[]> {
-  return fetchJSON("/v1/a2e/generated-adapters", { signal });
+export interface GeneratedRequirements {
+  needs_judge: boolean;
+  generator_model: string;
+}
+
+export function getGeneratedRequirements(dataset: string, version: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ dataset, version });
+  return fetchJSON<GeneratedRequirements>(`/v1/a2e/generated-run-requirements?${params}`, { signal });
+}
+
+export function listGeneratedAdapters(signal: AbortSignal, includeDisabled = false): Promise<RunAgentOption[]> {
+  return fetchJSON("/v1/a2e/generated-adapters" + (includeDisabled ? "?include_disabled=true" : ""), { signal });
 }
 
 export async function listBenchmarkRuns(signal: AbortSignal): Promise<BenchmarkRun[]> {

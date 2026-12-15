@@ -647,11 +647,34 @@ class Base(DeclarativeBase):
     }
 
 
+class WebModelProfile(Base):
+    __tablename__ = "web_model_profiles"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String)
+    purpose: Mapped[str] = mapped_column(String)
+    provider: Mapped[str] = mapped_column(String)
+    model: Mapped[str] = mapped_column(String)
+    base_url: Mapped[str] = mapped_column(String)
+    credential_ref: Mapped[str] = mapped_column(String)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+
+
+class AdapterSettings(Base):
+    __tablename__ = "adapter_settings"
+
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    label: Mapped[str] = mapped_column(String)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+
+
 class BenchmarkRunJob(Base):
     __tablename__ = "benchmark_run_jobs"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     request_fingerprint: Mapped[str] = mapped_column(String(64))
+    snapshot: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON)
     dataset: Mapped[str] = mapped_column(String)
     dataset_version_id: Mapped[Optional[str]] = mapped_column(String)
     agent: Mapped[str] = mapped_column(String)

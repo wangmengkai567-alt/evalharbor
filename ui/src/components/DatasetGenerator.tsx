@@ -3,11 +3,15 @@ import {
   CASE_CATEGORIES, generateDatasetDraft, type AgentProject, type CaseCategory,
   type DatasetDraft, type PublishedDataset,
 } from "../api/generatedDatasets";
+import type { ProfileChoice } from "../api/modelProfiles";
+import { ProfileSelect, useProfiles } from "./ProfileSelect";
 import { DatasetReview } from "./DatasetReview";
 
 const lines = (text: string) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 
-export function DatasetGenerator({ onPublish }: { onPublish: (dataset: PublishedDataset) => void }) {
+export function DatasetGenerator({ active, onPublish }: { active: boolean; onPublish: (dataset: PublishedDataset) => void }) {
+  const profiles = useProfiles(active);
+  const [generator, setGenerator] = useState<ProfileChoice>();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [tools, setTools] = useState("");
@@ -21,6 +25,7 @@ export function DatasetGenerator({ onPublish }: { onPublish: (dataset: Published
 
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!generator) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -35,7 +40,7 @@ export function DatasetGenerator({ onPublish }: { onPublish: (dataset: Published
           return { name: definition[1].trim(), description: definition[2].trim() };
         }),
       };
-      const draft = await generateDatasetDraft(project, categories, count);
+      const draft = await generateDatasetDraft(project, categories, count, generator);
       setReview({ project, draft });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -60,6 +65,7 @@ export function DatasetGenerator({ onPublish }: { onPublish: (dataset: Published
       <form onSubmit={generate} className="dataset-fields">
         <p>提供项目能力和规则，生成可以逐条核对和评分的用例。</p>
         <fieldset className="dataset-fields" disabled={busy}>
+          <ProfileSelect state={profiles} purpose="generator" value={generator} onChange={setGenerator} />
           <label>Agent 项目名<input required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} /></label>
           <label>项目说明<textarea required maxLength={10000} rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Agent 服务的用户、能处理的任务和运行方式" /></label>
           <label>工具定义<textarea rows={3} value={tools} onChange={(e) => setTools(e.target.value)} placeholder="每行一个工具，格式为「工具名：用途、参数」" /></label>
@@ -77,7 +83,7 @@ export function DatasetGenerator({ onPublish }: { onPublish: (dataset: Published
             <label>用例数量<input required type="number" min={Math.max(1, categories.length)} max={20} value={count || ""} onChange={(e) => setCount(Number(e.target.value))} /></label>
           </div>
           <div className="dataset-actions">
-            <button className="dataset-primary" type="submit" disabled={!categories.length}>{busy ? "正在生成…" : "生成用例"}</button>
+            <button className="dataset-primary" type="submit" disabled={!categories.length || !generator}>{busy ? "正在生成…" : "生成用例"}</button>
           </div>
         </fieldset>
       </form>

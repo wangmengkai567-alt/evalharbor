@@ -18,7 +18,6 @@ README.md) because ``autogen-core`` pins ``protobuf<5.30`` while A2E needs
 
 from __future__ import annotations
 
-import json
 import os
 import time
 from dataclasses import dataclass, field

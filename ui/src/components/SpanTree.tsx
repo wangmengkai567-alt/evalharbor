@@ -1,14 +1,13 @@
 import { useState } from "react";
 import type { SpanNode } from "../api/types";
-import { prettyReadable } from "../utils/format";
+import { fmtMs, prettyReadable } from "../utils/format";
 import {
   INDENT,
   attrValue,
   buildTree,
   collectMessages,
   displaySpanName,
-  expandCompactTraceSpans,
-  fmtMs,
+  expandTraceConversationSpans,
   isTraceRootNode,
   kindColor,
   kindSummary,
@@ -288,7 +287,7 @@ function GlobalTraceAxis({ spans, t0, total }: { spans: SpanNode[]; t0: number; 
 
 export function SpanTree({ spans }: { spans: SpanNode[] }) {
   const realVisible = normalizeVisibleSpans(spans, { filterInternal: false });
-  const expanded = expandCompactTraceSpans(spans);
+  const expanded = expandTraceConversationSpans(spans);
   const visible = normalizeVisibleSpans(expanded, { filterInternal: false });
   const { roots, t0, total } = buildTree(visible);
   const syntheticCount = Math.max(0, visible.length - realVisible.length);

@@ -230,8 +230,4 @@
   .dataset-columns {
     grid-template-columns: minmax(0, 1fr);
   }
-
-  .segmented .seg {
-    padding-inline: 10px;
-  }
 }

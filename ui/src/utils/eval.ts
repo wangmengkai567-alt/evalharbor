@@ -1,5 +1,5 @@
-import type { AgentInfo, Annotation, ExperimentRecord, ExperimentSummary, ResultSummary } from "../api/types";
-import { benchExperiments, normKey, type Benchmark } from "../data/benchmarks";
+import type { Annotation, ExperimentRecord, ExperimentSummary, ResultSummary } from "../api/types";
+import { benchExperiments, type Benchmark } from "../data/benchmarks";
 import { dbAgentFromExperiment } from "./dbIdentity";
 
 export function experimentRunCount(experiment: ExperimentSummary): number {
@@ -31,44 +31,11 @@ export function resultDescription(exp: ExperimentSummary): string {
   ].join("\n");
 }
 
-export function agentTokens(agent: AgentInfo): string[] {
-  return [agent.id, agent.label, ...(agent.aliases ?? [])].map(normKey).filter(Boolean);
-}
-
-export function findAgentExperiment(
-  experiments: ExperimentSummary[],
-  agent: AgentInfo,
-): ExperimentSummary | undefined {
-  if (agent.id === "claude-agent-sdk") return experiments[0];
-  const tokens = agentTokens(agent);
-  return experiments.find((e) => {
-    const haystack = normKey(`${e.project_name ?? ""} ${e.dataset_name ?? ""}`);
-    return tokens.some((t) => haystack.includes(t));
-  });
-}
-
-export function benchDefaultSelection(
-  b: Benchmark,
-  experiments: ExperimentSummary[],
-): { b: Benchmark; exp: ExperimentSummary; agent: AgentInfo | null } | null {
-  const exps = benchExperiments(b, experiments);
-  if (!exps.length) return null;
-  for (const exp of exps) {
-    const agent = dbAgentFromExperiment(exp);
-    if (agent) return { b, exp, agent };
+export function defaultExperimentId(experiments: ExperimentSummary[], benchmarks: Benchmark[]) {
+  for (const benchmark of benchmarks) {
+    const matches = benchExperiments(benchmark, experiments);
+    if (matches.length) return (matches.find(dbAgentFromExperiment) ?? matches[0]).id;
   }
-  return { b, exp: exps[0], agent: null };
-}
-
-export function defaultSelection(
-  experiments: ExperimentSummary[],
-  benchmarks: Benchmark[],
-): { b: Benchmark; exp: ExperimentSummary; agent: AgentInfo | null } | null {
-  for (const b of benchmarks) {
-    const sel = benchDefaultSelection(b, experiments);
-    if (sel) return sel;
-  }
-  return null;
 }
 
 const excludedLabels = new Set(["ungraded", "unscored", "unsupported", "not_applicable", "error"]);
@@ -120,7 +87,7 @@ const LEGACY_METRIC_ALIASES: Record<string, string[]> = {
   wall_time: ["elapsed_time"],
 };
 
-export function metricAnnotation(record: ExperimentRecord, name: string): Annotation | undefined {
+function metricAnnotation(record: ExperimentRecord, name: string): Annotation | undefined {
   if (name === "correctness") {
     if (record.primary_metric === name) return undefined;
     return record.annotations?.find((annotation) => annotation.name === name);
@@ -137,11 +104,6 @@ export function metricAnnotation(record: ExperimentRecord, name: string): Annota
 
 export function annotationScore(record: ExperimentRecord, name: string): number | null {
   return numericScore(metricAnnotation(record, name));
-}
-
-export function fmtMs(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)} 毫秒`;
-  return `${(ms / 1000).toFixed(2)} 秒`;
 }
 
 export function formatScore(value: number | null | undefined): string {
@@ -169,7 +131,7 @@ export function formatMetricValue(name: string, value: number | null | undefined
   return value.toFixed(2);
 }
 
-export function formatUsd(value: number): string {
+function formatUsd(value: number): string {
   if (value === 0) return "$0";
   if (Math.abs(value) < 0.000001) return "$<0.000001";
   if (Math.abs(value) < 0.01) return `$${value.toFixed(6)}`;

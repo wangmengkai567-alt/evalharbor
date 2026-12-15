@@ -9,7 +9,7 @@ import { useExperimentResult } from "../hooks/useExperimentResult";
 import { useRunSelection } from "../hooks/useRunSelection";
 import { useDeck } from "../hooks/useDeck";
 import { isResultPage, type Navigate, type RunQuery, type WorkspacePage } from "../navigation";
-import { coverage, defaultSelection } from "../utils/eval";
+import { coverage, defaultExperimentId } from "../utils/eval";
 import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
 import { BenchmarkRunDialog } from "./BenchmarkRunDialog";
 import { BenchmarkRunList } from "./BenchmarkRunList";
@@ -47,7 +47,7 @@ export function Deck({
   const resultPage = isResultPage(page);
   const [lastExperimentId, setLastExperimentId] = useState<string | null>(null);
   const selectedId = (resultPage && requestedId) || lastExperimentId
-    || defaultSelection(availableExperiments, benchmarks)?.exp.id || availableExperiments[0]?.id || experiments.find((exp) => !exp.versionError)?.id;
+    || defaultExperimentId(availableExperiments, benchmarks) || availableExperiments[0]?.id || experiments.find((exp) => !exp.versionError)?.id;
   const { options, optionsError, adapters, adaptersError, runs, runsError, track } = runState;
   const runnableBenchmarks = useMemo(() => options && new Set(Object.keys(options)), [options]);
   const [runDialog, setRunDialog] = useState<{ dataset: string; jobId?: string; generatedName?: string } | null>(null);
@@ -70,7 +70,7 @@ export function Deck({
   const running = runs.some((run) => run.experiment_id === selectedId && isBenchmarkRunActive(run));
   const selectedDatasetName = selectedBench ? benchmarkDisplayName(selectedBench) : selectedExp?.dataset_name;
   const {
-    records, context, count: selectedRunCount, models: testedAgentModels,
+    records, count: selectedRunCount, models: testedAgentModels,
     ready: activeResult, error: toast, retry,
   } = useExperimentResult(resultPage ? selectedExp : null);
   const { target, filter, order } = runQuery;
@@ -219,7 +219,7 @@ export function Deck({
               details={{ rows: visible, selected, filtered: filter !== "all" || order !== "original", onView: viewTrace }}
               metadata={selectedExp.metadata}
               summary={selectedExp.result_summary} repetitions={selectedExp.repetitions}
-              benchmark={selectedBench} records={records} context={context} agent={selectedAgent}
+              benchmark={selectedBench} records={records} agent={selectedAgent}
               experimentDatasetName={selectedExp.dataset_name} datasetVersionId={selectedVersion}
               projectName={selectedExp.project_name} testedAgentModel={testedAgentModels.join("、")}
             />

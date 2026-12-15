@@ -275,13 +275,6 @@ export function expandTraceConversationSpans(spans: SpanNode[]): SpanNode[] {
   return expanded;
 }
 
-export const expandCompactTraceSpans = expandTraceConversationSpans;
-
-export function fmtMs(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)} 毫秒`;
-  return `${(ms / 1000).toFixed(2)} 秒`;
-}
-
 export function kindColor(kind?: string): string {
   const k = (kind || "UNKNOWN").toUpperCase();
   return (KIND[k] ?? KIND.UNKNOWN).c;

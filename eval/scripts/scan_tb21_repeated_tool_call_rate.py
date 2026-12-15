@@ -94,7 +94,6 @@ def _fetch_tool_spans(conn: sqlite3.Connection, trace_id: str | None) -> list[di
 def main() -> None:
     label_all: Counter[str] = Counter()
     by_correct: dict[str, Counter[str]] = {"correct": Counter(), "incorrect": Counter(), "other": Counter()}
-    per_db: list[str] = []
     examples: dict[str, list[dict]] = defaultdict(list)
 
     for label, db in DBS.items():
@@ -102,7 +101,7 @@ def main() -> None:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             """
-            SELECT r.id, r.trace_id, r.output, corr.label AS corr_label
+            SELECT r.id, r.trace_id, corr.label AS corr_label
             FROM experiment_runs r
             LEFT JOIN experiment_run_annotations corr
               ON corr.experiment_run_id = r.id AND corr.name = 'correctness'
@@ -112,8 +111,6 @@ def main() -> None:
         n_span_tool = 0
         n_collapsed = 0
         for row in rows:
-            output = _loads(row["output"])
-            task = output.get("task_output") if isinstance(output.get("task_output"), dict) else output
             spans = _fetch_tool_spans(conn, row["trace_id"])
             n_span_tool += len(spans)
             calls = _tool_calls_from_spans(spans)
@@ -147,13 +144,7 @@ def main() -> None:
             f"{label}\tn={len(rows)}\t{dict(db_labels)}\t"
             f"tool_spans={n_span_tool} collapsed_calls={n_collapsed}"
         )
-        per_db.append(line)
         print(line, flush=True)
-
-    def _mean(xs: list[float]) -> str:
-        if not xs:
-            return "n/a"
-        return f"{sum(xs) / len(xs):.3f} (n={len(xs)})"
 
     print("\n==== LABEL TOTALS")
     for k, v in label_all.most_common():

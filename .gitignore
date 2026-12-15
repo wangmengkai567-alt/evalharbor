@@ -43,10 +43,6 @@ node_modules/
 # uv lockfiles are committed per workspace, e.g. eval/uv.lock, monitor/uv.lock,
 # and task/uv.lock. Do not ignore them here.
 
-# A2E legacy frontend build output (kept for back-compat)
-# UI standalone build output
-ui/dist/
-
 # A2E runtime data (SQLite, traces, etc.)
 .a2e-data/
 .a2e-data*
@@ -73,7 +69,9 @@ plan/
 notes/
 /tmp/
 
-# AI Tool
+# Local AI workspace files
+/.workbuddy-ai/
+/.codex-attachments/
 AGENTS.md
 CLAUDE.md
 

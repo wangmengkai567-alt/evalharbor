@@ -1,5 +1,5 @@
 import { datasetVersionLabel } from "../api/generatedDatasets";
-import type { AgentInfo, ExperimentContext, ExperimentRecord, ResultSummary } from "../api/types";
+import type { AgentInfo, ExperimentRecord, ResultSummary } from "../api/types";
 import { benchmarkDisplayName, benchKey, CATS, normKey, type Benchmark } from "../data/benchmarks";
 import {
   categoricalCounts,
@@ -28,7 +28,6 @@ interface Props {
   repetitions: number;
   benchmark: Benchmark | null;
   records: ExperimentRecord[];
-  context: ExperimentContext | null;
   agent: AgentInfo | null;
   experimentDatasetName: string;
   datasetVersionId?: string;
@@ -57,7 +56,6 @@ export function EvalPanel({
   repetitions,
   benchmark,
   records: exported,
-  context,
   agent,
   experimentDatasetName,
   datasetVersionId,
@@ -98,7 +96,7 @@ export function EvalPanel({
   ].join("\n");
   const domain =
     (benchmark?.cat != null ? CATS[benchmark.cat] : undefined) ||
-    context?.inputs?.domains?.join("、") ||
+    [...new Set(exported.map((record) => record.metadata?.domain).filter(Boolean).map(String))].join("、") ||
     benchmarkName;
 
   const groups = [
@@ -193,8 +191,8 @@ export function EvalPanel({
                 {infoItem(metadata.dataset_source === "generated" ? "智能体适配器" : "智能体框架", agent ? agentDisplayName(agent.label) : "—")}
                 {infoItem("被测模型", testedAgentModel || "—")}
                 {infoItem("基准测试", benchmarkName)}
-                {infoItem("数据集", context?.dataset?.name ?? experimentDatasetName ?? "—")}
-                {infoItem("项目标识", projectName ?? context?.experiment?.project_name ?? "—")}
+                {infoItem("数据集", experimentDatasetName ?? "—")}
+                {infoItem("项目标识", projectName ?? "—")}
                 {infoItem("领域", domain)}
                 {infoItem("实际运行版本", datasetVersionId ? datasetVersionLabel(datasetVersionId) : "—")}
                 {infoItem("采样方式", strategy === "all" ? "全量" : strategy === "random" ? "随机无放回" : configText(strategy))}

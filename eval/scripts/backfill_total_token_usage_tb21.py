@@ -116,7 +116,7 @@ def backfill_db(db_path: Path, *, dry_run: bool = False) -> dict[str, int]:
 
     runs = conn.execute(
         """
-        SELECT id, trace_id, dataset_example_id, output,
+        SELECT id, trace_id, output,
                prompt_token_count, completion_token_count
         FROM experiment_runs
         ORDER BY id
@@ -127,7 +127,6 @@ def backfill_db(db_path: Path, *, dry_run: bool = False) -> dict[str, int]:
     for run in runs:
         run_id = int(run["id"])
         trace_id = str(run["trace_id"] or "")
-        example_id = str(run["dataset_example_id"] or "")
         spans = fetch_spans_by_trace_id(str(db_path), trace_id, limit=100_000) if trace_id else []
 
         prompt_sum, completion_sum, used_spans = _sum_prompt_completion(spans)

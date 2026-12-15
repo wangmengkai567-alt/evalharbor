@@ -111,7 +111,6 @@ export interface SpanNode {
 export interface AgentInfo {
   id: string;
   label: string;
-  aliases?: string[];
 }
 
 export interface MetricCatalogEntry {
@@ -176,30 +175,4 @@ export interface MetricsCatalog {
       >;
     }
   >;
-}
-
-export interface ExperimentContext {
-  available: boolean;
-  experiment?: {
-    id?: string;
-    name?: string;
-    project_name?: string;
-    created_at?: string;
-    metadata?: Record<string, unknown>;
-  };
-  dataset?: { name?: string; description?: string };
-  runs?: {
-    runs?: number;
-    ok_runs?: number;
-    avg_latency_ms?: number;
-    first_start_time?: string;
-    last_end_time?: string;
-  };
-  inputs?: {
-    domains?: string[];
-    expected_actions?: string[];
-    expected_outputs?: string[];
-  };
-  models?: { task?: { provider?: string; name?: string }[]; observed?: string[] };
-  agent?: { names?: string[]; frameworks?: string[] };
 }

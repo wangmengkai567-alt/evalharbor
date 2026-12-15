@@ -3,8 +3,8 @@ import type { RunRow } from "../utils/runs";
 import { catalogMetricGroups } from "../api/metrics";
 import type { ExperimentRecord } from "../api/types";
 import { RunTrace } from "./RunTrace";
-import { pretty } from "../utils/format";
-import { annotationScore, evaluationState, fmtMs, formatMetricValue, recordCost, recordTokenUsage, scoreComparison } from "../utils/eval";
+import { fmtMs, pretty } from "../utils/format";
+import { annotationScore, evaluationState, formatMetricValue, recordCost, recordTokenUsage, scoreComparison } from "../utils/eval";
 import { getMetricDescription, getMetricLabel, metricRangeClass } from "../utils/metricDescriptions";
 import { MetricTooltip } from "./MetricTooltip";
 

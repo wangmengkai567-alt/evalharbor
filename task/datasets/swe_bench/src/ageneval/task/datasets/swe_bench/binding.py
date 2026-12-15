@@ -9,7 +9,6 @@ context accessor. The agent edits the repository in place; the runner captures
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any, Mapping, Sequence
 

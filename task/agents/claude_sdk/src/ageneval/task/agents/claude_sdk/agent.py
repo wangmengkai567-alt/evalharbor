@@ -14,7 +14,6 @@ no ``claude`` CLI subprocess. Point it at any Anthropic-compatible endpoint
 from __future__ import annotations
 
 import json
-import logging
 import os
 import re
 import time
@@ -22,9 +21,6 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
 from ageneval.task.core import AgentBinding, AgentRunner, TaskInput, TaskTrace, ToolCall
-
-logger = logging.getLogger(__name__)
-
 from ageneval.task.core.budget import llm_timeout as _llm_timeout
 from ageneval.task.core.budget import max_tokens as _budget_tokens
 from ageneval.task.core.budget import max_turns as _default_turns
@@ -144,6 +140,8 @@ class ClaudeSDKAgent(AgentRunner):
         # Lazy import: the SDK is an optional runtime dependency.
         from anthropic import AsyncAnthropic  # type: ignore
 
+        from ageneval.task.core.native_tools import invoke_binding_tool
+
         start = time.perf_counter()
         api_key = (
             self.api_key
@@ -228,23 +226,13 @@ class ClaudeSDKAgent(AgentRunner):
                 parsed = _parse_json(text)
                 if "action" in parsed:
                     name = str(parsed["action"])
-                    from ageneval.task.core.native_tools import execute_recorded_tool, openai_function
-
-                    available = [
-                        str(openai_function(s).get("name") or "")
-                        for s in (self.binding.tool_schemas or [])
-                        if openai_function(s).get("name")
-                    ]
-                    text = execute_recorded_tool(
+                    text = invoke_binding_tool(
                         tool_name=name,
                         kwargs=parsed.get("arguments") or {},
-                        executor=self.binding.tool_executor,
-                        initial_state=task.initial_state,
+                        binding=self.binding,
+                        task=task,
                         recorder=tool_calls,
-                        available=available,
                     )
-                    last = tool_calls[-1]
-                    result = last.result if last.error is None else (last.result or {"error": last.error})
                     messages.append(
                         {
                             "role": "user",
@@ -261,20 +249,12 @@ class ClaudeSDKAgent(AgentRunner):
             # Native tool_use: execute every requested tool, feed results back.
             tool_results: list[dict[str, Any]] = []
             for block in tool_uses:
-                from ageneval.task.core.native_tools import execute_recorded_tool, openai_function
-
-                available = [
-                    str(openai_function(s).get("name") or "")
-                    for s in (self.binding.tool_schemas or [])
-                    if openai_function(s).get("name")
-                ]
-                text = execute_recorded_tool(
+                text = invoke_binding_tool(
                     tool_name=block.name,
                     kwargs=getattr(block, "input", {}) or {},
-                    executor=self.binding.tool_executor,
-                    initial_state=task.initial_state,
+                    binding=self.binding,
+                    task=task,
                     recorder=tool_calls,
-                    available=available,
                 )
                 tool_results.append(
                     {

@@ -27,7 +27,7 @@ The frontend calls the server REST API directly from `src/api/`:
 
 | Feature | REST |
 |------|------|
-| Experiment list | `GET /v1/datasets` + `GET /v1/datasets/{id}/experiments` |
+| Datasets and experiments | `GET /v1/a2e/workspace` |
 | Sample records | `GET /v1/experiments/{id}/json` |
 | Span tree | `GET /v1/projects/{project}/spans?trace_id=...` |
 | Start an evaluation | `POST /v1/a2e/run-experiment` |

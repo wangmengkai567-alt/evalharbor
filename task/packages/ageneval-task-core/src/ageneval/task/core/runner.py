@@ -12,7 +12,6 @@ import time
 from dataclasses import replace
 from typing import Iterable
 
-from opentelemetry import trace as trace_api
 from opentelemetry.sdk.trace import TracerProvider
 
 from ageneval.task.core.agent import AgentRunner

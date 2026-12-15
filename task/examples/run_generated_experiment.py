@@ -16,14 +16,14 @@ from a2e.evals.llm import LLM
 from ageneval.task.core import AgentRunner, TaskInput, TaskTrace, setup_instrumentation
 from ageneval.task.core.instrumentation import shutdown
 from experiment_result import finish_experiment, record_creation, redact_credentials
-from generated_factory import load_factory
+from generated_factory import RUN_SETTINGS, load_factory
 from openinference.instrumentation import suppress_tracing
 
-_AGENT_SECONDS = 120
-_JUDGE_SECONDS = 60
+_AGENT_SECONDS = RUN_SETTINGS["timeout"]
+_JUDGE_SECONDS = RUN_SETTINGS["judge_timeout"]
 _CLEANUP_SECONDS = 30
-GRADE_VERSION = "2"
-PRIMARY_METRIC = "generated_correctness"
+GRADE_VERSION = RUN_SETTINGS["grading_version"]
+PRIMARY_METRIC = RUN_SETTINGS["primary_metric"]
 
 
 async def _grade(
@@ -244,7 +244,8 @@ async def _run(args: argparse.Namespace) -> None:
                 **snapshot,
                 **({"model": target["model"]} if target else {}),
                 "generator_profile": dataset.metadata.get("generator_profile"),
-                "concurrency": 1,
+                "concurrency": RUN_SETTINGS["concurrency"],
+                "project_name": project_name,
                 "dataset_source": "generated",
                 "requested_dataset_version_id": args.version_id,
                 "sampling_strategy": "all",
@@ -262,7 +263,7 @@ async def _run(args: argparse.Namespace) -> None:
                 "agent": args.adapter_label or project_name,
                 **({"agent_adapter_id": args.adapter_id} if args.adapter_id else {}),
             }),
-            concurrency=1,
+            concurrency=RUN_SETTINGS["concurrency"],
             timeout=_AGENT_SECONDS + _JUDGE_SECONDS + _CLEANUP_SECONDS,
             retries=0,
             print_summary=False,

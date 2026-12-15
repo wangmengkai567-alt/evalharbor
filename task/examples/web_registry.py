@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
 from ageneval.task.runners import AGENTS, DATASETS, list_registries
+from ageneval.task.runners.settings import (
+    DEFAULT_CONCURRENCY,
+    DEFAULT_TASK_TIMEOUT,
+    resolve_run_settings,
+)
 
 # SDK module names differ from the runner IDs and instrumentation names.
 SDK_MODULES = {
@@ -116,4 +122,17 @@ def inspect_registry() -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    print(json.dumps(inspect_registry(), ensure_ascii=False))
+    registry = inspect_registry()
+    if "--resolve" in sys.argv:
+        selection = json.load(sys.stdin)
+        name = selection.pop("dataset")
+        if name in DATASETS:
+            meta = registry["dataset_meta"][name]
+            try:
+                settings = resolve_run_settings(DATASETS[name], **selection)
+            except ValueError as exc:
+                meta["invalid_budget"] = str(exc).split()[0]
+            else:
+                settings.update(concurrency=DEFAULT_CONCURRENCY, timeout=DEFAULT_TASK_TIMEOUT)
+                meta["settings"] = settings
+    print(json.dumps(registry, ensure_ascii=False))

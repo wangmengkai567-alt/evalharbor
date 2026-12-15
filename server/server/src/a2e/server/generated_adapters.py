@@ -2,7 +2,7 @@
 
 import asyncio
 import os
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
@@ -48,7 +48,9 @@ class AdapterEdit(BaseModel):
     enabled: bool
 
 
-async def approved_adapters(db: DbSessionFactory) -> dict[str, tuple[GeneratedAdapter, bool]]:
+async def approved_adapters(
+    db: DbSessionFactory,
+) -> dict[str, tuple[GeneratedAdapter, bool, dict[str, Any]]]:
     try:
         adapters = generated_adapters()
     except ValueError as exc:
@@ -57,19 +59,19 @@ async def approved_adapters(db: DbSessionFactory) -> dict[str, tuple[GeneratedAd
         return {}
 
     try:
-        installed = await asyncio.to_thread(
+        installed, settings = await asyncio.to_thread(
             installed_factories, tuple(adapter.entrypoint for adapter in adapters.values())
         )
     except RunnerError as exc:
         raise HTTPException(503, detail=str(exc)) from None
     async with db() as session:
-        settings = {row.id: row for row in await session.scalars(select(AdapterSettings))}
+        rows = {row.id: row for row in await session.scalars(select(AdapterSettings))}
     approved = {}
     for index, (key, adapter) in enumerate(adapters.items()):
         if index not in installed:
             continue
-        row = settings.get(key)
+        row = rows.get(key)
         if row:
             adapter.label = row.label
-        approved[key] = (adapter, row.enabled if row else True)
+        approved[key] = (adapter, row.enabled if row else True, settings)
     return approved

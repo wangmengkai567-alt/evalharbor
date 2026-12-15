@@ -5,7 +5,9 @@ import {
   type GeneratedRequirements,
   isBenchmarkRunComplete,
   isBenchmarkRunActive,
+  previewBenchmarkRun,
   startBenchmarkRun,
+  type RunPreview,
   type BenchmarkRun,
   type Capabilities,
   type BenchmarkRunRequest,
@@ -16,6 +18,8 @@ import type { ProfileChoice } from "../api/modelProfiles";
 import { ProfileSelect, useProfiles } from "./ProfileSelect";
 import type { ExperimentSummary } from "../api/types";
 import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
+import { ApiError } from "../api/client";
+import { ExperimentSettings, RunParameters, readSettings } from "./ExperimentSettings";
 import { BenchmarkAvailability } from "./BenchmarkAvailability";
 import { runLabel } from "./TraceControls";
 
@@ -32,22 +36,18 @@ interface Props {
   versionError?: string;
   onClose: () => void;
   onSubmitted: (run: BenchmarkRun) => void;
+  onCreate: () => void;
   onViewResult: (experimentId: string, panel: 1 | 2) => void;
 }
 
-function createSubmissionId() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 export function BenchmarkRunDialog({
-  dataset, name, generated, agents, agentsError, capabilities, refreshCapabilities, experiments, run, versionError, onClose, onSubmitted, onViewResult,
+  dataset, name, generated, agents, agentsError, capabilities, refreshCapabilities, experiments, run, versionError, onClose, onSubmitted, onCreate, onViewResult,
 }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const attempt = useRef<{ snapshot: string; id: string } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ request: BenchmarkRunRequest; preview: RunPreview }>();
+  const [uncertain, setUncertain] = useState(false);
   const submittingRef = useRef(false);
   const [agentId, setAgentId] = useState(run?.agent ?? "");
-  const [n, setN] = useState(typeof run?.n === "number" ? String(run.n) : "1");
   const [versionId, setVersionId] = useState(run?.version_id ?? "");
   const [versions, setVersions] = useState<SavedDatasetVersion[] | null>(null);
   const [versionsError, setVersionsError] = useState("");
@@ -55,7 +55,7 @@ export function BenchmarkRunDialog({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const busy = submitting || Boolean(run && isBenchmarkRunActive(run));
-  const profiles = useProfiles();
+  const profiles = useProfiles(!run);
   const capability = capabilities?.benchmarks[dataset];
   const [target, setTarget] = useState<ProfileChoice>();
   const [judge, setJudge] = useState<ProfileChoice>();
@@ -69,12 +69,12 @@ export function BenchmarkRunDialog({
     ? experiments.filter((entry) => selectedVersion && entry.dataset_id === dataset && entry.dataset_version_id === selectedVersion.version_id)
     : experiments;
   const selectedHistory = history.find(({ id }) => id === historyId) ?? history[0];
-  const showRunForm = generated || Boolean(agents?.length);
+  const showRunForm = !run && (generated || Boolean(agents?.length));
   const canRun = Boolean(selectedAgent && (!needsTarget || target)
     && (!generated || (selectedVersion && requirements && (!requirements.needs_judge || judge))));
 
   useEffect(() => {
-    if (!generated || !versionId) return;
+    if (run || !generated || !versionId) return;
     const controller = new AbortController();
     setRequirementError("");
     setRequirements(undefined);
@@ -84,7 +84,7 @@ export function BenchmarkRunDialog({
       (error: Error) => { if (!controller.signal.aborted) setRequirementError(error.message); },
     );
     return () => controller.abort();
-  }, [dataset, versionId, generated]);
+  }, [dataset, versionId, generated, run]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -92,51 +92,72 @@ export function BenchmarkRunDialog({
   }, []);
 
   useEffect(() => {
-    if (!generated) return;
+    if (run || !generated) return;
     const controller = new AbortController();
     void listSavedDatasetVersions(dataset, controller.signal).then(
       (value) => { if (!controller.signal.aborted) setVersions(value); },
       (error: Error) => { if (!controller.signal.aborted) setVersionsError(error.message); },
     );
     return () => controller.abort();
-  }, [dataset, generated]);
+  }, [dataset, generated, run]);
 
   async function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || submittingRef.current || !selectedAgent || !canRun) return;
-
-    let request: BenchmarkRunRequest;
-    if (generated) {
-      if (!selectedVersion) return;
-      request = {
-        dataset, agent: selectedAgent.id, n: "all", version_id: selectedVersion.version_id,
-        model_profile: needsTarget ? target : undefined, judge_profile: judge,
-      };
-    } else {
-      const sampleCount = Number(n);
-      if (!Number.isSafeInteger(sampleCount) || sampleCount < 1) return;
-      if (!target) return;
-      request = { dataset, agent: selectedAgent.id, n: sampleCount, model_profile: target };
-    }
-    const snapshot = JSON.stringify(request);
-    const previous = attempt.current;
-    const submission = previous?.snapshot === snapshot ? previous : { snapshot, id: createSubmissionId() };
-    attempt.current = submission;
-
+    if (busy || submittingRef.current) return;
+    const form = event.currentTarget;
     submittingRef.current = true;
     setSubmitting(true);
     setSubmitError("");
     try {
-      const submitted = await startBenchmarkRun(request, submission.id);
-      attempt.current = null;
-      onSubmitted(submitted);
+      if (confirmation) {
+        const submitted = await startBenchmarkRun(confirmation.request, confirmation.preview);
+        setConfirmation(undefined);
+        setUncertain(false);
+        onSubmitted(submitted);
+        return;
+      }
+      if (!selectedAgent || !canRun) return;
+      let request: BenchmarkRunRequest;
+      if (generated && selectedVersion) {
+        request = {
+          dataset, agent: selectedAgent.id, n: "all", version_id: selectedVersion.version_id,
+          model_profile: needsTarget ? target : undefined, judge_profile: requirements?.needs_judge ? judge : undefined,
+        };
+      } else if (!generated && target) {
+        request = { dataset, agent: selectedAgent.id, model_profile: target, ...readSettings(form) };
+      } else return;
+      const preview = await previewBenchmarkRun(request);
+      setConfirmation({ request, preview });
+      dialogRef.current?.scrollTo(0, 0);
     } catch (error) {
-      if (!generated) {
-        refreshCapabilities();
+      const message = error instanceof Error ? error.message : String(error);
+      if (confirmation && (!(error instanceof ApiError) || error.status >= 500)) {
+        setUncertain(true);
+        setSubmitError("未收到提交确认。可用原标识重试，避免重复运行。");
+        return;
+      }
+      setConfirmation(undefined);
+      setUncertain(false);
+      setSubmitError(message);
+      if (error instanceof ApiError && error.field) {
+        const field = form.elements.namedItem(error.field);
+        if (field instanceof HTMLElement) {
+          const section = field.closest("details");
+          if (section) section.open = true;
+          requestAnimationFrame(() => {
+            field.focus();
+            if (field instanceof HTMLInputElement) {
+              field.setCustomValidity(message);
+              field.reportValidity();
+            }
+          });
+        }
+      } else if (error instanceof ApiError && [409, 422].includes(error.status)) {
+        if (!generated) refreshCapabilities();
+        setJudge(undefined);
         profiles.reload();
         setTarget(undefined);
       }
-      setSubmitError(`提交实验失败。${error instanceof Error ? error.message : String(error)}`);
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -145,8 +166,8 @@ export function BenchmarkRunDialog({
 
   const resultId = run?.experiment_id;
   return (
-    <dialog ref={dialogRef} className="bench-run-dialog" aria-labelledby="bench-run-title" onClose={onClose}>
-      <h2 id="bench-run-title">{run ? "实验任务" : generated ? "运行评测" : "基准详情"}</h2>
+    <dialog ref={dialogRef} className="bench-run-dialog experiment-dialog" aria-labelledby="bench-run-title" onClose={onClose} onCancel={(event) => { if (submitting) event.preventDefault(); }}>
+      <h2 id="bench-run-title">{run ? "实验任务" : confirmation ? "确认运行" : generated ? "运行评测" : "基准详情"}</h2>
       <p className="bench-run-name">{name}</p>
       {run ? (
         <div className="bench-run-detail" role={run.status === "error" ? "alert" : "status"}>
@@ -155,7 +176,8 @@ export function BenchmarkRunDialog({
             {run.version_id && recorded ? recorded.agent : agentDisplayName(run.agent)}
             {" · "}{run.version_id ? `提交${datasetVersionLabel(run.version_id)}` : run.n === "all" ? "全部样本" : `${run.n} 道题`}
           </span>
-          {[recorded?.model_profile, recorded?.judge_profile].map((p) => p &&
+          {recorded?.budget_sources ? <details><summary>运行参数</summary><RunParameters data={recorded} /></details> :
+            [recorded?.model_profile, recorded?.judge_profile].map((p) => p &&
             <span key={p.id}>{p.purpose === "judge" ? "裁判" : "被测"} · {p.name} · v{p.version} · {p.model}</span>)}
           <p>{run.status === "done" && !isBenchmarkRunComplete(run) ? "历史任务缺少完整性记录。" : run.message}</p>
           {run.summary && (
@@ -180,7 +202,7 @@ export function BenchmarkRunDialog({
         </div>
       ) : null}
 
-      {!generated && <BenchmarkAvailability dataset={dataset} capabilities={capabilities} error={agentsError}
+      {!run && !confirmation && !generated && <BenchmarkAvailability dataset={dataset} capabilities={capabilities} error={agentsError}
         onRefresh={() => {
           setSubmitError("");
           refreshCapabilities();
@@ -188,68 +210,81 @@ export function BenchmarkRunDialog({
           setTarget(undefined);
         }} />}
 
-      <form onSubmit={(event) => void start(event)}>
-        {showRunForm ? (
-          <fieldset className="bench-run-setup" disabled={busy}>
-            {generated ? (
-              <label>可选版本
-                <select required value={selectedVersion?.version_id ?? ""} disabled={!versions?.length} onChange={(event) => setVersionId(event.currentTarget.value)}>
-                  {!versions?.length ? <option value="">{versions === null && !versionsError ? "正在加载版本…" : "暂无可用版本"}</option> : null}
-                  {versions?.length && !selectedVersion ? (
-                    <option value="" disabled>{versionId ? "原版本不可用，请重新选择" : "请选择运行版本"}</option>
-                  ) : null}
-                  {versions?.map(({ version_id }) => <option key={version_id} value={version_id}>{datasetVersionLabel(version_id)}</option>)}
+      <form onSubmit={(event) => void start(event)} onInputCapture={(event) => {
+        if (event.target instanceof HTMLInputElement) event.target.setCustomValidity("");
+        setSubmitError("");
+      }}>
+        {confirmation && <>
+          <RunParameters data={confirmation.preview.snapshot} />
+          <p className="muted">确认后将启动实验并调用模型，可能消耗额度。</p>
+        </>}
+        <div hidden={Boolean(confirmation || run)}>
+          {showRunForm ? (
+            <fieldset className="bench-run-setup" disabled={busy || Boolean(confirmation)}>
+              <legend>基本设置</legend>
+              {generated ? (
+                <label>可选版本
+                  <select required value={selectedVersion?.version_id ?? ""} disabled={!versions?.length} onChange={(event) => { setRequirements(undefined); setVersionId(event.currentTarget.value); }}>
+                    {!versions?.length ? <option value="">{versions === null && !versionsError ? "正在加载版本…" : "暂无可用版本"}</option> : null}
+                    {versions?.length && !selectedVersion ? (
+                      <option value="" disabled>{versionId ? "原版本不可用，请重新选择" : "请选择运行版本"}</option>
+                    ) : null}
+                    {versions?.map(({ version_id }) => <option key={version_id} value={version_id}>{datasetVersionLabel(version_id)}</option>)}
+                  </select>
+                </label>
+              ) : null}
+              <label>{generated ? "智能体适配器" : "智能体框架"}
+                <select value={selectedAgent?.id ?? ""} disabled={!agents?.length} onChange={(event) => setAgentId(event.currentTarget.value)}>
+                  {!agents?.length ? <option value="">{agents === null && !agentsError ? "正在加载适配器…" : "暂无可用选项"}</option> : null}
+                  {agents?.length && !selectedAgent ? <option value="" disabled>原选项已停用，请重新选择</option> : null}
+                  {agents?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                 </select>
               </label>
-            ) : null}
-            <label>{generated ? "智能体适配器" : "智能体框架"}
-              <select value={selectedAgent?.id ?? ""} disabled={!agents?.length} onChange={(event) => setAgentId(event.currentTarget.value)}>
-                {!agents?.length ? <option value="">{agents === null && !agentsError ? "正在加载适配器…" : "暂无可用选项"}</option> : null}
-                {agents?.length && !selectedAgent ? <option value="" disabled>原选项已停用，请重新选择</option> : null}
-                {agents?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-              </select>
-            </label>
-            {needsTarget && <ProfileSelect state={profiles} purpose="target" value={target} onChange={setTarget} />}
-            {selectedVersion && !requirements && !requirementError && <small>正在核对评分要求…</small>}
-            {requirementError && <span role="alert">{requirementError}</span>}
-            {requirements?.needs_judge && <ProfileSelect state={profiles} purpose="judge" value={judge}
-              onChange={setJudge} excludeModel={requirements.generator_model} />}
-            {requirements && !requirements.needs_judge && <small>全部用例按固定答案评分，无需裁判模型。</small>}
-            {generated ? null : (
-              <label>样本数
-                <input type="number" min={1} max={capability?.samples ?? undefined} step={1} required value={n} onChange={(event) => setN(event.currentTarget.value)} />
+              {needsTarget && <ProfileSelect state={profiles} purpose="target" value={target} onChange={setTarget} />}
+              {selectedVersion && !requirements && !requirementError && <small>正在核对评分要求…</small>}
+              {requirementError && <span role="alert">{requirementError}</span>}
+              {requirements?.needs_judge && <ProfileSelect state={profiles} purpose="judge" value={judge}
+                onChange={setJudge} excludeModel={requirements.generator_model} />}
+              {requirements && !requirements.needs_judge && <small>全部用例按固定答案评分，无需裁判模型。</small>}
+              {generated && requirements && <small>全量运行所选版本的 {requirements.samples} 条用例，预算由执行器管理。</small>}
+              {!generated && capability && <ExperimentSettings capability={capability} />}
+            </fieldset>
+          ) : null}
+          {selectedHistory ? (
+            <div className="bench-run-history">
+              <label>历史实验
+                <select value={selectedHistory.id} onChange={(event) => setHistoryId(event.currentTarget.value)}>
+                  {history.map((experiment) => {
+                    const framework = dbAgentFromExperiment(experiment);
+                    return <option key={experiment.id} value={experiment.id}>
+                      {experiment.dataset_version_id && `${datasetVersionLabel(experiment.dataset_version_id)} · `}{runLabel(experiment)}{framework ? ` · ${agentDisplayName(framework.label)}` : ""}
+                    </option>;
+                  })}
+                </select>
               </label>
-            )}
-          </fieldset>
-        ) : null}
-        {selectedHistory ? (
-          <div className="bench-run-history">
-            <label>历史实验
-              <select value={selectedHistory.id} onChange={(event) => setHistoryId(event.currentTarget.value)}>
-                {history.map((experiment) => {
-                  const framework = dbAgentFromExperiment(experiment);
-                  return <option key={experiment.id} value={experiment.id}>
-                    {experiment.dataset_version_id && `${datasetVersionLabel(experiment.dataset_version_id)} · `}{runLabel(experiment)}{framework ? ` · ${agentDisplayName(framework.label)}` : ""}
-                  </option>;
-                })}
-              </select>
-            </label>
-            <button type="button" onClick={() => onViewResult(selectedHistory.id, 2)}>查看历史实验</button>
-          </div>
-        ) : <p className="muted">暂无历史实验</p>}
-        {generated && agents?.length === 0 && !agentsError ? (
-          <p className="muted">请先在服务端配置 A2E_GENERATED_DATASET_ADAPTERS。</p>
-        ) : null}
-        {submitError || agentsError || versionsError ? (
+              <button type="button" onClick={() => onViewResult(selectedHistory.id, 2)}>查看历史实验</button>
+            </div>
+          ) : <p className="muted">暂无历史实验</p>}
+          {generated && agents?.length === 0 && !agentsError ? (
+            <p className="muted">请先在服务端配置 A2E_GENERATED_DATASET_ADAPTERS。</p>
+          ) : null}
+        </div>
+        {submitError || (!run && !confirmation && (agentsError || versionsError)) ? (
           <p className="bench-run-error" role="alert">{submitError || agentsError || versionsError}</p>
         ) : null}
         <div className="bench-run-actions">
-          <button type="button" onClick={() => dialogRef.current?.close()}>关闭</button>
-          {showRunForm ? (
-            <button type="submit" className="bench-run-start" disabled={busy || !canRun}>
-              {submitting ? "正在提交…" : "开始实验"}
+          <button type="button" disabled={submitting} onClick={() => dialogRef.current?.close()}>关闭</button>
+          {run && !busy && <button type="button" onClick={onCreate}>新建实验</button>}
+          {confirmation && !uncertain && <button type="button" disabled={busy} onClick={() => {
+            setConfirmation(undefined);
+            setSubmitError("");
+          }}>返回修改</button>}
+          {(showRunForm || confirmation) && (
+            <button type="submit" className="bench-run-start" disabled={busy || (!confirmation && !canRun)}>
+              {confirmation ? submitting ? "正在提交…" : uncertain ? "重试提交" : "确认运行"
+                : submitting ? "正在预览…" : "预览实验"}
             </button>
-          ) : null}
+          )}
         </div>
       </form>
     </dialog>

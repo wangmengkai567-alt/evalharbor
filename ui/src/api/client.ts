@@ -11,11 +11,17 @@ export async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T>
   return readJSON<T>(res);
 }
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly field?: string) {
+    super(message);
+  }
+}
+
 export async function readJSON<T>(res: Response): Promise<T> {
   const contentType = res.headers.get("Content-Type") ?? "";
   if (!res.ok && !contentType.startsWith("application/json")) {
     const text = contentType.startsWith("text/plain") ? (await res.text()).trim() : "";
-    throw new Error(text || res.statusText);
+    throw new ApiError(text || res.statusText, res.status, res.headers.get("X-Run-Field") ?? undefined);
   }
   const data = (await res.json()) as T & {
     error?: string;
@@ -25,7 +31,8 @@ export async function readJSON<T>(res: Response): Promise<T> {
     const detail = Array.isArray(data.detail)
       ? data.detail.map(({ loc, msg }) => `${loc.slice(1).join(".")} · ${msg}`).join("。")
       : data.detail;
-    throw new Error(data.error || detail || res.statusText);
+    const field = Array.isArray(data.detail) ? data.detail[0]?.loc[1] : undefined;
+    throw new ApiError(data.error || detail || res.statusText, res.status, field == null ? undefined : String(field));
   }
   return data;
 }

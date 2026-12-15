@@ -19,6 +19,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+BUDGET_ENV = {
+    "A2E_MAX_TURNS", "A2E_MAX_STEPS", "A2E_MAX_TOKENS",
+    "A2E_LLM_TIMEOUT", "A2E_RUN_DEADLINE", "A2E_AGNO_DEADLINE",
+}
+
+
 class RunnerError(RuntimeError):
     """Only fixed, user-facing diagnostics may cross the job boundary."""
 
@@ -35,8 +41,7 @@ def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
         names.update({
             "A2E_API_KEY", "A2E_CLIENT_HEADERS", "A2E_HOST", "A2E_PORT", "A2E_HOST_ROOT_PATH",
             "A2E_COLLECTOR_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "A2E_MODEL",
-            "OPENAI_API_KEY", "OPENAI_API_BASE", "A2E_MAX_TURNS", "A2E_MAX_STEPS",
-            "A2E_MAX_TOKENS", "A2E_LLM_TIMEOUT", "A2E_RUN_DEADLINE", "A2E_AGNO_DEADLINE",
+            "OPENAI_API_KEY", "OPENAI_API_BASE", *BUDGET_ENV,
             "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
         })
         if spec.version_id is not None:
@@ -77,7 +82,7 @@ def _task_command(script_name: str, args: tuple[str, ...]) -> tuple[list[str], P
     return [*command, "python", str(script), *args], root
 
 
-def installed_factories(entries: tuple[str, ...]) -> set[int]:
+def installed_factories(entries: tuple[str, ...]) -> tuple[set[int], dict[str, Any]]:
     command, root = _task_command("generated_factory.py", entries)
     try:
         result = subprocess.run(
@@ -85,16 +90,21 @@ def installed_factories(entries: tuple[str, ...]) -> set[int]:
         )
     except (OSError, subprocess.SubprocessError):
         raise RunnerError("无法检查 task 环境中的适配器。") from None
-    lines = set(result.stdout.splitlines())
-    return {i for i in range(len(entries)) if f"available {i}".encode() in lines}
+    *lines, settings = result.stdout.splitlines()
+    installed = {i for i in range(len(entries)) if f"available {i}".encode() in lines}
+    return installed, json.loads(settings)
 
 
-def read_registry() -> dict[str, Any]:
-    command, root = _task_command("web_registry.py", ())
+def read_registry(selection: dict[str, Any] | None = None) -> dict[str, Any]:
+    command, root = _task_command("web_registry.py", ("--resolve",) if selection else ())
+    env = _task_env()
+    if selection:
+        env.update({key: os.environ[key] for key in BUDGET_ENV if key in os.environ})
     completed = subprocess.run(
         command,
         cwd=root,
-        env={**_task_env(), "HF_HUB_OFFLINE": "1"},
+        env={**env, "HF_HUB_OFFLINE": "1"},
+        input=json.dumps(selection) if selection else None,
         capture_output=True,
         encoding="utf-8",
         errors="replace",
@@ -170,7 +180,7 @@ async def run_process(job_id: str, spec: ExperimentCommand, result_file: Path) -
             "id": profile["id"], "provider": profile["provider"], "model": profile["model"],
             "upstream_protocol": "openai_chat_completions",
             "connection": {"base_url_env": "OPENAI_API_BASE", "api_key_env": "OPENAI_API_KEY"},
-            "concurrency": {"group": profile["id"], "max_sessions": 3},
+            "concurrency": {"group": profile["id"], "max_sessions": spec.snapshot["concurrency"]},
         }), encoding="utf-8")
         args = (*args, f"--model-profile={path}")
     command, root = _task_command(spec.script, (*args, f"--result-file={result_file}"))

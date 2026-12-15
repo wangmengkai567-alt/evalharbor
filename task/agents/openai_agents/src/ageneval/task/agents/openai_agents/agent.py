@@ -13,6 +13,7 @@ is absent.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from collections.abc import Callable
@@ -23,6 +24,7 @@ from ageneval.task.core import AgentBinding, AgentRunner, TaskInput, TaskTrace, 
 
 # Unified model: default to .env's A2E_MODEL (a non-reasoning instruct model);
 # fall back to qwen-plus.
+from ageneval.task.core.budget import llm_timeout, run_deadline
 from ageneval.task.core.budget import max_tokens as _max_tokens
 from ageneval.task.core.budget import max_turns as _default_turns
 
@@ -63,10 +65,11 @@ class OpenAIAgentsAgent(AgentRunner):
         start = time.perf_counter()
         recorder: list[ToolCall] = []
         try:
-            from agents import Agent, ModelSettings, Runner, function_tool
             from agents.exceptions import MaxTurnsExceeded
             from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
             from openai import AsyncOpenAI
+
+            from agents import Agent, ModelSettings, Runner, function_tool
 
             api_key = self.api_key or os.environ.get("OPENAI_API_KEY")
             api_base = self.api_base or os.environ.get("OPENAI_API_BASE")
@@ -80,7 +83,7 @@ class OpenAIAgentsAgent(AgentRunner):
                     elapsed_seconds=time.perf_counter() - start,
                     error="openai-agents requires OPENAI_API_KEY",
                 )
-            client = AsyncOpenAI(api_key=api_key, base_url=api_base)
+            client = AsyncOpenAI(api_key=api_key, base_url=api_base, timeout=llm_timeout())
 
             assert self.binding is not None  # for type-checkers
             tools = _build_function_tools(self.binding, task, recorder, function_tool)
@@ -91,7 +94,8 @@ class OpenAIAgentsAgent(AgentRunner):
                 model_settings=ModelSettings(max_tokens=_max_tokens()),
                 tools=tools,
             )
-            result = await Runner.run(agent, task.instruction, max_turns=self.max_turns)
+            async with asyncio.timeout(run_deadline()):
+                result = await Runner.run(agent, task.instruction, max_turns=self.max_turns)
             final = str(getattr(result, "final_output", "") or "")
             turns = len(getattr(result, "raw_responses", []) or []) or len(recorder)
             return TaskTrace(
@@ -118,7 +122,7 @@ class OpenAIAgentsAgent(AgentRunner):
             return TaskTrace(
                 task_id=task.task_id,
                 agent_name=self.name,
-                status="error",
+                status="timeout" if isinstance(exc, TimeoutError) else "error",
                 turns=0,
                 tool_calls=tuple(recorder),
                 elapsed_seconds=time.perf_counter() - start,

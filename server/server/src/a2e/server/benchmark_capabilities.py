@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from a2e.db.models import WebModelProfile
-from a2e.server.benchmark_commands import RunRequest
+from a2e.server.benchmark_commands import MODEL_BUDGETS, RunRequest, invalid
 from a2e.server.benchmark_process import RunnerError, read_registry
 from a2e.server.model_profiles import profile_view
 from a2e.server.types import DbSessionFactory
@@ -40,9 +40,12 @@ GUIDANCE = {
 }
 
 
-def load_registry() -> dict[str, Any]:
+def load_registry(submission: RunRequest | None = None) -> dict[str, Any]:
     try:
-        registry = read_registry()
+        selection = submission.model_dump(
+            include={"dataset", *MODEL_BUDGETS}, exclude_none=True,
+        ) if submission else None
+        registry = read_registry(selection)
         for key in ("dataset_meta", "agent_meta", "graders"):
             if not isinstance(registry[key], dict):
                 raise ValueError
@@ -104,6 +107,8 @@ def _benchmark(
         }
     available = [agent for agent, item in combinations.items() if item["runnable"]]
     return {
+        "domains": ["retail", "airline"] if key in {"tau-bench", "tau2", "tau3"} else [],
+        "task_filters": key == "terminal-bench-2.1",
         "grader": grader, "kind": meta.get("kind"), "source": meta.get("source"),
         "samples": meta.get("samples"), "missing": meta.get("missing", []),
         "combinations": combinations, "available": available,
@@ -113,7 +118,7 @@ def _benchmark(
 async def capabilities(
     db: DbSessionFactory, *, submission: RunRequest | None = None,
 ) -> dict[str, Any]:
-    registry = await asyncio.to_thread(load_registry)
+    registry = await asyncio.to_thread(load_registry, submission)
     async with db() as session:
         profiles = list(await session.scalars(
             select(WebModelProfile).where(WebModelProfile.purpose == "target")
@@ -132,6 +137,11 @@ async def capabilities(
         benchmarks = {key: _benchmark(key, registry, agents, ready) for key in CATALOG}
     except (TypeError, AttributeError, KeyError) as exc:
         raise HTTPException(503, "评测注册表结构无效。") from exc
+    if submission and submission.dataset in benchmarks:
+        meta = registry["dataset_meta"].get(submission.dataset, {})
+        benchmarks[submission.dataset].update(
+            settings=meta.get("settings"), invalid_budget=meta.get("invalid_budget"),
+        )
     return {
         "benchmarks": benchmarks, "agents": registry["agent_meta"], "guidance": GUIDANCE,
         "model_ready": ready,
@@ -139,15 +149,30 @@ async def capabilities(
     }
 
 
-async def validate_combination(db: DbSessionFactory, request: RunRequest) -> None:
+async def validate_combination(db: DbSessionFactory, request: RunRequest) -> dict[str, Any]:
     catalog = await capabilities(db, submission=request)
     row = catalog["benchmarks"].get(request.dataset)
     pair = row and row["combinations"].get(request.agent)
     if not pair:
         raise HTTPException(422, "基准或框架未注册到网页目录。")
+    if request.domain is not None and request.domain not in row["domains"]:
+        raise invalid("domain", "当前基准不支持该领域。")
+    if request.task_ids or request.exclude_categories:
+        if not row["task_filters"]:
+            field = "task_ids" if request.task_ids else "exclude_categories"
+            raise invalid(field, "仅 Terminal-Bench 2.1 支持指定任务或排除类别。")
+        if request.task_ids and request.exclude_categories:
+            raise invalid("exclude_categories", "指定任务时不能再排除类别。")
+        if request.task_ids and request.n != "all" and request.n > len(request.task_ids):
+            raise invalid("n", "样本数超过指定任务数量。")
+    if request.n == "all" and request.sample_seed is not None:
+        raise invalid("sample_seed", "全量运行不使用随机种子。")
     if not pair["runnable"]:
         raise HTTPException(422, "".join(GUIDANCE[code] for code in pair["reasons"]))
-    if request.domain is not None:
-        raise HTTPException(422, "当前开放的基准不支持指定领域。")
     if request.n != "all" and request.n > row["samples"]:
-        raise HTTPException(422, f"所选基准最多可运行 {row['samples']} 条样本。")
+        raise invalid("n", f"所选基准最多可运行 {row['samples']} 条样本。")
+    if row["invalid_budget"] in MODEL_BUDGETS:
+        raise invalid(row["invalid_budget"], "环境预算无效，请指定正数或联系管理员。")
+    if not row["settings"]:
+        raise HTTPException(503, "无法读取执行器预算。")
+    return row

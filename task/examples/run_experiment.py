@@ -41,7 +41,11 @@ from ageneval.task.runners import (
     resolve_run_settings,
     sample_dataset,
 )
-from ageneval.task.runners.settings import agent_turn_limits
+from ageneval.task.runners.settings import (
+    DEFAULT_CONCURRENCY,
+    DEFAULT_TASK_TIMEOUT,
+    agent_turn_limits,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -239,8 +243,8 @@ def main() -> int:
     parser.add_argument(
         "--concurrency",
         type=int,
-        default=3,
-        help="maximum number of examples executed concurrently (default: 3)",
+        default=DEFAULT_CONCURRENCY,
+        help="maximum number of examples executed concurrently (default: %(default)s)",
     )
     parser.add_argument(
         "--timeout",
@@ -521,7 +525,7 @@ def main() -> int:
     outer_timeout = (
         args.timeout
         if args.timeout is not None
-        else (_sandbox_outer_timeout(dataset.tasks) if is_sandbox else 60)
+        else (_sandbox_outer_timeout(dataset.tasks) if is_sandbox else DEFAULT_TASK_TIMEOUT)
     )
     print(
         f"  execution: concurrency={args.concurrency}; "
@@ -545,6 +549,7 @@ def main() -> int:
         run_root=legacy_run_root,
         grader_spec=grader_spec,
     )
+    web_snapshot = json.loads(os.environ.get("A2E_WEB_SNAPSHOT", "{}"))
     run_kwargs: dict[str, Any] = dict(
         dataset=a2e_dataset,
         task=task_fn,
@@ -555,12 +560,16 @@ def main() -> int:
             f"{args.agent} x {actual_model}"
         ),
         experiment_metadata=redact_credentials({
-            **json.loads(os.environ.get("A2E_WEB_SNAPSHOT", "{}")),
+            **web_snapshot,
             **agent_metadata,
+            "project_name": project_name,
             "concurrency": args.concurrency,
+            **bind_kwargs,
+            **({"task_ids": args.task_id} if args.task_id else {}),
+            **({"exclude_categories": args.exclude_category} if args.exclude_category else {}),
             **selection.metadata(),
             **run_budget,
-            "budget_sources": settings["sources"],
+            "budget_sources": {**web_snapshot.get("budget_sources", {}), **settings["sources"]},
             "timeout_seconds": outer_timeout,
             "judge_timeout_seconds": _JUDGE_SECONDS,
             "judge_model": runtime_model.profile.model if grader_spec.factory is not None else None,

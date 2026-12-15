@@ -1,10 +1,16 @@
 """Inspect deployment-approved AgentRunner factories in the task environment."""
 
 import inspect
+import json
 import sys
 from collections.abc import Callable
 from importlib import import_module
 from typing import Any
+
+RUN_SETTINGS = {
+    "concurrency": 1, "timeout": 120, "judge_timeout": 60,
+    "primary_metric": "generated_correctness", "grading_version": "2",
+}
 
 
 def load_factory(entrypoint: str) -> Callable[[], Any]:
@@ -25,3 +31,4 @@ if __name__ == "__main__":
         except Exception:
             continue
         print("available", index)
+    print(json.dumps(RUN_SETTINGS))

@@ -10,16 +10,16 @@ three logical agents in a single trace.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from ageneval.task.core import AgentBinding, AgentRunner, TaskInput, TaskTrace, ToolCall
-from ageneval.task.core.budget import llm_timeout, max_tokens, max_turns
-
 from ageneval.task.agents.langgraph.graph import build_tau_graph
+from ageneval.task.core import AgentBinding, AgentRunner, TaskInput, TaskTrace, ToolCall
+from ageneval.task.core.budget import llm_timeout, max_tokens, max_turns, run_deadline
 
 logger = logging.getLogger(__name__)
 
@@ -73,22 +73,23 @@ class LangGraphAgent(AgentRunner):
 
         start = time.perf_counter()
         try:
-            final_state = await graph.ainvoke(
-                {
-                    "task": task,
-                    "messages": [],
-                    "tool_calls": [],
-                    "final_answer": None,
-                    "turns": 0,
-                }
-            )
+            async with asyncio.timeout(run_deadline()):
+                final_state = await graph.ainvoke(
+                    {
+                        "task": task,
+                        "messages": [],
+                        "tool_calls": [],
+                        "final_answer": None,
+                        "turns": 0,
+                    }
+                )
         except Exception as exc:  # noqa: BLE001
             elapsed = time.perf_counter() - start
             logger.exception("langgraph run failed on %s", task.task_id)
             return TaskTrace(
                 task_id=task.task_id,
                 agent_name=self.name,
-                status="error",
+                status="timeout" if isinstance(exc, TimeoutError) else "error",
                 turns=0,
                 elapsed_seconds=elapsed,
                 error=str(exc),

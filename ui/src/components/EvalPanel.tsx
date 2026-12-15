@@ -72,12 +72,13 @@ export function EvalPanel({
   const benchmarkName = benchmark ? benchmarkDisplayName(benchmark) : experimentDatasetName;
   const taskIds = Array.isArray(metadata.sample_task_ids)
     ? metadata.sample_task_ids.filter((id): id is string => typeof id === "string") : [];
-  function budgetText(key: string, unit = "") {
+  function budgetText(key: string, unit = "", sourceKey = key) {
     const value = configText(metadata[key], unit);
     const sources = metadata.budget_sources;
     if (!sources || typeof sources !== "object" || value === "—") return value;
-    const source = (sources as Record<string, unknown>)[key];
-    if (source === "cli") return `${value} · 命令行`;
+    const source = (sources as Record<string, unknown>)[sourceKey];
+    if (source === "cli") return value + (metadata.project_source ? " · 显式设置" : " · 命令行");
+    if (source === "runner") return value + " · 执行器默认值";
     if (source === "benchmark") return `${value} · 基准默认值`;
     if (typeof source === "string" && source.startsWith("env:")) return `${value} · 环境变量`;
     return value;
@@ -199,10 +200,10 @@ export function EvalPanel({
                 {infoItem("被测模型配置", profileText(metadata.model_profile))}
                 {metadata.dataset_source === "generated" && infoItem("生成模型配置", profileText(metadata.generator_profile))}
                 {Boolean(metadata.judge_model) && infoItem("裁判模型配置", profileText(metadata.judge_profile))}
-                {infoItem("并发数", configText(metadata.concurrency))}
+                {infoItem("并发数", budgetText("concurrency"))}
                 {infoItem("基准测试", benchmarkName)}
                 {infoItem("数据集", experimentDatasetName ?? "—")}
-                {infoItem("项目标识", projectName ?? "—")}
+                {infoItem("项目标识", configText(metadata.project_name ?? projectName))}
                 {infoItem("领域", domain)}
                 {infoItem("实际运行版本", datasetVersionId ? datasetVersionLabel(datasetVersionId) : "—")}
                 {infoItem("采样方式", strategy === "all" ? "全量" : strategy === "random" ? "随机无放回" : configText(strategy))}
@@ -212,7 +213,7 @@ export function EvalPanel({
                 {infoItem("Token 上限", budgetText("max_tokens"))}
                 {infoItem("模型请求超时", budgetText("llm_timeout", " 秒"))}
                 {infoItem("运行时限", budgetText("run_deadline", " 秒"))}
-                {infoItem("单题执行超时", configText(metadata.timeout_seconds, " 秒"))}
+                {infoItem("单题执行超时", budgetText("timeout_seconds", " 秒", "timeout"))}
                 {infoItem("评分超时", configText(metadata.judge_timeout_seconds, " 秒"))}
                 {infoItem("主评分器", summary.metric ?? "—")}
                 {infoItem("评分器版本", summary.grading_version ?? "—")}

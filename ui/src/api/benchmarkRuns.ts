@@ -14,6 +14,8 @@ export const reasonLabels = {
 export type Blocker = keyof typeof reasonLabels;
 
 export interface BenchmarkCapability {
+  domains: string[];
+  task_filters: boolean;
   kind: string | null;
   grader: { id: string; version: string; official: boolean } | null;
   source: string | null;
@@ -51,7 +53,7 @@ const outcomeLabels = {
 };
 
 export interface BenchmarkRun {
-  snapshot?: { agent: string; model_profile?: ProfileSnapshot; judge_profile?: ProfileSnapshot } | null;
+  snapshot?: RunSnapshot | null;
   outcome?: keyof typeof outcomeLabels | null;
   summary?: {
     planned: number;
@@ -78,8 +80,46 @@ export interface BenchmarkRun {
   experiment_id: string | null;
 }
 
+export type BudgetKey = "timeout" | "concurrency" | "max_turns" | "max_tokens" | "llm_timeout" | "run_deadline";
+export type Budgets = Partial<Record<BudgetKey, number>>;
+
+export interface RunSnapshot extends Budgets {
+  agent: string;
+  agent_adapter_id?: string;
+  model?: string;
+  model_profile?: ProfileSnapshot;
+  judge_profile?: ProfileSnapshot;
+  project_name?: string;
+  project_source?: string;
+  selected_n?: number;
+  available_n?: number;
+  sampling_strategy?: "random" | "all";
+  seed_source?: string;
+  sample_seed?: string | null;
+  actual_version_id?: string;
+  requested_dataset_version_id?: string;
+  data_source?: string;
+  primary_metric?: string;
+  grading_version?: string;
+  budget_sources?: Partial<Record<BudgetKey, string>>;
+  domain?: string;
+  task_ids?: string[];
+  exclude_categories?: string[];
+  judge_timeout?: number;
+}
+
+export interface RunPreview {
+  idempotency_key: string;
+  preview_id: string;
+  snapshot: RunSnapshot;
+}
+
 export type BenchmarkRunRequest =
-  | { dataset: string; agent: string; n: number; model_profile: ProfileChoice }
+  | (Budgets & {
+      dataset: string; agent: string; n: number | "all"; model_profile: ProfileChoice;
+      project_name?: string; sample_seed?: string; domain?: string;
+      task_ids?: string[]; exclude_categories?: string[];
+    })
   | { dataset: string; agent: string; n: "all"; version_id: string; model_profile?: ProfileChoice; judge_profile?: ProfileChoice };
 
 export interface RunAgentOption {
@@ -110,6 +150,7 @@ export function getCapabilities(signal: AbortSignal): Promise<Capabilities> {
 }
 
 export interface GeneratedRequirements {
+  samples: number;
   needs_judge: boolean;
   generator_model: string;
 }
@@ -128,10 +169,18 @@ export async function listBenchmarkRuns(signal: AbortSignal): Promise<BenchmarkR
   return result.jobs;
 }
 
-export function startBenchmarkRun(request: BenchmarkRunRequest, submissionId: string): Promise<BenchmarkRun> {
+export function previewBenchmarkRun(request: BenchmarkRunRequest): Promise<RunPreview> {
+  return fetchJSON("/v1/a2e/run-preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function startBenchmarkRun(request: BenchmarkRunRequest, preview: RunPreview): Promise<BenchmarkRun> {
   return fetchJSON("/v1/a2e/run-experiment", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": submissionId },
+    headers: { "Content-Type": "application/json", "Idempotency-Key": preview.idempotency_key, "X-Run-Preview": preview.preview_id },
     body: JSON.stringify(request),
   });
 }

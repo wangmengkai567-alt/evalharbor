@@ -64,7 +64,14 @@ async def register_job(
     db: DbSessionFactory, job_id: str, configuration: ExperimentRunRequest,
     snapshot: dict[str, Any] | None = None,
 ) -> tuple[BenchmarkRunJob, bool]:
-    fingerprint = sha256(configuration.model_dump_json().encode()).hexdigest()
+    # Unset advanced options must not change the fingerprint of pre-preview requests.
+    optional = {
+        "project_name", "sample_seed", "task_ids", "exclude_categories", "concurrency",
+        "timeout", "run_deadline", "max_turns", "max_tokens", "llm_timeout",
+    }
+    omitted = {key for key in optional if getattr(configuration, key, None) in (None, [])}
+    payload = configuration.model_dump_json(exclude=omitted)
+    fingerprint = sha256(payload.encode()).hexdigest()
     statement = insert_on_conflict(
         {
             "id": job_id,
@@ -277,6 +284,9 @@ async def _execute_job(
             await _update_active(
                 db, job_id, status="done" if outcome == "complete" else "error",
                 outcome=outcome, summary=summary, message=MESSAGES[outcome],
+                snapshot={
+                    **command.snapshot, "actual_version_id": result.get("dataset_version_id"),
+                },
                 experiment_id=result["experiment_id"],
             )
             return

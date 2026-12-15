@@ -248,7 +248,7 @@ export function Deck({
 
       {page && runDialog ? (
         <BenchmarkRunDialog
-          key={runDialog.dataset}
+          key={runDialog.jobId ?? runDialog.dataset}
           dataset={runDialog.dataset}
           name={runDialog.generatedName ?? benchmarkName(runDialog.dataset)}
           generated={generatedDialog}
@@ -263,6 +263,7 @@ export function Deck({
           versionError={experiments.find((exp) => exp.id === selectedJob?.experiment_id)?.versionError}
           onClose={() => setRunDialog(null)}
           onSubmitted={onNewRun}
+          onCreate={() => setRunDialog({ dataset: runDialog.dataset, generatedName: runDialog.generatedName })}
           onViewResult={viewResult}
         />
       ) : null}

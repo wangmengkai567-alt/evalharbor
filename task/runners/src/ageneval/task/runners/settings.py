@@ -11,6 +11,9 @@ import math
 import os
 from typing import Any, Mapping
 
+DEFAULT_CONCURRENCY = 3
+DEFAULT_TASK_TIMEOUT = 60
+
 
 def benchmark_run_settings(entry: Mapping[str, Any] | None) -> dict[str, Any]:
     """Return the grader and execution defaults stored on a dataset entry."""

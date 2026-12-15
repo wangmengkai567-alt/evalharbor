@@ -1,0 +1,59 @@
+.bench-run-dialog.experiment-dialog {
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+.experiment-dialog legend, .experiment-dialog summary {
+  font-weight: var(--fw-semibold);
+}
+.experiment-dialog summary { cursor: pointer; }
+.experiment-dialog .bench-run-setup { gap: 12px; }
+.experiment-dialog small, .experiment-advanced p, .experiment-summary dd:last-child {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+}
+.experiment-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.experiment-fields label { min-width: 0; align-content: start; }
+.experiment-dialog input, .experiment-dialog select { min-width: 0; box-sizing: border-box; }
+.experiment-advanced {
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  padding: 12px;
+}
+.experiment-advanced summary { font-size: var(--fs-sm); }
+.experiment-advanced p { margin-top: 8px; }
+.experiment-dialog .bench-run-actions {
+  position: sticky;
+  bottom: -24px;
+  margin: 12px 0 -24px;
+  padding: 14px 0;
+  background: var(--card);
+  border-top: 1px solid var(--hair);
+}
+.experiment-dialog .bench-run-actions button:disabled { cursor: default; }
+.experiment-dialog .bench-run-error { margin-top: 10px; }
+.experiment-summary {
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.experiment-summary > div {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 1.25fr;
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--hair);
+}
+.experiment-summary dt { color: var(--text-2); }
+.experiment-summary dd { margin: 0; }
+.experiment-summary dd:last-child { text-align: right; }
+@media (max-width: 520px) {
+  .experiment-fields { grid-template-columns: minmax(0, 1fr); }
+  .experiment-summary > div { grid-template-columns: 1fr 1.6fr; }
+  .experiment-summary dd:last-child { grid-column: 2; text-align: left; }
+}

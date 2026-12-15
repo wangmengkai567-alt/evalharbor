@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Coroutine
+from hashlib import sha256
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
@@ -26,6 +28,7 @@ from a2e.server.benchmark_commands import (
     RunRequest,
     benchmark_command,
     generated_command,
+    invalid,
 )
 from a2e.server.benchmark_outcomes import experiment_outcome
 from a2e.server.benchmark_runs import (
@@ -55,7 +58,17 @@ class _JobRoute(APIRoute):
         async def handle(request: Request) -> Response:
             try:
                 return await handler(request)
-            except RequestValidationError:
+            except RequestValidationError as exc:
+                if request.url.path.endswith(("/run-preview", "/run-experiment")):
+                    generated = isinstance(exc.body, dict) and "version_id" in exc.body
+                    schema = GeneratedRunRequest if generated else RunRequest
+                    for issue in exc.errors():
+                        loc = issue["loc"]
+                        if len(loc) < 3 or loc[1] != schema.__name__:
+                            continue
+                        field = loc[2]
+                        if field in (*RunRequest.model_fields, *GeneratedRunRequest.model_fields):
+                            raise invalid(field, "所选实验不支持此参数或取值超出范围。") from None
                 # Union validation may echo the entire payload, including api_key.
                 raise HTTPException(422, detail="评测请求参数无效。") from None
 
@@ -182,6 +195,7 @@ async def generated_run_requirements(
             session=session, id=dataset, version_id=version
         )
     return {
+        "samples": len(examples), "project_name": metadata["agent_project"]["name"],
         "needs_judge": any(item.output.get("answer_mode") == "rubric" for item in examples),
         "generator_model": metadata.get("generator_model"),
     }
@@ -210,7 +224,7 @@ async def _generated_dataset_command(
             raise HTTPException(422, "裁判模型不能与生成模型相同。")
     elif selection.judge_profile:
         raise HTTPException(422, "该版本仅含固定答案用例，无需指定裁判模型。")
-    return generated_command(selection, adapter, target, judge)
+    return generated_command(selection, adapter, target, judge, requirements, entry[2])
 
 
 @a2e_router.get("/generated-adapters")
@@ -222,7 +236,7 @@ async def list_generated_adapters(
     return [
         {"id": key, "label": adapter.label, "enabled": enabled,
          "accepts_model": adapter.accepts_model}
-        for key, (adapter, enabled) in (await approved_adapters(request.app.state.db)).items()
+        for key, (adapter, enabled, _) in (await approved_adapters(request.app.state.db)).items()
         if enabled or include_disabled
     ]
 
@@ -240,12 +254,9 @@ async def edit_adapter(request: Request, adapter_id: str, body: AdapterEdit) -> 
     return {"id": adapter_id, **body.model_dump()}
 
 
-@a2e_router.post("/run-experiment", dependencies=[Depends(is_not_locked)])
-async def run_experiment(
-    request: Request,
-    req: ExperimentRunRequest,
-    idempotency_key: Annotated[UUID | None, Header()] = None,
-) -> JSONResponse:
+async def _prepare_run(
+    request: Request, req: ExperimentRunRequest, job_id: str,
+) -> ExperimentCommand:
     if isinstance(req, RunRequest):
         if req.api_base is not None or req.api_key is not None:
             require_admin(request)
@@ -258,13 +269,41 @@ async def run_experiment(
                 raise HTTPException(422, detail="运行自建测试集必须指定版本。")
         if req.model_profile and any(v is not None for v in (req.model, req.api_base, req.api_key)):
             raise HTTPException(422, "选用配置时不能覆盖模型、服务地址或凭据。")
-        await validate_combination(request.app.state.db, req)
+        row = await validate_combination(request.app.state.db, req)
         target = await resolve_profile(request.app.state.db, req.model_profile, "target")
-        command = benchmark_command(req, target)
-    else:
-        command = await _generated_dataset_command(request, req)
+        return benchmark_command(req, target, row, job_id)
+    return await _generated_dataset_command(request, req)
+
+
+def _preview_id(command: ExperimentCommand) -> str:
+    return sha256(json.dumps(command.snapshot, sort_keys=True).encode()).hexdigest()
+
+
+@a2e_router.post("/run-preview", dependencies=[Depends(is_not_locked)])
+async def preview_experiment(
+    request: Request, req: ExperimentRunRequest,
+    idempotency_key: Annotated[UUID | None, Header()] = None,
+) -> dict[str, Any]:
+    job_id = (idempotency_key or uuid4()).hex
+    command = await _prepare_run(request, req, job_id)
+    return {
+        "idempotency_key": job_id, "preview_id": _preview_id(command),
+        "snapshot": command.snapshot,
+    }
+
+
+@a2e_router.post("/run-experiment", dependencies=[Depends(is_not_locked)])
+async def run_experiment(
+    request: Request,
+    req: ExperimentRunRequest,
+    idempotency_key: Annotated[UUID | None, Header()] = None,
+    preview_id: Annotated[str | None, Header(alias="X-Run-Preview")] = None,
+) -> JSONResponse:
     db = request.app.state.db
     job_id = (idempotency_key or uuid4()).hex
+    command = await _prepare_run(request, req, job_id)
+    if preview_id is not None and preview_id != _preview_id(command):
+        raise HTTPException(409, "运行条件与预览不一致，请重新预览。")
     try:
         job, created = await register_job(db, job_id, req, command.snapshot)
     except ValueError as exc:

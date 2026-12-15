@@ -41,20 +41,24 @@ def redact_credentials(data: dict[str, Any], *credentials: str | None) -> dict[s
     return clean(data)
 
 
-def _write(path: Path, data: dict[str, Any]) -> None:
-    pending = path.with_suffix(".tmp")
-    pending.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    pending.replace(path)
+def _serialize(data: dict[str, Any], path: Path | None) -> str:
+    """Write the same JSON that the runner reports on stdout."""
+    payload = json.dumps(data, ensure_ascii=False)
+    if path:
+        pending = path.with_suffix(".tmp")
+        pending.write_text(payload, encoding="utf-8")
+        pending.replace(path)
+    return payload
 
 
 def record_creation(path: Path | None, experiment: Experiment) -> None:
     if path:
-        _write(
-            path,
+        _serialize(
             {
                 "experiment_id": experiment["id"],
                 "dataset_version_id": experiment.get("dataset_version_id"),
             },
+            path,
         )
 
 
@@ -78,10 +82,9 @@ async def finish_experiment(
     summary["submitted"] = len(submitted & run_ids)
     summary["unconfirmed"] = len(unconfirmed)
     summary["unconfirmed_run_ids"] = unconfirmed[:20]
-    if path:
-        _write(path, result)
+    payload = _serialize(result, path)
     if expected_version_id is not None and result.get("dataset_version_id") != expected_version_id:
         raise RuntimeError("自建实验结果缺少版本或与提交版本不一致。")
-    print(json.dumps(result, ensure_ascii=False))
+    print(payload)
     if not path and result["error"]:
         raise RuntimeError(f"实验 {experiment_id} {result['error']}")

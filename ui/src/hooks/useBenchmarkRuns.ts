@@ -32,13 +32,18 @@ export function useBenchmarkRuns() {
   useEffect(() => {
     const controller = new AbortController();
     let timer: number | undefined;
+    let previous = "";
 
     async function load() {
       let interval = 5000;
       try {
         const value = await listBenchmarkRuns(controller.signal);
         if (controller.signal.aborted) return;
-        setRuns(value);
+        const snapshot = JSON.stringify(value);
+        if (snapshot !== previous) {
+          previous = snapshot;
+          setRuns(value);
+        }
         setRunsError("");
         if (value.some(isBenchmarkRunActive)) interval = 1500;
       } catch (error) {

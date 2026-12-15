@@ -1,4 +1,4 @@
-import { fetchJSON } from "./client";
+import { apiBase, fetchJSON, readJSON } from "./client";
 import type { ExperimentContext, ExperimentRecord, ExperimentSummary } from "./types";
 import { getTraceSpans } from "./spans";
 import {
@@ -24,40 +24,22 @@ export interface WorkspaceData {
 
 type ExperimentRow = Omit<ExperimentSummary, "dataset_name">;
 
-interface Page<T> {
-  data?: T[];
-  next_cursor?: string | null;
-}
+export async function listWorkspaceData(signal: AbortSignal, etag?: string) {
+  const headers = new Headers({ Accept: "application/json" });
+  if (etag) headers.set("If-None-Match", etag);
+  const response = await fetch(`${apiBase()}/v1/a2e/workspace`, { headers, signal, cache: "no-store" });
+  if (response.status === 304) return null;
 
-async function fetchPages<T>(path: string, limit: number, signal?: AbortSignal): Promise<T[]> {
-  const out: T[] = [];
-  let cursor: string | null | undefined = null;
-  do {
-    const params = new URLSearchParams({ limit: String(limit) });
-    if (cursor) params.set("cursor", cursor);
-    const sep = path.includes("?") ? "&" : "?";
-    const page = await fetchJSON<Page<T>>(`${path}${sep}${params.toString()}`, { signal });
-    out.push(...(page.data ?? []));
-    cursor = page.next_cursor;
-  } while (cursor);
-  return out;
-}
-
-export async function listWorkspaceData(signal?: AbortSignal): Promise<WorkspaceData> {
-  const datasets = await fetchPages<DatasetSummary>("/v1/datasets", 100, signal);
-  const out: ExperimentSummary[] = [];
-  for (const ds of datasets) {
-    const experiments = await fetchPages<ExperimentRow>(
-      `/v1/datasets/${encodeURIComponent(ds.id)}/experiments`,
-      100,
-      signal,
-    );
-    for (const exp of experiments) {
-      out.push({ ...exp, dataset_name: ds.name ?? ds.id });
-    }
-  }
-  out.sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
-  return { datasets, experiments: out };
+  const { datasets, experiments } = await readJSON<{
+    datasets: DatasetSummary[];
+    experiments: ExperimentRow[];
+  }>(response);
+  const names = new Map(datasets.map((ds) => [ds.id, ds.name]));
+  const rows = experiments.map((exp) => ({
+    ...exp, dataset_name: names.get(exp.dataset_id) ?? exp.dataset_id,
+  }));
+  rows.sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
+  return { data: { datasets, experiments: rows }, etag: response.headers.get("ETag") ?? undefined };
 }
 
 export async function getExperimentJson(experimentId: string, signal?: AbortSignal): Promise<ExperimentRecord[]> {
@@ -83,7 +65,7 @@ function uniq(xs: (string | undefined | null)[]): string[] {
   return out;
 }
 
-async function observedModelsFromTraceSpans(records: ExperimentRecord[]): Promise<string[]> {
+async function observedModelsFromTraceSpans(records: ExperimentRecord[], signal: AbortSignal): Promise<string[]> {
   const traceProjects = new Map<string, string>();
   for (const record of records) {
     if (record.trace_id && record.trace_project_name) {
@@ -92,7 +74,7 @@ async function observedModelsFromTraceSpans(records: ExperimentRecord[]): Promis
     }
   }
   const spanSets = await Promise.all(
-    Array.from(traceProjects, ([traceId, projectName]) => getTraceSpans(projectName, traceId).catch(() => [])),
+    Array.from(traceProjects, ([traceId, projectName]) => getTraceSpans(projectName, traceId, signal).catch(() => [])),
   );
   return dbModelNamesFromSpans(spanSets.flat());
 }
@@ -100,10 +82,11 @@ async function observedModelsFromTraceSpans(records: ExperimentRecord[]): Promis
 export async function getExperimentContext(
   exp: ExperimentSummary,
   records: ExperimentRecord[],
+  signal: AbortSignal,
 ): Promise<ExperimentContext> {
   try {
     const dsRes = await fetchJSON<{ data: DatasetDetail }>(
-      `/v1/datasets/${encodeURIComponent(exp.dataset_id)}`,
+      `/v1/datasets/${encodeURIComponent(exp.dataset_id)}`, { signal },
     );
     const domains: string[] = [];
     const expectedActions: string[] = [];
@@ -127,7 +110,7 @@ export async function getExperimentContext(
     const spanModels =
       metadataModels.length || recordModels.length
         ? []
-        : await observedModelsFromTraceSpans(records);
+        : await observedModelsFromTraceSpans(records, signal);
     const modelNames = uniqStrings([...metadataModels, ...recordModels, ...spanModels]);
     return {
       available: true,
@@ -163,6 +146,7 @@ export async function getExperimentContext(
         : undefined,
     };
   } catch {
+    signal.throwIfAborted();
     return { available: false };
   }
 }

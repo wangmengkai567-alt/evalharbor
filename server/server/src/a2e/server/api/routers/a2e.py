@@ -18,8 +18,7 @@ from strawberry.relay import GlobalID
 from a2e.db.models import Dataset, DatasetVersion
 from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.authorization import is_not_locked, require_admin
-from a2e.server.benchmark_outcomes import experiment_outcome
-from a2e.server.benchmark_runs import (
+from a2e.server.benchmark_commands import (
     WORKSPACE_RUN_OPTIONS,
     ExperimentCommand,
     ExperimentRunRequest,
@@ -27,8 +26,11 @@ from a2e.server.benchmark_runs import (
     RunRequest,
     benchmark_command,
     generated_command,
+)
+from a2e.server.benchmark_outcomes import experiment_outcome
+from a2e.server.benchmark_process import read_registry
+from a2e.server.benchmark_runs import (
     read_jobs,
-    read_registry,
     register_job,
     serialize_job,
 )

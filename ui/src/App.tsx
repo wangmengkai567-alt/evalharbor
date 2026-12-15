@@ -151,12 +151,16 @@ export default function App() {
   useEffect(() => {
     const controller = new AbortController();
     let timer: number | undefined;
+    let etag: string | undefined;
 
     async function load() {
       try {
-        const results = await listWorkspaceData(controller.signal);
+        const results = await listWorkspaceData(controller.signal, etag);
         if (!controller.signal.aborted) {
-          setData(results);
+          if (results) {
+            etag = results.etag;
+            setData(results.data);
+          }
           setError("");
         }
       } catch (reason) {

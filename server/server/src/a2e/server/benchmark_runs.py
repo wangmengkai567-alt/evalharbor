@@ -5,20 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
-import shutil
-import signal
-import subprocess
 import tempfile
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass, field
+from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
 from time import time
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 from sqlalchemy import select, update
 from strawberry.relay import GlobalID
 
@@ -26,79 +20,23 @@ from a2e.datetime_utils import normalize_datetime
 from a2e.db.insertion.helpers import OnConflict, insert_on_conflict
 from a2e.db.models import BenchmarkRunJob, DatasetVersion, Experiment
 from a2e.server.api.types.node import from_global_id_with_expected_type
+from a2e.server.benchmark_commands import (
+    ExperimentCommand,
+    ExperimentRunRequest,
+    GeneratedRunRequest,
+)
 from a2e.server.benchmark_outcomes import MESSAGES, classify
-from a2e.server.generated_adapters import GeneratedAdapter
+from a2e.server.benchmark_process import RunnerError, run_process
 from a2e.server.types import DbSessionFactory
 
 logger = logging.getLogger(__name__)
 
-WORKSPACE_RUN_OPTIONS = {"mmlu": ["agno", "langgraph"], "mmlu-pro": ["agno", "langgraph"]}
 _ACTIVE = ("pending", "running")
 _MAX_CONCURRENT_JOBS = 2
 _JOB_TIMEOUT_SECONDS = 6 * 60 * 60
 _HEARTBEAT_SECONDS = 4
 _LEASE_SECONDS = 18
 _INTERRUPTED_MESSAGE = "服务停止，实验已中断。可以重新发起实验。"
-
-
-class RunRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    dataset: str
-    agent: str
-    n: PositiveInt | Literal["all"] = 1
-    domain: str | None = None
-    model: str | None = None
-    api_base: str | None = Field(default=None, repr=False)
-    api_key: str | None = Field(default=None, repr=False)
-
-
-class GeneratedRunRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    dataset: str
-    agent: str
-    version_id: str = Field(min_length=1)
-    n: Literal["all"] = "all"
-
-
-ExperimentRunRequest = RunRequest | GeneratedRunRequest
-
-
-@dataclass(frozen=True)
-class ExperimentCommand:
-    script: str
-    arguments: tuple[str, ...]
-    overrides: dict[str, str] = field(default_factory=dict, repr=False)
-    version_id: str | None = None
-
-
-def benchmark_command(request: RunRequest) -> ExperimentCommand:
-    args = [f"--dataset={request.dataset}", f"--agent={request.agent}", f"--n={request.n}"]
-    if request.domain:
-        args.append(f"--domain={request.domain}")
-    if request.model:
-        args.append(f"--model={request.model}")
-    overrides = {}
-    if request.api_base:
-        overrides["OPENAI_API_BASE"] = request.api_base
-    if request.api_key:
-        overrides["OPENAI_API_KEY"] = request.api_key
-    return ExperimentCommand("run_experiment.py", tuple(args), overrides)
-
-
-def generated_command(request: GeneratedRunRequest, adapter: GeneratedAdapter) -> ExperimentCommand:
-    return ExperimentCommand(
-        "run_generated_experiment.py",
-        (
-            f"--dataset-id={request.dataset}",
-            f"--version-id={request.version_id}",
-            f"--agent={adapter.entrypoint}",
-            f"--adapter-id={request.agent}",
-            f"--adapter-label={adapter.label}",
-        ),
-        version_id=request.version_id,
-    )
 
 
 def serialize_job(job: BenchmarkRunJob) -> dict[str, Any]:
@@ -236,148 +174,8 @@ async def benchmark_run_tasks(db: DbSessionFactory) -> AsyncIterator[BenchmarkRu
         await runs.stop()
 
 
-class RunnerError(RuntimeError):
-    """Only fixed, user-facing diagnostics may cross the job boundary."""
-
-
 class VersionError(RunnerError):
     """The result cannot safely be associated with the selected version."""
-
-
-def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
-    # The service already loaded its .env. Never pass the whole server environment.
-    names = {
-        "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR",
-        "USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA", "LANG", "UV_CACHE_DIR",
-        "UV_PYTHON_INSTALL_DIR", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
-    }
-    if spec:
-        names.update({
-            "A2E_API_KEY", "A2E_CLIENT_HEADERS", "A2E_HOST", "A2E_PORT", "A2E_HOST_ROOT_PATH",
-            "A2E_COLLECTOR_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "A2E_MODEL",
-            "OPENAI_API_KEY", "OPENAI_API_BASE", "A2E_MAX_TURNS", "A2E_MAX_STEPS",
-            "A2E_MAX_TOKENS", "A2E_LLM_TIMEOUT", "A2E_RUN_DEADLINE", "A2E_AGNO_DEADLINE",
-            "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
-        })
-        if spec.version_id is not None:
-            names.update({"A2E_DATASET_JUDGE_MODEL", "A2E_KB_IDS", "A2E_KB_ACCESS_TOKEN"})
-        else:
-            names.update({
-                "HF_HOME", "HF_ENDPOINT", "HF_HUB_OFFLINE", "HF_DATASETS_CACHE", "HF_TOKEN",
-                "A2E_LEGACY_RUN_ROOT", "A2E_SANDBOX_CLEANUP", "DOCKER_HOST",
-            })
-            if "--agent=claude-sdk" in spec.arguments:
-                names.update({"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"})
-    env = {key: os.environ[key] for key in names if key in os.environ}
-    if spec:
-        env.update(spec.overrides)
-    return {**env, "PYTHONUTF8": "1", "UV_NO_ENV_FILE": "1"}
-
-
-def _task_command(script_name: str, args: tuple[str, ...]) -> tuple[list[str], Path]:
-    uv = shutil.which(os.environ.get("UV", "uv"))
-    if uv is None:
-        raise RunnerError("找不到 uv，请确认启动 A²E 的环境可以执行 uv。")
-    script = Path("task/examples") / script_name
-    root = next(
-        (parent for parent in Path(__file__).resolve().parents if (parent / script).is_file()),
-        None,
-    )
-    if root is None:
-        raise RunnerError("找不到实验运行器，请从 A²E 仓库启动服务。")
-    command = [uv, "run", "--project", "task", "--frozen", "--no-sync"]
-    return [*command, "python", str(script), *args], root
-
-
-def read_registry() -> dict[str, Any]:
-    command, root = _task_command("run_experiment.py", ("--list",))
-    completed = subprocess.run(
-        command,
-        cwd=root,
-        env=_task_env(),
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=45,
-        check=False,
-    )
-    if completed.returncode:
-        raise RunnerError(_runner_error(completed.stderr))
-    return json.loads(completed.stdout)
-
-
-def _runner_error(output: str) -> str:
-    diagnostic = output.lower()
-    if "failed to spawn" in diagnostic or "modulenotfounderror" in diagnostic:
-        return (
-            "评测环境缺少依赖，请在仓库根目录执行 "
-            "uv sync --project task --frozen --all-packages。"
-        )
-    if "测试集版本与请求不一致" in diagnostic or "测试集或版本不一致" in diagnostic:
-        return "加载或创建实验时测试集版本与提交版本不一致。"
-    if "unknown dataset" in diagnostic or "unknown agent" in diagnostic:
-        return "评测环境中没有注册所选的基准测试或智能体框架。"
-    if "requested" in diagnostic and "contains only" in diagnostic:
-        return "样本数超过了这项基准可用的题目数。"
-    if "a2e_dataset_judge_model must differ" in diagnostic:
-        return "判分模型须与测试集生成模型不同。请修改 A2E_DATASET_JUDGE_MODEL。"
-    if "rubric grading requires a2e_dataset_judge_model" in diagnostic:
-        return "此版本包含自由回答用例，请在服务端配置独立的判分模型。"
-    if "huggingface" in diagnostic:
-        return "无法加载基准数据，请检查 Hugging Face 的连接或本地数据缓存。"
-    auth_errors = (
-        "authenticationerror", "error code: 401", "status code: 401", "api_key client option"
-    )
-    if any(hint in diagnostic for hint in auth_errors):
-        return "模型接口认证失败，请检查服务端的模型密钥和接口地址。"
-    return "评测运行器执行失败，请查看 A²E 的服务日志。"
-
-
-async def _stop_process(process: asyncio.subprocess.Process) -> None:
-    if process.returncode is not None:
-        return
-    if os.name == "nt":
-        stop = await asyncio.create_subprocess_exec(
-            "taskkill.exe", "/PID", str(process.pid), "/T", "/F",
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=8)
-        except TimeoutError:
-            stop.kill()
-            await stop.wait()
-    else:
-        with suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGTERM)
-    try:
-        await asyncio.wait_for(process.wait(), timeout=4)
-    except TimeoutError:
-        with suppress(ProcessLookupError):
-            if os.name == "nt":
-                process.kill()
-            else:
-                os.killpg(process.pid, signal.SIGKILL)
-        await process.wait()
-
-
-async def _run_process(job_id: str, spec: ExperimentCommand, result_file: Path) -> None:
-    command, root = _task_command(spec.script, (*spec.arguments, f"--result-file={result_file}"))
-    process = await asyncio.create_subprocess_exec(
-        *command,
-        cwd=root,
-        env=_task_env(spec),
-        stdout=subprocess.DEVNULL,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=os.name == "posix",
-    )
-    try:
-        _, stderr = await process.communicate()
-        if process.returncode:
-            logger.warning("Experiment job %s exited with code %s", job_id, process.returncode)
-            raise RunnerError(_runner_error(stderr.decode("utf-8", errors="replace")))
-    finally:
-        await _stop_process(process)
 
 
 async def _run_with_slot(
@@ -391,7 +189,7 @@ async def _run_with_slot(
         ):
             return
         await asyncio.wait_for(
-            _run_process(job_id, command, result_file), timeout=_JOB_TIMEOUT_SECONDS
+            run_process(job_id, command, result_file), timeout=_JOB_TIMEOUT_SECONDS
         )
 
 

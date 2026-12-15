@@ -1,6 +1,7 @@
 import json
 from collections.abc import Sequence
 from datetime import datetime
+from hashlib import sha256
 from random import getrandbits
 from typing import Any, Optional
 from urllib.parse import quote
@@ -94,6 +95,60 @@ def _experiment_response(exp: models.Experiment, stats: ExperimentStats) -> Expe
         missing_run_count=summary.planned - stats.legacy_successful - stats.legacy_failed,
         result_summary=summary,
     )
+
+
+class WorkspaceDataset(V1RoutesBaseModel):
+    id: str
+    name: str
+    created_at: datetime
+    metadata: dict[str, Any]
+
+
+class WorkspaceSummary(V1RoutesBaseModel):
+    datasets: list[WorkspaceDataset]
+    experiments: list[Experiment]
+
+
+@router.get("/a2e/workspace", include_in_schema=False)
+async def workspace_summary(request: Request) -> Response:
+    """Read the console catalog without per-dataset requests or full run exports."""
+    dataset = models.Dataset
+    experiment = models.Experiment
+    async with request.app.state.db() as session:
+        datasets = [
+            WorkspaceDataset(
+                id=str(GlobalID("Dataset", str(row.id))),
+                name=row.name,
+                created_at=row.created_at,
+                metadata={"source": row.source},
+            )
+            for row in await session.execute(
+                select(
+                    dataset.id,
+                    dataset.name,
+                    dataset.created_at,
+                    dataset.metadata_["source"].as_string().label("source"),
+                ).order_by(dataset.id.desc())
+            )
+        ]
+        # Use the same order as the paginated lists, bounding the live run projections.
+        experiments: list[Experiment] = []
+        rows = await session.stream_scalars(
+            select(experiment)
+            .order_by(experiment.dataset_id.desc(), experiment.id.desc())
+            .execution_options(yield_per=100)
+        )
+        async for batch in rows.partitions(100):
+            stats = await experiment_stats(session, batch)
+            experiments.extend(_experiment_response(exp, stats[exp.id]) for exp in batch)
+
+    # Hash the actual response: annotation-only edits need not touch Experiment.updated_at.
+    body = WorkspaceSummary(datasets=datasets, experiments=experiments).model_dump_json().encode()
+    tag = f'"{sha256(body).hexdigest()}"'
+    headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
 
 
 class CreateExperimentRequestBody(V1RoutesBaseModel):

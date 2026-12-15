@@ -29,7 +29,7 @@ export interface GeneratedCase {
   rule_ids: number[];
 }
 
-interface DatasetDraft {
+export interface DatasetDraft {
   cases: GeneratedCase[];
   generator_model: string;
 }

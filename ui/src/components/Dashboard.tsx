@@ -197,12 +197,14 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
   const ranked = [...ranking.values()].sort((a, b) => b.score - a.score);
   const datasetCount = data?.datasets.length ?? 0;
   const generatedCount = data?.datasets.filter(({ metadata }) => metadata?.source === "generated").length ?? 0;
-  const frameworkCount = new Set(experiments.map(dbAgentFromExperiment).flatMap((agent) => agent ? [agent.id] : [])).size;
+  const frameworks = new Set<string>();
   const firstSeen = new Map<string, number>();
   for (const experiment of experiments) {
     const agent = dbAgentFromExperiment(experiment);
+    if (!agent) continue;
+    frameworks.add(agent.id);
     const time = Date.parse(experiment.created_at ?? "");
-    if (agent && Number.isFinite(time)) firstSeen.set(agent.id, Math.min(time, firstSeen.get(agent.id) ?? time));
+    if (Number.isFinite(time)) firstSeen.set(agent.id, Math.min(time, firstSeen.get(agent.id) ?? time));
   }
   const history = {
     tasks: { dates: benchmarks.map((item) => Number(item.year)), label: "按年份累计收录的基准" },
@@ -214,7 +216,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
     { label: "可运行基准", value: runnableCount ?? "—", detail: `共 ${benchmarks.length} 项基准`, icon: "target", page: "tasks" },
     { label: "实验记录", value: data?.experiments.length ?? "—", detail: `${experiments.length} 场已有结果`, icon: "experiments", page: "experiments" },
     { label: "测试集", value: data ? datasetCount : "—", detail: `${generatedCount} 个为生成测试集`, icon: "tasks", page: "datasets" },
-    { label: "已评测框架", value: data ? frameworkCount : "—", detail: "按实验记录统计", icon: "agent", page: "evaluation" },
+    { label: "已评测框架", value: data ? frameworks.size : "—", detail: "按实验记录统计", icon: "agent", page: "evaluation" },
   ];
   const scoreMessage = data ? "最近 12 场有运行记录的实验中暂无有效主评分。" : "正在加载评分…";
 

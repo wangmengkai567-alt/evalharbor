@@ -3,7 +3,7 @@ import type { BenchmarkCapability, BudgetKey, Budgets, RunSnapshot } from "../ap
 import { datasetVersionLabel } from "../api/generatedDatasets";
 import "../styles/experimentSettings.css";
 
-const budgets: { key: BudgetKey; label: string; unit: string; scope: string; decimal?: boolean }[] = [
+export const budgets: { key: BudgetKey; label: string; unit: string; scope: string; decimal?: boolean }[] = [
   { key: "concurrency", label: "并发数", unit: "条", scope: "同时执行的样本数" },
   { key: "timeout", label: "单任务超时", unit: "秒", scope: "单个样本的执行时间" },
   { key: "run_deadline", label: "总截止时间", unit: "秒", scope: "单次智能体运行的全部轮次", decimal: true },
@@ -101,7 +101,7 @@ export function RunParameters({ data }: { data: RunSnapshot }) {
     {data.judge_profile && row("裁判模型", data.judge_profile.model, data.judge_profile.name + " · v" + data.judge_profile.version)}
     {version && row("数据版本", datasetVersionLabel(version), data.actual_version_id ? "实际运行" : "所选版本")}
     {data.data_source && row("样本来源", data.data_source, "本地数据")}
-    {row("采样", data.selected_n + " / " + data.available_n + " 条", data.sampling_strategy === "all" ? "全部样本" : "随机无放回")}
+    {row("采样", data.selected_n + " / " + data.available_n + " 条", data.sampling_strategy === "all" ? "全部样本" : data.sampling_strategy === "replay" ? "按原样本 ID" : "随机无放回")}
     {data.sample_seed && row("随机种子", data.sample_seed, origin(data.seed_source))}
     {data.domain && row("业务领域", data.domain)}
     {data.task_ids && row("指定任务", data.task_ids.join("、"))}

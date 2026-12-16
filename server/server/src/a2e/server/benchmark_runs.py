@@ -8,6 +8,7 @@ import logging
 import tempfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timezone
 from hashlib import sha256
 from pathlib import Path
 from time import time
@@ -25,7 +26,7 @@ from a2e.server.benchmark_commands import (
     ExperimentRunRequest,
     GeneratedRunRequest,
 )
-from a2e.server.benchmark_outcomes import MESSAGES, classify
+from a2e.server.benchmark_outcomes import MESSAGES, classify, experiment_outcome
 from a2e.server.benchmark_process import RunnerError, run_process
 from a2e.server.extension_jobs import EvaluationTasks, experiment_key
 from a2e.server.extension_plans import EvaluationRequest
@@ -34,6 +35,7 @@ from a2e.server.types import DbSessionFactory
 logger = logging.getLogger(__name__)
 
 _ACTIVE = ("pending", "running")
+_UNFINISHED = (*_ACTIVE, "cancelling")
 _MAX_CONCURRENT_JOBS = 2
 _JOB_TIMEOUT_SECONDS = 6 * 60 * 60
 _HEARTBEAT_SECONDS = 4
@@ -43,10 +45,10 @@ _INTERRUPTED_MESSAGE = "服务停止，实验已中断。可以重新发起实�
 
 def serialize_job(job: BenchmarkRunJob) -> dict[str, Any]:
     outcome = job.outcome
-    if outcome is None and job.status not in _ACTIVE:
+    if outcome is None and job.status not in _UNFINISHED:
         outcome = "interrupted" if job.status == "interrupted" else "unknown"
     return {
-        "id": job.id,
+        "id": job.id, "kind": "experiment", "parent_id": job.parent_id,
         "dataset": job.dataset,
         "version_id": job.dataset_version_id,
         "agent": job.agent,
@@ -56,7 +58,7 @@ def serialize_job(job: BenchmarkRunJob) -> dict[str, Any]:
         "summary": job.summary,
         "snapshot": job.snapshot,
         "message": job.message,
-        "created_at": normalize_datetime(job.created_at),
+        "created_at": normalize_datetime(job.created_at, timezone.utc),
         "experiment_id": job.experiment_id,
         "experiment_url": f"/?experimentId={job.experiment_id}" if job.experiment_id else None,
     }
@@ -64,7 +66,8 @@ def serialize_job(job: BenchmarkRunJob) -> dict[str, Any]:
 
 async def register_job(
     db: DbSessionFactory, job_id: str, configuration: ExperimentRunRequest,
-    snapshot: dict[str, Any] | None = None,
+    snapshot: dict[str, Any] | None = None, *, owner_id: str | None = None,
+    parent_id: str | None = None,
 ) -> tuple[BenchmarkRunJob, bool]:
     # Unset advanced options must not change the fingerprint of pre-preview requests.
     optional = {
@@ -74,11 +77,14 @@ async def register_job(
     }
     omitted = {key for key in optional if getattr(configuration, key, None) in (None, [])}
     payload = configuration.model_dump_json(exclude=omitted)
+    if parent_id or owner_id:
+        payload = json.dumps([payload, owner_id, parent_id, snapshot if parent_id else None])
     fingerprint = sha256(payload.encode()).hexdigest()
     statement = insert_on_conflict(
         {
             "id": job_id,
             "request_fingerprint": fingerprint,
+            "parent_id": parent_id, "owner_id": owner_id,
             "snapshot": snapshot,
             "dataset": configuration.dataset,
             "dataset_version_id": (
@@ -118,20 +124,20 @@ async def read_jobs(
         # Always surface unfinished jobs, even when they are older than the recent-job limit.
         recent = query.with_only_columns(BenchmarkRunJob.id).limit(limit)
         query = query.where(
-            BenchmarkRunJob.id.in_(recent) | BenchmarkRunJob.status.in_(_ACTIVE)
+            BenchmarkRunJob.id.in_(recent) | BenchmarkRunJob.status.in_(_UNFINISHED)
         )
     async with db() as session:
         jobs = list(await session.scalars(query))
         now = time()
         expired_ids = [
-            job.id for job in jobs if job.status in _ACTIVE and job.lease_expires_at <= now
+            job.id for job in jobs if job.status in _UNFINISHED and job.lease_expires_at <= now
         ]
         if expired_ids:
             await session.execute(
                 update(BenchmarkRunJob)
                 .where(
                     BenchmarkRunJob.id.in_(expired_ids),
-                    BenchmarkRunJob.status.in_(_ACTIVE),
+                    BenchmarkRunJob.status.in_(_UNFINISHED),
                     BenchmarkRunJob.lease_expires_at <= now,
                 )
                 .values(status="interrupted", outcome="interrupted", message=_INTERRUPTED_MESSAGE)
@@ -161,23 +167,33 @@ class BenchmarkRunTasks:
         self.evaluations = EvaluationTasks(db)
         self._slots = asyncio.Semaphore(_MAX_CONCURRENT_JOBS)
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._wake: dict[str, asyncio.Event] = {}
+
+    def wake(self, job_id: str) -> None:
+        if event := self._wake.get(job_id):
+            event.set()
 
     def start(self, job_id: str, command: ExperimentCommand) -> None:
+        self._wake[job_id] = asyncio.Event()
         task = asyncio.create_task(self._execute(job_id, command))
         self._tasks[job_id] = task
         task.add_done_callback(lambda _: self._tasks.pop(job_id, None))
 
     async def _execute(self, job_id: str, command: ExperimentCommand) -> None:
-        await _execute_job(self._db, job_id, command, self._slots)
+        try:
+            await _execute_job(self._db, job_id, command, self._slots, self._wake[job_id])
+        finally:
+            self._wake.pop(job_id, None)
         if not (options := command.snapshot.get("extensions")):
             return
         job = (await read_jobs(self._db, job_id=job_id))[0]
-        if job.outcome != "complete" or not job.experiment_id:
+        if job.status != "done" or job.outcome != "complete" or not job.experiment_id:
             return
         try:
             await self.evaluations.submit(
                 experiment_key(job.experiment_id),
                 EvaluationRequest.model_validate(options["selection"]),
+                parent_id=job.id, owner_id=job.owner_id,
             )
         except Exception as exc:
             logger.warning("Auto evaluation for %s failed (%s)", job_id, type(exc).__name__)
@@ -274,16 +290,24 @@ async def _verified_result(
 
 
 async def _execute_job(
-    db: DbSessionFactory, job_id: str, command: ExperimentCommand, slots: asyncio.Semaphore
+    db: DbSessionFactory, job_id: str, command: ExperimentCommand, slots: asyncio.Semaphore,
+    wake: asyncio.Event,
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="a2e-run-") as work:
         path = Path(work) / "result.json"
         worker = asyncio.create_task(_run_with_slot(db, job_id, command, slots, path))
+        signal = asyncio.create_task(wake.wait())
+        message = None
         try:
             # Renew pending jobs too. Only actual execution consumes the batch budget.
             experiment_id = None
             while not worker.done():
-                done, _ = await asyncio.wait([worker], timeout=_HEARTBEAT_SECONDS)
+                done, _ = await asyncio.wait(
+                    [worker, signal], timeout=_HEARTBEAT_SECONDS,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if signal in done:
+                    return
                 if not done and experiment_id is None and path.is_file():
                     # record_creation publishes the identity before the first run is saved.
                     experiment_id = (await _verified_result(db, path, command))["experiment_id"]
@@ -325,10 +349,13 @@ async def _execute_job(
             logger.warning("Experiment job %s failed (%s)", job_id, type(exc).__name__)
             message = "无法核对评测运行器返回的实验结果。"
         finally:
+            signal.cancel()
             if not worker.done():
                 worker.cancel()
-            await asyncio.gather(worker, return_exceptions=True)
-        await _finish_failure(db, job_id, command, path, message, "unknown")
+            await asyncio.gather(worker, signal, return_exceptions=True)
+            if message:
+                await _finish_failure(db, job_id, command, path, message, "unknown")
+            await _settle_cancel(db, job_id, command, path, worker)
 
 
 async def _finish_failure(
@@ -346,3 +373,33 @@ async def _finish_failure(
         db, job_id, status="interrupted" if outcome == "interrupted" else "error",
         outcome=outcome, message=message, experiment_id=experiment_id,
     )
+
+
+async def _settle_cancel(
+    db: DbSessionFactory, job_id: str, command: ExperimentCommand, path: Path,
+    worker: asyncio.Task[None],
+) -> None:
+    job = (await read_jobs(db, job_id=job_id))[0]
+    if job.status != "cancelling":
+        return
+    eid = job.experiment_id
+    if path.exists():
+        try:
+            eid = (await _verified_result(db, path, command))["experiment_id"]
+        except (OSError, ValueError, RunnerError):
+            pass
+    outcome = await experiment_outcome(db, experiment_key(eid)) if eid else None
+    snapshot = dict(job.snapshot or {})
+    if outcome:
+        snapshot["actual_version_id"] = outcome["dataset_version_id"]
+    failed = not worker.cancelled() and worker.exception() is not None
+    async with db() as session:
+        await session.execute(update(BenchmarkRunJob).where(
+            BenchmarkRunJob.id == job_id, BenchmarkRunJob.status == "cancelling",
+        ).values(
+            status="interrupted" if failed else "cancelled",
+            message="停止时发生异常，请核查资源。" if failed else "已取消，已保存结果保留。",
+            experiment_id=eid, snapshot=snapshot,
+            outcome=outcome["outcome"] if outcome else "unknown",
+            summary=outcome["summary"] if outcome else None,
+        ))

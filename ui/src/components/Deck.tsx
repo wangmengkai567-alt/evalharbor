@@ -14,7 +14,7 @@ import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
 import { ExtensionPanel } from "./ExtensionPanel";
 import type { AutoEvaluation } from "../api/evaluations";
 import { BenchmarkRunDialog } from "./BenchmarkRunDialog";
-import { BenchmarkRunList } from "./BenchmarkRunList";
+import { JobManager } from "./JobManager";
 import { BenchmarkCatalog } from "./BenchmarkCatalog";
 import { ConsoleIcon } from "./ConsoleIcon";
 import { ExperimentHistory } from "./ExperimentHistory";
@@ -146,13 +146,6 @@ export function Deck({
 
   const jobDatasetName = (id: string) => datasets.find((dataset) => dataset.id === id)?.name ?? benchmarkName(id);
 
-  function openJob(run: BenchmarkRun) {
-    const generatedName = run.version_id
-      ? jobDatasetName(run.dataset)
-      : undefined;
-    setRunDialog({ dataset: run.version_id ? run.dataset : catalogId(run.dataset), jobId: run.id, generatedName });
-  }
-
   return (
     <main className={resultPage ? "workspace workspace--result" : "workspace"}>
       {page === "settings" && <SystemSettings registry={capabilities} onProfilesChanged={refreshCapabilities} onAdaptersChanged={runState.refreshAdapters} />}
@@ -170,8 +163,9 @@ export function Deck({
             <div><h1>实验管理</h1><p>查看运行进度、执行轨迹和历史结果。</p></div>
             <button type="button" className="console-primary" onClick={() => navigate("tasks")}><ConsoleIcon name="plus" size={18} />新建评测任务</button>
           </div>
-          <BenchmarkRunList runs={runs} datasetName={jobDatasetName}
-            error={runsError} onOpen={openJob} />
+          <JobManager jobId={requestedId} select={(id) => navigate("experiments", id)}
+            datasetName={jobDatasetName} onView={viewResult}
+            onRefresh={onRefreshExperiments} />
           <ExperimentHistory runs={runs} experiments={experiments} benchmarks={benchmarks} loading={loading} navigate={navigate} />
         </div>
       )}

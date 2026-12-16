@@ -142,6 +142,7 @@ class _Scores:
 class _Run:
     example: int
     succeeded: bool
+    failed: bool
     embedded: float | None
     primary: float | None = None
     correctness: float | None = None
@@ -217,7 +218,7 @@ class ExperimentStats:
                 report.get("metadata") or {},
             )
             self.revision.update(str(report).encode())
-        self.runs[uid] = _Run(example, succeeded, embedded)
+        self.runs[uid] = _Run(example, succeeded, failed, embedded)
 
     def add_annotation(
         self,
@@ -357,8 +358,20 @@ async def experiment_outcome(db: DbSessionFactory, experiment_id: int) -> dict[s
             return None
         version_id = experiment.dataset_version_id
         result = (await experiment_stats(session, [experiment]))[experiment_id].result
+    summary = job_summary(result)
+    outcome = classify(summary)
+    return {
+        "experiment_id": str(GlobalID("Experiment", str(experiment_id))),
+        "dataset_version_id": str(GlobalID("DatasetVersion", str(version_id))),
+        "outcome": outcome,
+        "summary": summary,
+        "error": None if outcome == "complete" else MESSAGES[outcome],
+    }
+
+
+def job_summary(result: ResultSummary) -> dict[str, Any]:
     # Preserve the job completion contract. Detailed live statistics belong to REST.
-    summary = {
+    return {
         key: getattr(result, key)
         for key in (
             "metric",
@@ -374,12 +387,4 @@ async def experiment_outcome(db: DbSessionFactory, experiment_id: int) -> dict[s
             "persisted",
             "valid",
         )
-    }
-    outcome = classify(summary)
-    return {
-        "experiment_id": str(GlobalID("Experiment", str(experiment_id))),
-        "dataset_version_id": str(GlobalID("DatasetVersion", str(version_id))),
-        "outcome": outcome,
-        "summary": summary,
-        "error": None if outcome == "complete" else MESSAGES[outcome],
     }

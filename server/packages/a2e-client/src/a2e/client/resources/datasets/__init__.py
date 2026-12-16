@@ -127,6 +127,15 @@ class Dataset:
         """List of examples in this version."""
         return list(self._examples_data["examples"])
 
+    def select_examples(self, ids: list[str]) -> "Dataset":
+        """Select an exact ordered subset of this version, rejecting missing IDs."""
+        by_id = {example["id"]: example for example in self.examples}
+        if not ids or len(ids) != len(set(ids)) or not set(ids) <= by_id.keys():
+            raise ValueError("Invalid example selection for this dataset version")
+        return Dataset(self._dataset_info, {
+            **self._examples_data, "examples": [by_id[key] for key in ids],
+        })
+
     @property
     def metadata(self) -> dict[str, Any]:
         """Additional dataset metadata."""

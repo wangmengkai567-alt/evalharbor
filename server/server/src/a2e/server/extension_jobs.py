@@ -32,7 +32,8 @@ def experiment_key(value: str) -> int:
 
 def view(job: ExtensionJob) -> dict[str, Any]:
     return {
-        "id": job.id, "experiment_id": str(GlobalID("Experiment", str(job.experiment_id))),
+        "id": job.id, "parent_id": job.parent_id,
+        "experiment_id": str(GlobalID("Experiment", str(job.experiment_id))),
         "status": job.status, "message": job.message, "selection": job.selection,
         "progress": job.progress, "created_at": job.created_at,
     }
@@ -42,7 +43,7 @@ async def expire(db: DbSessionFactory, eid: int) -> None:
     async with db() as session:
         await session.execute(update(ExtensionJob).where(
             ExtensionJob.active_experiment == eid, ExtensionJob.lease_expires_at <= time(),
-        ).values(status="error", active_experiment=None, message="任务已中断，请重新补评缺失项。"))
+        ).values(status="interrupted", active_experiment=None, message="评测中断，请补评缺失项。"))
 
 
 async def latest(
@@ -110,21 +111,22 @@ async def _save(
     values = {
         "annotator_kind": "CODE" if kind == "code" else "LLM",
         "score": result.get("score"), "label": label or None, "explanation": text,
-        "metadata_": {"extension_job": job.id, "kind": kind,
+        "metadata_": {**(result.get("metadata", {}) if plan.primary else {}),
+                      "extension_job": job.id, "kind": kind,
                       "judge": plan.preview["judge"] if kind == "judge" else None},
         "error": None, "trace_id": None,
         "start_time": started, "end_time": datetime.now(timezone.utc),
     }
     async with db() as session:
         # Claim this write in the same transaction as the annotation.
-        if not await session.scalar(_active(job.id).values(
+        if not await session.scalar(_active(job.id).where(ExtensionJob.status == "running").values(
             progress={**progress, "written": progress["written"] + 1},
         ).returning(ExtensionJob.id)):
             raise asyncio.CancelledError
         experiment = await session.get(Experiment, job.experiment_id)
         run = await session.get(ExperimentRun, uid)
         if (not experiment or not run or run.experiment_id != job.experiment_id
-                or name == experiment.metadata_.get("primary_metric")):
+                or (name == experiment.metadata_.get("primary_metric")) != plan.primary):
             raise ValueError("评分目标已变化")
         old = plan.runs[uid]["existing"].get(name)
         annotation = ExperimentRunAnnotation
@@ -148,16 +150,26 @@ class EvaluationTasks:
 
     async def submit(
         self, eid: int, choice: EvaluationRequest, plan: Plan | None = None,
+        *, owner_id: str | None = None, parent_id: str | None = None,
+        job_id: str | None = None,
     ) -> dict[str, Any]:
         await expire(self.db, eid)
         job = ExtensionJob(
-            id=uuid4().hex, experiment_id=eid, active_experiment=eid,
+            id=job_id or uuid4().hex, experiment_id=eid, active_experiment=eid,
+            parent_id=parent_id or choice.retry_of, owner_id=owner_id,
             created_at=datetime.now(timezone.utc), status="running", message="正在评测",
-            selection=choice.model_dump(exclude={"preview_id"}),
+            selection={"primary": True} if plan and plan.primary else
+            choice.model_dump(exclude={"preview_id"}),
             progress=progress_for(plan), lease_expires_at=time() + LEASE,
         )
         try:
             async with self.db() as session:
+                if not job.parent_id:
+                    from a2e.db.models import BenchmarkRunJob
+
+                    job.parent_id = await session.scalar(select(BenchmarkRunJob.id).where(
+                        BenchmarkRunJob.experiment_id == str(GlobalID("Experiment", str(eid))),
+                    ))
                 session.add(job)
                 await session.flush()
                 result = view(job)
@@ -202,17 +214,37 @@ class EvaluationTasks:
         except Exception as exc:
             logger.warning("Extension job %s failed (%s)", job.id, type(exc).__name__)
             message = "无法完成扩展评测，请核对指标依赖和实验记录。"
+        except asyncio.CancelledError:
+            status, message = "interrupted", "服务停止，评测已中断。"
+            raise
         finally:
             beat.cancel()
             await asyncio.gather(beat, return_exceptions=True)
-            await _update(self.db, job.id, status=status, message=message, active_experiment=None)
+            async with self.db() as session:
+                finished = await session.scalar(_active(job.id).where(
+                    ExtensionJob.status == "running",
+                ).values(status=status, message=message, active_experiment=None).returning(
+                    ExtensionJob.id,
+                ))
+                if not finished:
+                    await session.execute(_active(job.id).where(
+                        ExtensionJob.status == "cancelling",
+                    ).values(status="cancelled", message="已取消，已写入的评分保留。",
+                             active_experiment=None))
+
+    async def _running(self, job_id: str) -> bool:
+        async with self.db() as session:
+            return bool(await session.scalar(select(ExtensionJob.id).where(
+                ExtensionJob.id == job_id, ExtensionJob.status == "running",
+                ExtensionJob.lease_expires_at > time(),
+            )))
 
     async def _execute(self, job: ExtensionJob, plan: Plan, progress: dict[str, Any]) -> None:
         engine = runtime()
         kinds = {m["name"]: m["kind"] for m in plan.preview["metrics"]}
         judge = None
         judge_error = False
-        if plan.preview["needs_judge"]:
+        if plan.preview["needs_judge"] and not plan.primary:
             try:
                 judge = await asyncio.to_thread(engine.make_judge, plan.judge)
             except Exception:
@@ -221,7 +253,13 @@ class EvaluationTasks:
         async def compute(uid: int, name: str) -> tuple[str, dict[str, Any]]:
             run = plan.runs[uid]
             async with self.slots:
+                if not await self._running(job.id):
+                    return "cancelled", {}
                 try:
+                    if plan.primary:
+                        from a2e.server.primary_grading import grade
+
+                        return "numeric", await grade(plan, run)
                     if kinds[name] == "judge" and judge_error:
                         return "error", {}
                     return await asyncio.to_thread(
@@ -236,6 +274,8 @@ class EvaluationTasks:
             batch = plan.targets[offset:offset + 4]
             started = datetime.now(timezone.utc)
             results = await asyncio.gather(*(compute(*pair) for pair in batch))
+            if not await self._running(job.id):
+                return
             for (uid, name), (state, result) in zip(batch, results):
                 run = plan.runs[uid]
                 detail = {

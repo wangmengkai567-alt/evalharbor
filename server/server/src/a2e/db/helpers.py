@@ -266,6 +266,13 @@ def create_experiment_examples_snapshot_insert(
         )
     )
 
+    # An exact retry uses only these members of the pinned dataset version.
+    if experiment.metadata_ and "replay_example_ids" in experiment.metadata_:
+        ids = experiment.metadata_["replay_example_ids"]
+        if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids):
+            raise ValueError("Invalid replay example IDs")
+        stmt = stmt.where(models.DatasetExampleRevision.dataset_example_id.in_(ids))
+
     ranked_subquery = stmt.subquery()
     return insert(models.ExperimentDatasetExample).from_select(
         [

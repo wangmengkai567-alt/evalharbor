@@ -18,7 +18,15 @@ from sqlalchemy import select, update
 from strawberry.relay import GlobalID
 
 from a2e.db.insertion.helpers import insert_on_conflict
-from a2e.db.models import AdapterSettings, Dataset, DatasetVersion, WebModelProfile
+from a2e.db.models import (
+    AdapterSettings,
+    BenchmarkRunJob,
+    Dataset,
+    DatasetVersion,
+    ExtensionJob,
+    WebModelProfile,
+)
+from a2e.server import job_management as jobs
 from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.authorization import is_admin, is_not_locked, require_admin
 from a2e.server.benchmark_capabilities import capabilities, load_registry, validate_combination
@@ -40,6 +48,7 @@ from a2e.server.benchmark_runs import (
 from a2e.server.extension_jobs import check_confirmation, experiment_key, latest
 from a2e.server.extension_plans import EvaluationRequest, automatic_preview, prepare, runtime
 from a2e.server.generated_adapters import AdapterEdit, approved_adapters
+from a2e.server.job_replay import RetryRequest, bind_replay, original, scope_for
 from a2e.server.model_profiles import (
     ProfileEdit,
     ProfileInput,
@@ -50,6 +59,7 @@ from a2e.server.model_profiles import (
     resolve_connection,
     resolve_profile,
 )
+from a2e.server.primary_grading import primary_plan
 
 from .v1.datasets import DATASET_NODE_NAME, DATASET_VERSION_NODE_NAME, _get_db_examples
 
@@ -315,7 +325,9 @@ async def run_experiment(
     if preview_id is not None and preview_id != _preview_id(command):
         raise HTTPException(409, "运行条件与预览不一致，请重新预览。")
     try:
-        job, created = await register_job(db, job_id, req, command.snapshot)
+        job, created = await register_job(
+            db, job_id, req, command.snapshot, owner_id=jobs.owner(request),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if created:
@@ -348,7 +360,9 @@ async def evaluate(
     eid = experiment_key(experiment_id)
     plan = await prepare(request.app.state.db, eid, body)
     check_confirmation(plan, body)
-    return await request.state.benchmark_run_tasks.evaluations.submit(eid, body, plan)
+    return await request.state.benchmark_run_tasks.evaluations.submit(
+        eid, body, plan, owner_id=jobs.owner(request),
+    )
 
 
 @a2e_router.get("/experiments/{experiment_id}/evaluations")
@@ -372,20 +386,118 @@ async def get_experiment_outcome(request: Request, experiment_id: str) -> dict[s
 
 @a2e_router.get("/jobs/{job_id}")
 async def get_job(request: Request, job_id: str) -> JSONResponse:
-    jobs = await read_jobs(request.app.state.db, job_id=job_id)
-    if not jobs:
-        raise HTTPException(status_code=404, detail="未找到该任务")
-    return JSONResponse(jsonable_encoder(serialize_job(jobs[0])))
+    return JSONResponse(jsonable_encoder(await jobs.detail(request.app.state.db, job_id)))
 
 
 @a2e_router.get("/jobs")
 async def list_jobs(
-    request: Request, limit: Annotated[int | None, Query(ge=1, le=100)] = None
+    request: Request, limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+    page: Annotated[int | None, Query(ge=1)] = None,
+    kind: jobs.Kind | None = None, status: jobs.Status | None = None,
 ) -> JSONResponse:
-    jobs = await read_jobs(request.app.state.db, limit=limit)
-    return JSONResponse(jsonable_encoder({"jobs": [serialize_job(job) for job in jobs]}))
+    if page is not None or kind or status:
+        result = await jobs.page(request.app.state.db, page or 1, limit or 10, kind, status)
+        return JSONResponse(jsonable_encoder(result))
+    recent = await read_jobs(request.app.state.db, limit=limit)
+    return JSONResponse(jsonable_encoder({"jobs": [serialize_job(job) for job in recent]}))
 
 
 @a2e_router.get("/", include_in_schema=False)
 def aep_root() -> JSONResponse:
     return JSONResponse({"name": "A2E", "ui": "/?view=tasks"})
+
+
+@a2e_router.post("/jobs/{job_id}/cancel", dependencies=[Depends(is_not_locked)])
+async def cancel_job(request: Request, job_id: str) -> dict[str, Any]:
+    return await jobs.cancel(request, job_id)
+
+
+@a2e_router.post("/jobs/{job_id}/retry/preview", dependencies=[Depends(is_not_locked)])
+async def preview_retry(
+    request: Request, job_id: str, body: RetryRequest,
+) -> dict[str, Any]:
+    return await _retry(request, job_id, body, submit=False)
+
+
+@a2e_router.post("/jobs/{job_id}/retry", dependencies=[Depends(is_not_locked)], status_code=202)
+async def retry_job(request: Request, job_id: str, body: RetryRequest) -> dict[str, Any]:
+    return await _retry(request, job_id, body, submit=True)
+
+
+async def _retry(
+    request: Request, job_id: str, body: RetryRequest, *, submit: bool,
+) -> dict[str, Any]:
+    db = request.app.state.db
+    user = jobs.owner(request)
+    source = await jobs.find_job(db, job_id)
+    if source.status in ("pending", "running", "cancelling"):
+        raise HTTPException(409, "请等待原任务结束。")
+    if body.mode != "rerun" and body.changes.model_dump(exclude_none=True):
+        raise HTTPException(422, "仅整场重新运行可修改参数。")
+    key = body.idempotency_key or uuid4().hex
+    if submit and (not body.preview_id or not body.idempotency_key):
+        raise HTTPException(422, "请先预览并确认范围。")
+    plan = None
+    choice = EvaluationRequest()
+    info: dict[str, Any] = dict(parent_id=job_id, mode=body.mode, idempotency_key=key)
+    if body.mode in ("failed", "rerun"):
+        if not isinstance(source, BenchmarkRunJob):
+            raise HTTPException(422, "评测任务不能重跑智能体。")
+        config = original(source, body)
+        scope = None
+        if body.mode == "failed" or (source.snapshot or {}).get("sampling_strategy") == "replay":
+            scope = await scope_for(db, source, body.mode == "failed")
+            if isinstance(config, RunRequest):
+                config.n = len(scope["tasks"])
+        command = bind_replay(
+            source, await _prepare_run(request, config, key), scope, body,
+        )
+        info.update(snapshot=command.snapshot, scope=scope, calls_agent=True)
+    elif body.mode == "grade":
+        parent = source
+        while (isinstance(parent, ExtensionJob) and parent.selection.get("primary")
+               and parent.parent_id):
+            parent = await jobs.find_job(db, parent.parent_id)
+        if not isinstance(parent, BenchmarkRunJob) or not parent.experiment_id:
+            raise HTTPException(422, "找不到可补主评分的实验。")
+        eid = experiment_key(parent.experiment_id)
+        plan = await primary_plan(db, parent, eid)
+        info.update(grading=plan.preview, calls_agent=False)
+    else:
+        if not isinstance(source, ExtensionJob) or source.selection.get("primary"):
+            raise HTTPException(422, "请从扩展评测任务选择重试。")
+        eid = source.experiment_id
+        exact = source.status == "error" and bool(source.progress["failed"])
+        choice = EvaluationRequest.model_validate({
+            **source.selection, "retry_of": source.id if exact else None,
+            "force": source.selection["force"] if exact else False,
+        })
+        plan = await prepare(db, eid, choice)
+        if not plan.targets:
+            raise HTTPException(422, "没有可补评的指标，请在评估分析核查依赖和证据。")
+        if plan.preview["needs_judge"] and not plan.judge:
+            raise HTTPException(422, "请在评估分析选择裁判配置。")
+        info.update(grading=plan.preview, calls_agent=False)
+    info["preview_id"] = sha256(json.dumps(info, sort_keys=True).encode()).hexdigest()
+    if not submit:
+        return info
+    if body.preview_id != info["preview_id"]:
+        raise HTTPException(409, "范围、结果或配置已变化，请重新预览。")
+    tasks = request.state.benchmark_run_tasks
+    async with db() as session:
+        if await session.get(ExtensionJob if not plan else BenchmarkRunJob, key):
+            raise HTTPException(409, "该标识已用于其他类型的任务。")
+    if plan:
+        result = await tasks.evaluations.submit(
+            eid, choice, plan, owner_id=user, parent_id=job_id, job_id=key,
+        )
+        return await jobs.detail(db, result["id"])
+    try:
+        job, created = await register_job(
+            db, key, config, command.snapshot, owner_id=user, parent_id=job_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if created:
+        tasks.start(key, command)
+    return serialize_job(job)

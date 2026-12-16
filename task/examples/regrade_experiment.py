@@ -10,6 +10,31 @@ from ageneval.task.runners import grader_for_dataset
 from run_generated_experiment import GRADE_VERSION, _build_judge, _correctness, _grade_report
 
 
+async def grade_generated_output(
+    output: dict, input: dict, expected: dict, metadata: dict, agent: str, judge,
+) -> dict:
+    """Run the generated-dataset grader against the saved trace only."""
+    task = TaskInput(
+        task_id=metadata["task_id"],
+        instruction=input["instruction"],
+        initial_state=input["initial_state"],
+    )
+    trace = TaskTrace(
+        task_id=task.task_id,
+        agent_name=agent,
+        status=output["status"],
+        final_answer=output["final_answer"],
+        turns=output["turns"],
+        tool_calls=[ToolCall(**call) for call in output["tool_call_records"]],
+        raw={
+            "final_state": output["final_state"],
+            "evidence": output["evidence"],
+            "tool_observation": output["tool_observation"],
+        },
+    )
+    return await _grade_report(task, trace, expected, judge)
+
+
 async def regrade(experiment_id: str, base_url: str | None) -> None:
     experiments = AsyncClient(base_url=base_url).experiments
     experiment = await experiments.get(experiment_id=experiment_id)
@@ -28,25 +53,7 @@ async def regrade(experiment_id: str, base_url: str | None) -> None:
         judge = _build_judge(config["generator_model"])
         if judge.model != config["judge_model"]:
             raise ValueError("请使用实验原有的判分模型。")
-        task = TaskInput(
-            task_id=metadata["task_id"],
-            instruction=input["instruction"],
-            initial_state=input["initial_state"],
-        )
-        trace = TaskTrace(
-            task_id=task.task_id,
-            agent_name=config["agent"],
-            status=output["status"],
-            final_answer=output["final_answer"],
-            turns=output["turns"],
-            tool_calls=[ToolCall(**call) for call in output["tool_call_records"]],
-            raw={
-                "final_state": output["final_state"],
-                "evidence": output["evidence"],
-                "tool_observation": output["tool_observation"],
-            },
-        )
-        return await _grade_report(task, trace, expected, judge)
+        return await grade_generated_output(output, input, expected, metadata, config["agent"], judge)
 
     if config.get("dataset_source") == "generated":
         evaluator = generated

@@ -60,7 +60,7 @@ export function readRoute(url = new URL(window.location.href)): RouteState {
   const experimentId = params.get("experimentId");
   const page = isWorkspacePage(view) ? view : experimentId ? "trace" : params.has("workspace") ? "tasks" : "home";
   if (!isResultPage(page)) {
-    return { page, targetId: page === "datasets" ? params.get("datasetId") : null, runs: initialRuns };
+    return { page, targetId: page === "datasets" ? params.get("datasetId") : page === "experiments" ? params.get("jobId") : null, runs: initialRuns };
   }
 
   const filter = params.get("filter");
@@ -86,11 +86,12 @@ export function routeUrl(page: ConsolePage, id?: string, changes?: Partial<RunQu
   const url = new URL(window.location.href);
   const current = readRoute(url);
   const params = url.searchParams;
-  for (const key of ["workspace", "experimentId", "datasetId", "exampleId", "repetition", "filter", "sort", "threshold"]) {
+  for (const key of ["workspace", "jobId", "experimentId", "datasetId", "exampleId", "repetition", "filter", "sort", "threshold"]) {
     params.delete(key);
   }
   if (page === "home") params.delete("view");
   else params.set("view", page);
+  if (page === "experiments" && id) params.set("jobId", id);
   if (page === "datasets" && id) params.set("datasetId", id);
   if (isResultPage(page)) {
     const sameExperiment = isResultPage(current.page) && (!id || !current.targetId || current.targetId === id);

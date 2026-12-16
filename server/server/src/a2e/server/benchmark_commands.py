@@ -93,6 +93,7 @@ class ExperimentCommand:
     overrides: dict[str, str] = field(default_factory=dict, repr=False)
     version_id: str | None = None
     snapshot: dict[str, Any] = field(default_factory=dict)
+    replay: dict[str, Any] | None = None
 
 
 def benchmark_command(

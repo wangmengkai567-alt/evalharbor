@@ -84,6 +84,7 @@ class Plan:
     runs: dict[int, dict[str, Any]]
     spans: dict[str, list[dict[str, Any]]]
     targets: list[tuple[int, str]]
+    primary: bool = False
 
 
 async def _load(db: DbSessionFactory, eid: int, selection: EvaluationRequest) -> dict[str, Any]:
@@ -91,11 +92,13 @@ async def _load(db: DbSessionFactory, eid: int, selection: EvaluationRequest) ->
 
     async with db() as session:
         experiment, rows = await _get_experiment_runs_and_revisions(session, eid)
-        stats = (await experiment_stats(session, [experiment]))[eid].result
+        record = (await experiment_stats(session, [experiment]))[eid]
+        stats = record.result
         retry = None
         if selection.retry_of:
             source = await session.get(ExtensionJob, selection.retry_of)
-            if not source or source.experiment_id != eid or source.status != "error":
+            if (not source or source.experiment_id != eid or source.status != "error"
+                    or source.selection.get("primary")):
                 raise HTTPException(422, "请指定当前实验中失败的扩展评测任务。")
             retry = {(x["run"], x["name"]) for x in source.progress["errors"]}
             if not retry or selection.force != source.selection["force"]:
@@ -105,7 +108,7 @@ async def _load(db: DbSessionFactory, eid: int, selection: EvaluationRequest) ->
         )
         running = await session.scalar(select(BenchmarkRunJob.id).where(
             BenchmarkRunJob.experiment_id == str(GlobalID("Experiment", str(eid))),
-            BenchmarkRunJob.status.in_(("pending", "running")),
+            BenchmarkRunJob.status.in_(("pending", "running", "cancelling")),
         ))
         if running:
             raise HTTPException(409, "实验仍在进行，请等待主实验结束。")
@@ -117,6 +120,8 @@ async def _load(db: DbSessionFactory, eid: int, selection: EvaluationRequest) ->
             rid = str(GlobalID("ExperimentRun", str(run.id)))
             runs[run.id] = {
                 "id": rid, "trace_id": run.trace_id, "error": run.error,
+                "needs_primary": run.id in record.runs and record.runs[run.id].succeeded
+                and record.runs[run.id].primary is None,
                 "repetition": run.repetition_number, "output": run.output.get("task_output") or {},
                 "example": {
                     "id": str(GlobalID("DatasetExample", str(run.dataset_example_id))),

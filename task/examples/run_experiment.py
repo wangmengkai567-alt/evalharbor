@@ -394,12 +394,23 @@ def main() -> int:
         if args.dataset != "terminal-bench-2.1":
             parser.error("--task-id is currently supported only by terminal-bench-2.1")
         load_kwargs["task_ids"] = args.task_id
-    dataset = ds_entry["load"](**load_kwargs)
-    dataset, selection = sample_dataset(
-        dataset,
-        n=sample_size,
-        seed=args.sample_seed,
-    )
+    web_snapshot = json.loads(os.environ.get("A2E_WEB_SNAPSHOT", "{}"))
+    replay_file = os.environ.get("A2E_REPLAY_FILE")
+    if replay_file:
+        from ageneval.task.runners.run_context import SampleSelection
+
+        scope = json.loads(Path(replay_file).read_text(encoding="utf-8"))
+        selection = SampleSelection(
+            "replay", None, sample_size, len(scope["tasks"]), len(scope["tasks"]),
+            tuple(scope["tasks"]),
+        )
+    else:
+        dataset = ds_entry["load"](**load_kwargs)
+        dataset, selection = sample_dataset(
+            dataset,
+            n=sample_size,
+            seed=args.sample_seed,
+        )
     binding = ds_entry["bind"](**bind_kwargs)
 
     # 2. Build the agent. Importing an SDK here is safe; instrumentation is
@@ -463,7 +474,7 @@ def main() -> int:
             api_key=inherited_key,
         )
     identity = build_run_identity(
-        dataset_name=dataset.name,
+        dataset_name=args.dataset if replay_file else dataset.name,
         dataset_key=args.dataset,
         agent_name=args.agent,
         model=actual_model,
@@ -481,17 +492,26 @@ def main() -> int:
     from experiment_result import finish_experiment, record_creation, redact_credentials
 
     client = Client()
-    examples = _build_examples(dataset.tasks)
-    ds_name = identity.dataset_name
-    a2e_dataset = client.datasets.create_dataset(
-        name=ds_name,
-        examples=examples,
-        dataset_description=(
-            f"A2E {dataset.name} run {identity.run_id} "
-            f"({len(examples)} of {selection.available_n} examples)"
-        ),
-    )
-    print(f"✓ uploaded isolated dataset '{ds_name}'")
+    if replay_file:
+        from experiment_result import replay_selection
+
+        pinned = client.datasets.get_dataset(
+            dataset=scope["dataset_id"], version_id=scope["version_id"],
+        )
+        a2e_dataset = replay_selection(pinned, scope, web_snapshot)
+        examples = a2e_dataset.examples
+    else:
+        examples = _build_examples(dataset.tasks)
+        ds_name = identity.dataset_name
+        a2e_dataset = client.datasets.create_dataset(
+            name=ds_name,
+            examples=examples,
+            dataset_description=(
+                f"A2E {dataset.name} run {identity.run_id} "
+                f"({len(examples)} of {selection.available_n} examples)"
+            ),
+        )
+        print(f"✓ uploaded isolated dataset '{ds_name}'")
     print(
         f"  sampling: {selection.strategy}; seed={selection.seed}; "
         f"task_ids={list(selection.task_ids)}"
@@ -549,7 +569,6 @@ def main() -> int:
         run_root=legacy_run_root,
         grader_spec=grader_spec,
     )
-    web_snapshot = json.loads(os.environ.get("A2E_WEB_SNAPSHOT", "{}"))
     run_kwargs: dict[str, Any] = dict(
         dataset=a2e_dataset,
         task=task_fn,

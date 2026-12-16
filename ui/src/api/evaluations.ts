@@ -63,9 +63,9 @@ interface Issue {
 
 export interface EvaluationJob {
   id: string;
-  status: "running" | "done" | "error";
+  status: "running" | "done" | "error" | "interrupted" | "cancelling" | "cancelled";
   message: string;
-  selection: EvaluationRequest;
+  selection: EvaluationRequest & { primary?: boolean };
   progress: {
     preview?: EvaluationPreview;
     written: number;

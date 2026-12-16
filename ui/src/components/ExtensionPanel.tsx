@@ -25,7 +25,7 @@ export function ExtensionPanel({ experimentId, automatic, refresh }: Props) {
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [checking, setChecking] = useState(0);
-  const pending = job?.status === "running";
+  const pending = job?.status === "running" || job?.status === "cancelling";
   const progress = job?.progress;
   const receipt = progress?.preview;
 
@@ -39,7 +39,7 @@ export function ExtensionPanel({ experimentId, automatic, refresh }: Props) {
         if (controller.signal.aborted) return;
         setLoadError("");
         setJob(entry);
-        if (entry?.status === "running" || (!entry && automatic && attempts++ < 6)) {
+        if (entry?.status === "running" || entry?.status === "cancelling" || (!entry && automatic && attempts++ < 6)) {
           timer = window.setTimeout(read, 2000);
         } else if (entry) refresh();
       } catch (e) {
@@ -93,19 +93,20 @@ export function ExtensionPanel({ experimentId, automatic, refresh }: Props) {
     </button>
     {loadError && <span role="alert">{loadError} <button className="console-link" onClick={() => setChecking(checking + 1)}>重试</button></span>}
     {job && progress && <details className="extension-receipt">
-      <summary>{job.status === "error" ? "评测异常" : pending ? "评测进度" : "评测结果"}
+      <summary>{job.status === "cancelled" ? "已取消" : job.status === "cancelling" ? "取消中" :
+        job.status === "interrupted" ? "已中断" : job.status === "error" ? "评测异常" : pending ? "评测进度" : "评测结果"}
         {" · "}写入 {progress.written} / {receipt?.planned ?? "—"} · 跳过 {progress.skipped} · 失败 {progress.failed}</summary>
       <div>
         <strong>{job.message}</strong>
         <p>任务 {job.id}</p>
         <p>计划 {receipt?.planned ?? "—"} · 已写入 {progress.written} · 跳过 {progress.skipped}（含未评分 {progress.unscored}）· 失败 {progress.failed}</p>
-        {job.status === "error" && <button className="console-secondary" onClick={() => open(Boolean(progress.failed))}>
+        {job.status === "error" && !job.selection.primary && <button className="console-secondary" onClick={() => open(Boolean(progress.failed))}>
           {progress.failed ? "仅重试失败项" : "重新选择指标"}
         </button>}
         {[...progress.errors, ...progress.notes].map((issue) => <p key={issue.run + issue.name}>
           运行 #{issue.run} · 第 {issue.repetition} 次 · {getMetricLabel(issue.name)} · {issue.reason}
         </p>)}
-        {receipt && <MetricScope info={receipt} />}
+        {job.selection.primary ? <p>只补主评分 · {receipt?.primary}，可在实验管理查看任务。</p> : receipt && <MetricScope info={receipt} />}
       </div>
     </details>}
     <dialog className="bench-run-dialog experiment-dialog extension-dialog" ref={dialog}

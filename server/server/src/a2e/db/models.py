@@ -672,6 +672,9 @@ class AdapterSettings(Base):
 class BenchmarkRunJob(Base):
     __tablename__ = "benchmark_run_jobs"
 
+    owner_id: Mapped[Optional[str]] = mapped_column(String)
+    parent_id: Mapped[Optional[str]] = mapped_column(String(32))
+
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     request_fingerprint: Mapped[str] = mapped_column(String(64))
     snapshot: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON)
@@ -692,6 +695,9 @@ class BenchmarkRunJob(Base):
 
 class ExtensionJob(Base):
     __tablename__ = "extension_jobs"
+
+    owner_id: Mapped[Optional[str]] = mapped_column(String)
+    parent_id: Mapped[Optional[str]] = mapped_column(String(32))
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     experiment_id: Mapped[int] = mapped_column(

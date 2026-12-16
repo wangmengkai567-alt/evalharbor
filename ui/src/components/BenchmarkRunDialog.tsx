@@ -15,6 +15,7 @@ import {
 } from "../api/benchmarkRuns";
 import { datasetVersionLabel, listSavedDatasetVersions, type SavedDatasetVersion } from "../api/generatedDatasets";
 import type { ProfileChoice } from "../api/modelProfiles";
+import { cancelJob } from "../api/jobs";
 import { ProfileSelect, useProfiles } from "./ProfileSelect";
 import type { ExperimentSummary } from "../api/types";
 import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
@@ -48,6 +49,7 @@ export function BenchmarkRunDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [confirmation, setConfirmation] = useState<{ request: BenchmarkRunRequest; preview: RunPreview }>();
   const [extensions, setExtensions] = useState<ExtensionChoice>();
+  const [cancelling, setCancelling] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const submittingRef = useRef(false);
   const [agentId, setAgentId] = useState(run?.agent ?? "");
@@ -190,6 +192,17 @@ export function BenchmarkRunDialog({
             [recorded?.model_profile, recorded?.judge_profile].map((p) => p &&
             <span key={p.id}>{p.purpose === "judge" ? "裁判" : "被测"} · {p.name} · v{p.version} · {p.model}</span>)}
           <p>{run.status === "done" && !isBenchmarkRunComplete(run) ? "历史任务缺少完整性记录。" : run.message}</p>
+          {isBenchmarkRunActive(run) && run.status !== "cancelling" && <button type="button"
+            disabled={cancelling} onClick={async () => {
+              if (!window.confirm("确认取消任务？已保存的结果会保留，已发出的请求仍可能计费。")) return;
+              setCancelling(true);
+              try {
+                await cancelJob(run.id);
+              } catch (e) {
+                setSubmitError((e as Error).message);
+                setCancelling(false);
+              }
+            }}>{cancelling ? "取消中" : "取消任务"}</button>}
           {run.summary && (
             <p>
               计划 {run.summary.planned} 次，已记录 {run.summary.recorded} 次，执行成功 {run.summary.succeeded} 次。

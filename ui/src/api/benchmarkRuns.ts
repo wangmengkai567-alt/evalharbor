@@ -41,9 +41,9 @@ export function benchmarkStatus(row?: BenchmarkCapability): string {
   const preferred = pairs.find((pair) => pair.verified) ?? pairs[0];
   return reasonLabels[preferred.reasons[0]];
 }
-export type BenchmarkRunStatus = "pending" | "running" | "done" | "error" | "interrupted";
+export type BenchmarkRunStatus = "pending" | "running" | "done" | "error" | "interrupted" | "cancelling" | "cancelled";
 
-const outcomeLabels = {
+export const outcomeLabels = {
   complete: "已完成",
   partial: "部分完成",
   grading_partial: "评分不完整",
@@ -60,6 +60,8 @@ export interface BenchmarkRun {
     planned: number;
     recorded: number;
     succeeded: number;
+    failed: number;
+    unknown: number;
     missing: number;
     duplicates: number;
     unexpected: number;
@@ -95,7 +97,11 @@ export interface RunSnapshot extends Budgets {
   project_source?: string;
   selected_n?: number;
   available_n?: number;
-  sampling_strategy?: "random" | "all";
+  sampling_strategy?: "random" | "all" | "replay";
+  changes?: Record<string, [string | number, string | number]>;
+  sample_task_ids?: string[];
+  source_version?: string;
+  operation?: string;
   seed_source?: string;
   sample_seed?: string | null;
   actual_version_id?: string;
@@ -132,6 +138,8 @@ export interface RunAgentOption {
 }
 
 export function benchmarkRunLabel(run: BenchmarkRun): string {
+  if (run.status === "cancelling") return "取消中";
+  if (run.status === "cancelled") return "已取消";
   if (run.status === "pending") return "排队中";
   if (run.status === "running") return "运行中";
   if (run.status === "interrupted") return outcomeLabels.interrupted;
@@ -144,7 +152,7 @@ export function isBenchmarkRunComplete(run: BenchmarkRun): boolean {
 }
 
 export function isBenchmarkRunActive(run: BenchmarkRun): boolean {
-  return run.status === "pending" || run.status === "running";
+  return run.status === "pending" || run.status === "running" || run.status === "cancelling";
 }
 
 export function getCapabilities(signal: AbortSignal): Promise<Capabilities> {

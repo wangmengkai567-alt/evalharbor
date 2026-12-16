@@ -13,6 +13,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import psutil
+
 if TYPE_CHECKING:
     from a2e.server.benchmark_commands import ExperimentCommand
 
@@ -63,7 +65,10 @@ def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
             env["A2E_JUDGE_API_BASE"] = env.get("OPENAI_API_BASE", "")
             env["A2E_JUDGE_API_KEY"] = env.get("OPENAI_API_KEY", "")
         env.update(spec.overrides)
-        env["A2E_WEB_SNAPSHOT"] = json.dumps(spec.snapshot)
+        # The full ID list travels in the per-invocation file, not the OS environment.
+        env["A2E_WEB_SNAPSHOT"] = json.dumps({
+            k: v for k, v in spec.snapshot.items() if k != "sample_task_ids"
+        })
     return {**env, "PYTHONUTF8": "1", "UV_NO_ENV_FILE": "1"}
 
 
@@ -146,6 +151,11 @@ def _runner_error(output: str) -> str:
 async def _stop_process(process: asyncio.subprocess.Process) -> None:
     if process.returncode is not None:
         return
+    # Trial supervisors can start a separate POSIX session. Capture their identities
+    # before the launcher exits so an orphan cannot outlive the execution slot.
+    children = []
+    with suppress(psutil.NoSuchProcess):
+        children = psutil.Process(process.pid).children(recursive=True)
     if os.name == "nt":
         stop = await asyncio.create_subprocess_exec(
             "taskkill.exe", "/PID", str(process.pid), "/T", "/F",
@@ -160,6 +170,12 @@ async def _stop_process(process: asyncio.subprocess.Process) -> None:
     else:
         with suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGTERM)
+    for child in reversed(children):
+        with suppress(psutil.NoSuchProcess):
+            child.kill()
+    alive = []
+    if children:
+        _, alive = await asyncio.to_thread(psutil.wait_procs, children, timeout=5)
     try:
         await asyncio.wait_for(process.wait(), timeout=4)
     except TimeoutError:
@@ -169,6 +185,10 @@ async def _stop_process(process: asyncio.subprocess.Process) -> None:
             else:
                 os.killpg(process.pid, signal.SIGKILL)
         await process.wait()
+    for child in alive:
+        with suppress(psutil.NoSuchProcess):
+            if child.is_running() and child.status() != psutil.STATUS_ZOMBIE:
+                raise RunnerError("仍有子进程未退出，请管理员核查资源。")
 
 
 async def run_process(job_id: str, spec: ExperimentCommand, result_file: Path) -> None:
@@ -184,14 +204,24 @@ async def run_process(job_id: str, spec: ExperimentCommand, result_file: Path) -
         }), encoding="utf-8")
         args = (*args, f"--model-profile={path}")
     command, root = _task_command(spec.script, (*args, f"--result-file={result_file}"))
-    process = await asyncio.create_subprocess_exec(
+    env = _task_env(spec)
+    if spec.replay is not None:
+        replay = result_file.with_name("replay.json")
+        replay.write_text(json.dumps(spec.replay), encoding="utf-8")
+        env["A2E_REPLAY_FILE"] = str(replay)
+    launch = asyncio.create_task(asyncio.create_subprocess_exec(
         *command,
         cwd=root,
-        env=_task_env(spec),
+        env=env,
         stdout=subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=os.name == "posix",
-    )
+    ))
+    try:
+        process = await asyncio.shield(launch)
+    except asyncio.CancelledError:
+        await _stop_process(await launch)
+        raise
     try:
         _, stderr = await process.communicate()
         if process.returncode:

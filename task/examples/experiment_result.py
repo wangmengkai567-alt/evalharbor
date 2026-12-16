@@ -12,6 +12,16 @@ if TYPE_CHECKING:
     from a2e.client.resources.experiments.types import Experiment, RanExperiment
 
 
+def replay_selection(dataset: Any, scope: dict[str, Any], snapshot: dict[str, Any]) -> Any:
+    if dataset.id != scope["dataset_id"] or dataset.version_id != scope["version_id"]:
+        raise ValueError("重试测试集或版本不一致")
+    selected = dataset.select_examples(scope["examples"])
+    if [row["metadata"]["task_id"] for row in selected.examples] != scope["tasks"]:
+        raise ValueError("重试样本编号与版本不一致")
+    snapshot["replay_example_ids"] = scope["ids"]
+    return selected
+
+
 def redact_credentials(data: dict[str, Any], *credentials: str | None) -> dict[str, Any]:
     """Keep credentials out of adapter evidence and experiment metadata."""
 

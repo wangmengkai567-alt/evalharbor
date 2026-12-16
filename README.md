@@ -83,6 +83,8 @@ Once the server is up, open [http://localhost:6006](http://localhost:6006). Star
 
 ## 2. Build experiments
 
+In the Web console, open **实验管理** to filter execution and grading jobs, inspect progress, or cancel a job. Retry confirmed failed or missing samples in a linked experiment, or rerun the full configuration after reviewing changes. Repair missing primary grades or run extension grading on saved outputs without invoking the agent again. See the [job management verification record](docs/Web阶段5验收.md).
+
 Start the server and configure `.env` using the [quick start](#1-quick-start), then open a second terminal at the repository root.
 
 ### Windows (PowerShell)

@@ -165,6 +165,11 @@ async def _run(args: argparse.Namespace) -> None:
         raise ValueError("Select a dataset published from 生成测试集")
     project_name = dataset.metadata["agent_project"]["name"]
     snapshot = json.loads(os.environ.get("A2E_WEB_SNAPSHOT", "{}"))
+    if replay_file := os.environ.get("A2E_REPLAY_FILE"):
+        from experiment_result import replay_selection
+
+        scope = json.loads(Path(replay_file).read_text(encoding="utf-8"))
+        dataset = replay_selection(dataset, scope, snapshot)
     target = snapshot.get("model_profile")
     judge = None
     if any(example["output"]["answer_mode"] == "rubric" for example in dataset.examples):
@@ -248,7 +253,7 @@ async def _run(args: argparse.Namespace) -> None:
                 "project_name": project_name,
                 "dataset_source": "generated",
                 "requested_dataset_version_id": args.version_id,
-                "sampling_strategy": "all",
+                "sampling_strategy": "replay" if replay_file else "all",
                 "sample_seed": None,
                 "available_n": len(dataset.examples),
                 "selected_n": len(dataset.examples),

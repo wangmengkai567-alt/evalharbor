@@ -14,7 +14,7 @@ export function catalogGroupMetrics(group: string): string[] {
   return [];
 }
 
-const METRIC_GROUP_LABELS: Record<string, string> = {
+export const METRIC_GROUP_LABELS: Record<string, string> = {
   plan: "规划",
   tool: "工具使用",
   correct: "正确性",

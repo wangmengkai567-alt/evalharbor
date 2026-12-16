@@ -1,0 +1,40 @@
+.extension-dialog { text-align: left; font-weight: normal; white-space: normal; }
+.extension-dialog fieldset { min-width: 0; border: none; padding: 0; margin: 0; }
+.extension-dialog p, .extension-picker, .extension-scope, .extension-check,
+.extension-receipt, .extension-results { font-size: var(--fs-sm); line-height: 1.55; }
+.extension-dialog p, .extension-picker small, .extension-scope small,
+.extension-results small { color: var(--text-2); }
+.extension-heading { display: flex; align-items: center; justify-content: space-between; }
+.extension-picker { display: grid; gap: 8px; min-width: 0; padding-block: 10px; }
+.extension-group { display: flex; gap: 10px; align-items: baseline; padding: 9px 12px;
+  border: 1px solid var(--hair); border-radius: 9px; }
+.extension-group details { flex: 1; min-width: 0; }
+.extension-group summary span { float: right; color: var(--text-2); font-weight: normal; }
+.extension-group details > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-top: 10px; }
+.bench-run-dialog label.extension-check { display: flex; align-items: center; gap: 9px; cursor: pointer;
+  color: var(--text); margin: 6px 0; }
+.bench-run-dialog input[type="checkbox"] { width: 16px; height: 16px; flex-shrink: 0; padding: 0;
+  accent-color: var(--accent); margin: 0; cursor: pointer; }
+.extension-picker > label { display: grid; gap: 4px; }
+.extension-scope { margin: 10px 0; overflow-wrap: anywhere; }
+.extension-scope table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; }
+.extension-scope th, .extension-scope td { padding: 7px 5px; border-bottom: 1px solid var(--hair);
+  font-size: var(--fs-sm); vertical-align: top; white-space: normal; }
+.extension-scope th:first-child { width: 36%; }
+.extension-scope th:last-child { width: 38%; }
+.extension-scope small { display: block; font-size: var(--fs-xs); }
+.extension-receipt { position: relative; color: var(--text); }
+.extension-receipt > summary, .extension-results > summary { cursor: pointer; font-weight: var(--fw-semibold); }
+.extension-receipt > summary { color: var(--accent); }
+.extension-receipt > div { position: absolute; right: 0; top: calc(100% + 10px); z-index: 25;
+  width: min(545px, 80vw); max-height: 55vh; overflow: auto; background: var(--card); text-align: left;
+  padding: 18px; border: 1px solid var(--hair); border-radius: 12px; box-shadow: 0 12px 38px #172c5026;
+  font-weight: normal; white-space: normal; }
+.extension-receipt p { margin: 6px 0; }
+.extension-results { grid-column: 1 / -1; }
+.extension-results > div { display: grid; grid-template-columns: 2fr 1.6fr 1fr 3fr;
+  gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--hair); overflow-wrap: anywhere; }
+@media (max-width: 800px) {
+  .extension-receipt > div { position: fixed; top: 24%; left: 5vw; width: 90vw; }
+  .extension-results > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

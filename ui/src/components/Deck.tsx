@@ -11,6 +11,8 @@ import { useDeck } from "../hooks/useDeck";
 import { isResultPage, type Navigate, type RunQuery, type WorkspacePage } from "../navigation";
 import { coverage, defaultExperimentId } from "../utils/eval";
 import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
+import { ExtensionPanel } from "./ExtensionPanel";
+import type { AutoEvaluation } from "../api/evaluations";
 import { BenchmarkRunDialog } from "./BenchmarkRunDialog";
 import { BenchmarkRunList } from "./BenchmarkRunList";
 import { BenchmarkCatalog } from "./BenchmarkCatalog";
@@ -180,6 +182,10 @@ export function Deck({
             <div className="console-page-heading">
               <h1>{page === "trace" ? "执行轨迹" : "评估分析"}</h1>
               <div className="catalog-actions">
+                {page === "evaluation" && selectedExp && !running && selectedRunCount > 0 &&
+                  <ExtensionPanel key={selectedExp.id} experimentId={selectedExp.id}
+                    automatic={selectedExp.metadata?.extensions as AutoEvaluation | undefined}
+                    refresh={onRefreshExperiments} />}
                 <button type="button" className="console-secondary" onClick={() => navigate("experiments")}>实验管理</button>
                 {selectedExp && <button type="button" className="console-link" onClick={() => navigate(page === "trace" ? "evaluation" : "trace", selectedExp.id)}>
                   {page === "trace" ? "查看结果" : "查看轨迹"} <ConsoleIcon name="arrow" size={16} />

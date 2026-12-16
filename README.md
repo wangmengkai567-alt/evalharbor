@@ -227,11 +227,9 @@ Open a sample in the results viewer and select **轨迹** (Trace) to see the tre
 
 ## 4. Score results
 
-After trajectories land on the server, score the process and the outcome with the
-unified evaluation pipeline in `eval/`. The experiment already records the
-automatically selected benchmark grader's primary score; use the separate `eval/`
-pipeline for deeper metric groups across planning, tool usage, memory, correctness,
-efficiency, and safety.
+The benchmark saves its primary grade during execution. Opt in to automatic extension grading when creating an experiment, or open **Evaluation → Select extension metrics** for a saved experiment. Select all metrics, groups or individual metrics. Preview the eligible runs, missing evidence, judge dependencies and potential charges. Partial experiments require explicit confirmation.
+
+Valid numeric and categorical results are skipped by default. Forced recalculation requires confirmation and preserves primary grades. Retry failed run/metric pairs without invoking the agent again. Web evaluations use an enabled judge profile. Jev requires separate credentials.
 
 Full details: [`eval/README.md`](eval/README.md).
 
@@ -250,21 +248,19 @@ uv run --project server --frozen --no-sync --env-file .env python eval/scripts/r
 | Part           | What it scores                       |
 | -------------- | ------------------------------------ |
 | `plan`       | Planning quality and decision-making |
-| `skill`      | Execution skill (e.g. conciseness)   |
-| `memory`     | Memory / faithfulness                |
 | `tool`       | Tool selection and execution         |
 | `correct`    | Final task correctness               |
-| `efficiency` | Tokens, cost, turns, latency         |
+| `efficiency` | Conciseness, tokens, cost, turns, latency         |
 | `safety`     | Safety-related behaviors             |
 
 ```text
 uv run --project server --frozen --no-sync --env-file .env python eval/scripts/run_eval.py --base-url http://localhost:6006 --experiment-id YOUR_EXPERIMENT_ID --part plan
 ```
 
-Supported parts:
+The legacy `memory` alias selects the entire `safety` group. Conciseness belongs to `efficiency`. There is no separate `skill` group. The five groups are listed below.
 
 ```text
-plan, skill, memory, tool, correct, efficiency, safety
+plan, tool, correct, efficiency, safety
 ```
 
 ## 5. View results

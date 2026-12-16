@@ -3,7 +3,7 @@
 A<sup>2</sup>E provides a unified evaluation pipeline for analyzing agent executions from
 both process and outcome perspectives. After an experiment is completed,
 collected trajectories can be evaluated across multiple dimensions of agent
-behavior, including planning, tool usage, memory, correctness, efficiency, and
+behavior, including planning, tool usage, correctness, efficiency, and
 safety.
 
 The evaluation workflow consists of two steps:
@@ -41,7 +41,6 @@ A<sup>2</sup>E supports evaluation across multiple dimensions of agent behavior:
 | Metric | Description |
 |--------|-------------|
 | `plan` | Evaluates planning quality and decision-making behavior |
-| `memory` | Legacy alias for faithfulness checks under `safety` |
 | `tool` | Evaluates tool selection and tool execution behavior |
 | `correct` | Measures final task completion correctness |
 | `efficiency` | Analyzes execution efficiency, resource usage, and answer conciseness |
@@ -55,11 +54,10 @@ uv run --project server --frozen --no-sync --env-file .env python eval/scripts/r
 
 ## Supported Evaluation Parts
 
-The available evaluation modules are:
+The legacy `memory` alias selects all of `safety`. Conciseness is in `efficiency`. The five groups are listed below.
 
 ```text
 plan
-memory    # legacy alias → safety (faithfulness)
 tool
 correct
 efficiency

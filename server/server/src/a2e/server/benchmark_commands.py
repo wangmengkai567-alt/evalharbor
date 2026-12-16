@@ -22,11 +22,20 @@ def invalid(field: str, message: str) -> HTTPException:
     return HTTPException(422, message, headers={"X-Run-Field": field})
 
 
+class ExtensionSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    groups: list[str] = Field(default_factory=list, max_length=6)
+    metrics: list[str] = Field(default_factory=list, max_length=31)
+    judge_profile: ProfileChoice | None = None
+
+
 class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     dataset: str
     agent: AdapterId
+    extensions: ExtensionSelection | None = None
     model_profile: ProfileChoice | None = None
     n: PositiveCount | Literal["all"] = 1
     project_name: Annotated[str, StringConstraints(
@@ -67,6 +76,7 @@ class GeneratedRunRequest(BaseModel):
 
     dataset: str
     agent: AdapterId
+    extensions: ExtensionSelection | None = None
     model_profile: ProfileChoice | None = None
     judge_profile: ProfileChoice | None = None
     version_id: str = Field(min_length=1)

@@ -690,6 +690,22 @@ class BenchmarkRunJob(Base):
     )
 
 
+class ExtensionJob(Base):
+    __tablename__ = "extension_jobs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    experiment_id: Mapped[int] = mapped_column(
+        ForeignKey("experiments.id", ondelete="CASCADE"), index=True,
+    )
+    active_experiment: Mapped[Optional[int]] = mapped_column(unique=True)
+    selection: Mapped[dict[str, Any]] = mapped_column(JSON)
+    progress: Mapped[dict[str, Any]] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String)
+    message: Mapped[str] = mapped_column(String)
+    lease_expires_at: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True))
+
+
 class HasId(Base):
     __abstract__ = True
     id: Mapped[int] = mapped_column(primary_key=True)

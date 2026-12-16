@@ -14,6 +14,7 @@ import {
 import { catalogGroupMetrics } from "../api/metrics";
 import { getMetricDescription, getMetricLabel, metricRangeClass } from "../utils/metricDescriptions";
 import { agentDisplayName } from "../utils/dbIdentity";
+import { ExtensionResults } from "./ExtensionPanel";
 import { RunDetails } from "./RunDetails";
 import { FishboneCard } from "./FishboneCard";
 import { MetricTooltip } from "./MetricTooltip";
@@ -227,6 +228,7 @@ export function EvalPanel({
           </details>
         </div>
 
+        <ExtensionResults records={records} />
         {exported.length > 0 && <RunDetails {...details} />}
 
         <FishboneCard records={records} overall={primaryScore} isTerminalBench21={isTerminalBench21} />

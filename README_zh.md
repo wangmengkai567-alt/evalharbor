@@ -245,9 +245,9 @@ OpenTelemetry / OpenInference 轨迹写入 server。对已支持的 harness，�
 
 ## 4. 评测打分
 
-轨迹入库后，用 `eval/` 中的统一评测流水线对过程与最终结果打分。实验本身已记录
-自动选择的 benchmark 主 grader 分数；更深的指标分组（规划、工具、记忆、正确性、
-效率、安全）仍走独立的 `eval/` 流水线。
+主评分随实验自动保存。创建实验时可勾选自动追加扩展评测，主实验完整结束后才启动。也可在「评估分析」点击「选择扩展指标」，选择全部、分组或单项，再预览已记录的运行、证据缺口、裁判依赖和潜在费用。部分完成的实验需要确认范围。
+
+默认跳过已有的有效分数和分类结果。强制重算须确认覆盖范围，主评分始终受到保护。失败后可单独重试受影响的运行和指标，无需重跑智能体。网页使用管理员启用的裁判配置，Jev 另需专用凭据。
 
 完整说明见 [`eval/README.md`](eval/README.md)。
 
@@ -266,21 +266,19 @@ uv run --project server --frozen --no-sync --env-file .env python eval/scripts/r
 | 部分 | 评测内容 |
 |------|----------|
 | `plan` | 规划质量与决策 |
-| `skill` | 执行技能（如简洁性） |
-| `memory` | 记忆 / 忠实性 |
 | `tool` | 工具选择与执行 |
 | `correct` | 最终任务正确性 |
-| `efficiency` | token、成本、轮次、耗时 |
+| `efficiency` | 简洁性、词元、成本、轮次、耗时 |
 | `safety` | 安全相关行为 |
 
 ```text
 uv run --project server --frozen --no-sync --env-file .env python eval/scripts/run_eval.py --base-url http://localhost:6006 --experiment-id YOUR_EXPERIMENT_ID --part plan
 ```
 
-支持的部分：
+历史参数 `memory` 映射到整个 `safety` 组。简洁性归入 `efficiency`，没有独立的 `skill` 组。当前五组如下。
 
 ```text
-plan, skill, memory, tool, correct, efficiency, safety
+plan, tool, correct, efficiency, safety
 ```
 
 ## 5. 查看结果

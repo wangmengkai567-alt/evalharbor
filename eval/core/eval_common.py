@@ -11,6 +11,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from datetime import datetime
 from math import isfinite
 from typing import Any
@@ -20,6 +21,8 @@ from a2e.evals.llm import LLM
 LOGGER = logging.getLogger("a2e_eval_common")
 
 UNSCORED_LABEL = "unscored"
+# A Web job records failures per cell and delegates retries to explicit user actions.
+STRICT_JUDGE = ContextVar("strict_judge", default=False)
 
 _LABEL_RE = re.compile(r"LABEL\s*=\s*([\w-]+)", re.IGNORECASE)
 _COLON_LABEL_RE = re.compile(r"Label\s*:\s*([\w-]+)", re.IGNORECASE)
@@ -817,6 +820,8 @@ def _dual_mode(
                 state["structured_ok"] = True
                 return result
             except Exception as exc:
+                if STRICT_JUDGE.get():
+                    raise
                 LOGGER.debug(
                     "structured evaluator %s failed; switching to text mode: %s: %s",
                     metric_name,

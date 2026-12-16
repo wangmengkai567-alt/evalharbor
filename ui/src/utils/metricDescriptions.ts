@@ -37,7 +37,10 @@ const METRIC_COPY: Record<string, readonly [label: string, description: string]>
 };
 
 export function getMetricLabel(name: string): string {
-  return METRIC_COPY[name.toLowerCase()]?.[0] ?? name;
+  const key = name.toLowerCase();
+  if (key === "tool_selection_jev") return "工具选择 · Jev";
+  if (key.endsWith("_jev")) return (METRIC_COPY[key.slice(0, -4)]?.[0] ?? key.slice(0, -4)) + " · Jev";
+  return METRIC_COPY[key]?.[0] ?? name;
 }
 
 function metricEntries(): MetricCatalogEntry[] {

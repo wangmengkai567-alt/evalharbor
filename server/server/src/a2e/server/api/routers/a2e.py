@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable, Coroutine
 from hashlib import sha256
@@ -36,6 +37,8 @@ from a2e.server.benchmark_runs import (
     register_job,
     serialize_job,
 )
+from a2e.server.extension_jobs import check_confirmation, experiment_key, latest
+from a2e.server.extension_plans import EvaluationRequest, automatic_preview, prepare, runtime
 from a2e.server.generated_adapters import AdapterEdit, approved_adapters
 from a2e.server.model_profiles import (
     ProfileEdit,
@@ -271,8 +274,15 @@ async def _prepare_run(
             raise HTTPException(422, "选用配置时不能覆盖模型、服务地址或凭据。")
         row = await validate_combination(request.app.state.db, req)
         target = await resolve_profile(request.app.state.db, req.model_profile, "target")
-        return benchmark_command(req, target, row, job_id)
-    return await _generated_dataset_command(request, req)
+        command = benchmark_command(req, target, row, job_id)
+    else:
+        command = await _generated_dataset_command(request, req)
+    if req.extensions:
+        command.snapshot["extensions"] = await automatic_preview(
+            request.app.state.db, req.extensions, req.dataset, command.snapshot["selected_n"],
+            command.snapshot.get("primary_metric"),
+        )
+    return command
 
 
 def _preview_id(command: ExperimentCommand) -> str:
@@ -315,6 +325,37 @@ async def run_experiment(
     payload = serialize_job(job)
     payload.update(job_id=job_id, detail=job.message)
     return JSONResponse(jsonable_encoder(payload))
+
+
+@a2e_router.get("/metric-groups")
+async def metric_groups() -> dict[str, Any]:
+    return (await asyncio.to_thread(runtime)).catalog()
+
+
+@a2e_router.post("/experiments/{experiment_id}/evaluations/preview",
+                 dependencies=[Depends(is_not_locked)])
+async def evaluation_preview(
+    request: Request, experiment_id: str, body: EvaluationRequest,
+) -> dict[str, Any]:
+    return (await prepare(request.app.state.db, experiment_key(experiment_id), body)).preview
+
+
+@a2e_router.post("/experiments/{experiment_id}/evaluations",
+                 dependencies=[Depends(is_not_locked)], status_code=202)
+async def evaluate(
+    request: Request, experiment_id: str, body: EvaluationRequest,
+) -> dict[str, Any]:
+    eid = experiment_key(experiment_id)
+    plan = await prepare(request.app.state.db, eid, body)
+    check_confirmation(plan, body)
+    return await request.state.benchmark_run_tasks.evaluations.submit(eid, body, plan)
+
+
+@a2e_router.get("/experiments/{experiment_id}/evaluations")
+async def evaluation_progress(
+    request: Request, experiment_id: str, job_id: str | None = None,
+) -> dict[str, Any] | None:
+    return await latest(request.app.state.db, experiment_key(experiment_id), job_id)
 
 
 @a2e_router.get("/experiments/{experiment_id}/outcome")

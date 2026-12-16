@@ -27,6 +27,8 @@ from a2e.server.benchmark_commands import (
 )
 from a2e.server.benchmark_outcomes import MESSAGES, classify
 from a2e.server.benchmark_process import RunnerError, run_process
+from a2e.server.extension_jobs import EvaluationTasks, experiment_key
+from a2e.server.extension_plans import EvaluationRequest
 from a2e.server.types import DbSessionFactory
 
 logger = logging.getLogger(__name__)
@@ -66,7 +68,8 @@ async def register_job(
 ) -> tuple[BenchmarkRunJob, bool]:
     # Unset advanced options must not change the fingerprint of pre-preview requests.
     optional = {
-        "project_name", "sample_seed", "task_ids", "exclude_categories", "concurrency",
+        "extensions", "project_name", "sample_seed", "task_ids", "exclude_categories",
+        "concurrency",
         "timeout", "run_deadline", "max_turns", "max_tokens", "llm_timeout",
     }
     omitted = {key for key in optional if getattr(configuration, key, None) in (None, [])}
@@ -155,19 +158,40 @@ async def _update_active(db: DbSessionFactory, job_id: str, **values: Any) -> bo
 class BenchmarkRunTasks:
     def __init__(self, db: DbSessionFactory) -> None:
         self._db = db
+        self.evaluations = EvaluationTasks(db)
         self._slots = asyncio.Semaphore(_MAX_CONCURRENT_JOBS)
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
     def start(self, job_id: str, command: ExperimentCommand) -> None:
-        task = asyncio.create_task(_execute_job(self._db, job_id, command, self._slots))
+        task = asyncio.create_task(self._execute(job_id, command))
         self._tasks[job_id] = task
         task.add_done_callback(lambda _: self._tasks.pop(job_id, None))
+
+    async def _execute(self, job_id: str, command: ExperimentCommand) -> None:
+        await _execute_job(self._db, job_id, command, self._slots)
+        if not (options := command.snapshot.get("extensions")):
+            return
+        job = (await read_jobs(self._db, job_id=job_id))[0]
+        if job.outcome != "complete" or not job.experiment_id:
+            return
+        try:
+            await self.evaluations.submit(
+                experiment_key(job.experiment_id),
+                EvaluationRequest.model_validate(options["selection"]),
+            )
+        except Exception as exc:
+            logger.warning("Auto evaluation for %s failed (%s)", job_id, type(exc).__name__)
+            async with self._db() as session:
+                await session.execute(update(BenchmarkRunJob).where(
+                    BenchmarkRunJob.id == job_id,
+                ).values(message="主实验已完成，自动评测未启动，请在评估分析中补评。"))
 
     async def stop(self) -> None:
         active = tuple(self._tasks.items())
         for _, task in active:
             task.cancel()
         await asyncio.gather(*(task for _, task in active), return_exceptions=True)
+        await self.evaluations.stop()
         for job_id, _ in active:
             await _update_active(
                 self._db, job_id, status="interrupted", outcome="interrupted",

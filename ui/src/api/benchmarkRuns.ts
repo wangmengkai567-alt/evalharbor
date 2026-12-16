@@ -1,3 +1,4 @@
+import type { AutoEvaluation, ExtensionChoice } from "./evaluations";
 import type { ProfileChoice, ProfileSnapshot } from "./modelProfiles";
 import { fetchJSON } from "./client";
 
@@ -84,6 +85,7 @@ export type BudgetKey = "timeout" | "concurrency" | "max_turns" | "max_tokens" |
 export type Budgets = Partial<Record<BudgetKey, number>>;
 
 export interface RunSnapshot extends Budgets {
+  extensions?: AutoEvaluation;
   agent: string;
   agent_adapter_id?: string;
   model?: string;
@@ -114,13 +116,13 @@ export interface RunPreview {
   snapshot: RunSnapshot;
 }
 
-export type BenchmarkRunRequest =
+export type BenchmarkRunRequest = { extensions?: ExtensionChoice } & (
   | (Budgets & {
       dataset: string; agent: string; n: number | "all"; model_profile: ProfileChoice;
       project_name?: string; sample_seed?: string; domain?: string;
       task_ids?: string[]; exclude_categories?: string[];
     })
-  | { dataset: string; agent: string; n: "all"; version_id: string; model_profile?: ProfileChoice; judge_profile?: ProfileChoice };
+  | { dataset: string; agent: string; n: "all"; version_id: string; model_profile?: ProfileChoice; judge_profile?: ProfileChoice });
 
 export interface RunAgentOption {
   id: string;

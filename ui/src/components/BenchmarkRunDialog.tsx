@@ -18,6 +18,8 @@ import type { ProfileChoice } from "../api/modelProfiles";
 import { ProfileSelect, useProfiles } from "./ProfileSelect";
 import type { ExperimentSummary } from "../api/types";
 import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
+import { MetricPicker, MetricScope } from "./MetricPicker";
+import type { ExtensionChoice } from "../api/evaluations";
 import { ApiError } from "../api/client";
 import { ExperimentSettings, RunParameters, readSettings } from "./ExperimentSettings";
 import { BenchmarkAvailability } from "./BenchmarkAvailability";
@@ -45,6 +47,7 @@ export function BenchmarkRunDialog({
 }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [confirmation, setConfirmation] = useState<{ request: BenchmarkRunRequest; preview: RunPreview }>();
+  const [extensions, setExtensions] = useState<ExtensionChoice>();
   const [uncertain, setUncertain] = useState(false);
   const submittingRef = useRef(false);
   const [agentId, setAgentId] = useState(run?.agent ?? "");
@@ -126,6 +129,13 @@ export function BenchmarkRunDialog({
       } else if (!generated && target) {
         request = { dataset, agent: selectedAgent.id, model_profile: target, ...readSettings(form) };
       } else return;
+      if (extensions) {
+        if (!extensions.metrics.length) {
+          setSubmitError("请至少选择一个扩展指标。");
+          return;
+        }
+        request.extensions = extensions;
+      }
       const preview = await previewBenchmarkRun(request);
       setConfirmation({ request, preview });
       dialogRef.current?.scrollTo(0, 0);
@@ -194,6 +204,10 @@ export function BenchmarkRunDialog({
               )}
             </p>
           )}
+          {recorded?.extensions && resultId && !isBenchmarkRunComplete(run) && !busy && !versionError &&
+            <p>自动评测未启动。请核对已记录的运行范围。
+              <button type="button" onClick={() => onViewResult(resultId, 2)}>进入评估分析补评</button>
+            </p>}
           {versionError ? <p role="alert">{versionError}</p> : resultId ? (
             <button type="button" onClick={() => onViewResult(resultId, isBenchmarkRunComplete(run) ? 2 : 1)}>
               {isBenchmarkRunComplete(run) ? "查看评估" : "查看轨迹"}
@@ -216,6 +230,11 @@ export function BenchmarkRunDialog({
       }}>
         {confirmation && <>
           <RunParameters data={confirmation.preview.snapshot} />
+          {confirmation.preview.snapshot.extensions && <>
+            <strong>自动扩展评测</strong>
+            <MetricScope info={confirmation.preview.snapshot.extensions}
+              limit={confirmation.preview.snapshot.extensions.run_limit} />
+          </>}
           <p className="muted">确认后将启动实验并调用模型，可能消耗额度。</p>
         </>}
         <div hidden={Boolean(confirmation || run)}>
@@ -248,6 +267,12 @@ export function BenchmarkRunDialog({
               {requirements && !requirements.needs_judge && <small>全部用例按固定答案评分，无需裁判模型。</small>}
               {generated && requirements && <small>全量运行所选版本的 {requirements.samples} 条用例，预算由执行器管理。</small>}
               {!generated && capability && <ExperimentSettings capability={capability} />}
+              <label className="extension-check">
+                <input type="checkbox" checked={Boolean(extensions)}
+                  onChange={(e) => setExtensions(e.target.checked ? { metrics: [] } : undefined)} />
+                主实验完整结束后自动追加扩展评测
+              </label>
+              {extensions && <MetricPicker choice={extensions} onChange={setExtensions} />}
             </fieldset>
           ) : null}
           {selectedHistory ? (

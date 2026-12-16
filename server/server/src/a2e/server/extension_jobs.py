@@ -1,0 +1,264 @@
+"""Durable, run-scoped extension evaluation with conditional annotation writes."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timezone
+from time import time
+from typing import Any
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from strawberry.relay import GlobalID
+
+from a2e.db.models import Experiment, ExperimentRun, ExperimentRunAnnotation, ExtensionJob
+from a2e.server.api.types.node import from_global_id_with_expected_type
+from a2e.server.extension_plans import EvaluationRequest, Plan, prepare, runtime
+from a2e.server.types import DbSessionFactory
+
+logger = logging.getLogger(__name__)
+LEASE = 90
+
+
+def experiment_key(value: str) -> int:
+    try:
+        return from_global_id_with_expected_type(GlobalID.from_id(value), "Experiment")
+    except ValueError as exc:
+        raise HTTPException(422, "实验编号无效。") from exc
+
+
+def view(job: ExtensionJob) -> dict[str, Any]:
+    return {
+        "id": job.id, "experiment_id": str(GlobalID("Experiment", str(job.experiment_id))),
+        "status": job.status, "message": job.message, "selection": job.selection,
+        "progress": job.progress, "created_at": job.created_at,
+    }
+
+
+async def expire(db: DbSessionFactory, eid: int) -> None:
+    async with db() as session:
+        await session.execute(update(ExtensionJob).where(
+            ExtensionJob.active_experiment == eid, ExtensionJob.lease_expires_at <= time(),
+        ).values(status="error", active_experiment=None, message="任务已中断，请重新补评缺失项。"))
+
+
+async def latest(
+    db: DbSessionFactory, eid: int, job_id: str | None,
+) -> dict[str, Any] | None:
+    query = select(ExtensionJob).where(ExtensionJob.experiment_id == eid)
+    if job_id:
+        query = query.where(ExtensionJob.id == job_id)
+    async with db() as session:
+        job = await session.scalar(query.order_by(ExtensionJob.created_at.desc()).limit(1))
+        if not job:
+            if job_id:
+                raise HTTPException(404, "找不到该实验的评测任务。")
+            return None
+        result = view(job)
+    if job.active_experiment and job.lease_expires_at <= time():
+        await expire(db, eid)
+        return await latest(db, eid, job_id)
+    return result
+
+
+def check_confirmation(plan: Plan, request: EvaluationRequest) -> None:
+    if plan.preview["preview_id"] != request.preview_id:
+        raise HTTPException(409, "评测范围已变化，请重新预览。")
+    if plan.preview["needs_judge"] and not plan.judge:
+        raise HTTPException(422, "请选择可用的裁判模型。")
+    if plan.preview["partial"] and not request.confirm_partial:
+        raise HTTPException(422, "请确认仅评测已记录的运行。")
+    if request.force and not request.confirm_overwrite:
+        raise HTTPException(422, "请确认强制重算范围。")
+
+
+def progress_for(plan: Plan | None) -> dict[str, Any]:
+    return {
+        "preview": plan.preview if plan else None, "written": 0, "failed": 0,
+        "skipped": plan.preview["skipped"] if plan else 0,
+        "errors": [], "unscored": 0, "notes": [],
+    }
+
+
+def _active(job_id: str) -> Any:
+    return update(ExtensionJob).where(
+        ExtensionJob.id == job_id, ExtensionJob.active_experiment.is_not(None),
+        ExtensionJob.lease_expires_at > time(),
+    ).values(lease_expires_at=time() + LEASE)
+
+
+async def _update(db: DbSessionFactory, job_id: str, **values: Any) -> bool:
+    async with db() as session:
+        return bool(await session.scalar(
+            _active(job_id).values(**values).returning(ExtensionJob.id)
+        ))
+
+
+async def _save(
+    db: DbSessionFactory, job: ExtensionJob, plan: Plan, uid: int, name: str,
+    result: dict[str, Any], kind: str, started: datetime, progress: dict[str, Any],
+) -> None:
+    # No exceptions, raw judge responses or API credentials enter the job record.
+    text = str(result.get("explanation") or "")[:2000]
+    label = str(result.get("label") or "")[:200]
+    if plan.judge:
+        text = text.replace(plan.judge.key, "[redacted]")
+        label = label.replace(plan.judge.key, "[redacted]")
+    values = {
+        "annotator_kind": "CODE" if kind == "code" else "LLM",
+        "score": result.get("score"), "label": label or None, "explanation": text,
+        "metadata_": {"extension_job": job.id, "kind": kind,
+                      "judge": plan.preview["judge"] if kind == "judge" else None},
+        "error": None, "trace_id": None,
+        "start_time": started, "end_time": datetime.now(timezone.utc),
+    }
+    async with db() as session:
+        # Claim this write in the same transaction as the annotation.
+        if not await session.scalar(_active(job.id).values(
+            progress={**progress, "written": progress["written"] + 1},
+        ).returning(ExtensionJob.id)):
+            raise asyncio.CancelledError
+        experiment = await session.get(Experiment, job.experiment_id)
+        run = await session.get(ExperimentRun, uid)
+        if (not experiment or not run or run.experiment_id != job.experiment_id
+                or name == experiment.metadata_.get("primary_metric")):
+            raise ValueError("评分目标已变化")
+        old = plan.runs[uid]["existing"].get(name)
+        annotation = ExperimentRunAnnotation
+        if old:
+            changed = await session.scalar(update(annotation).where(
+                annotation.experiment_run_id == uid, annotation.name == name,
+                annotation.id == old[0], annotation.end_time == old[1],
+            ).values(**values).returning(annotation.id))
+            if not changed:
+                raise ValueError("已有结果发生变化")
+        else:
+            session.add(annotation(experiment_run_id=uid, name=name, **values))
+    progress["written"] += 1
+
+
+class EvaluationTasks:
+    def __init__(self, db: DbSessionFactory) -> None:
+        self.db = db
+        self.tasks: set[asyncio.Task[None]] = set()
+        self.slots = asyncio.Semaphore(4)
+
+    async def submit(
+        self, eid: int, choice: EvaluationRequest, plan: Plan | None = None,
+    ) -> dict[str, Any]:
+        await expire(self.db, eid)
+        job = ExtensionJob(
+            id=uuid4().hex, experiment_id=eid, active_experiment=eid,
+            created_at=datetime.now(timezone.utc), status="running", message="正在评测",
+            selection=choice.model_dump(exclude={"preview_id"}),
+            progress=progress_for(plan), lease_expires_at=time() + LEASE,
+        )
+        try:
+            async with self.db() as session:
+                session.add(job)
+                await session.flush()
+                result = view(job)
+        except IntegrityError as exc:
+            raise HTTPException(409, "该实验已有扩展评测在执行，请查看任务进度。") from exc
+        task = asyncio.create_task(self._run(job, choice, plan))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return result
+
+    async def stop(self) -> None:
+        for task in self.tasks:
+            task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+
+    async def _heartbeat(self, job_id: str) -> None:
+        while True:
+            await asyncio.sleep(20)
+            if not await _update(self.db, job_id):
+                return
+
+    async def _run(self, job: ExtensionJob, choice: EvaluationRequest, plan: Plan | None) -> None:
+        beat = asyncio.create_task(self._heartbeat(job.id))
+        status, message = "error", "任务中断，请补评缺失项。"
+        try:
+            if plan is None:
+                plan = await prepare(self.db, job.experiment_id, choice)
+                if plan.preview["partial"]:
+                    raise HTTPException(409, "主实验部分完成，请确认可用范围后手动补评。")
+                if plan.preview["needs_judge"] and not plan.judge:
+                    raise HTTPException(422, "缺少裁判配置，请重新选择。")
+            progress = progress_for(plan)
+            await _update(self.db, job.id, progress=progress)
+            await self._execute(job, plan, progress)
+            if progress["failed"]:
+                message = "部分指标失败，原有结果已保留。"
+            else:
+                status = "done"
+                message = "评测结束。" if plan.targets else "没有需要计算的指标。"
+        except HTTPException as exc:
+            message = str(exc.detail)
+        except Exception as exc:
+            logger.warning("Extension job %s failed (%s)", job.id, type(exc).__name__)
+            message = "无法完成扩展评测，请核对指标依赖和实验记录。"
+        finally:
+            beat.cancel()
+            await asyncio.gather(beat, return_exceptions=True)
+            await _update(self.db, job.id, status=status, message=message, active_experiment=None)
+
+    async def _execute(self, job: ExtensionJob, plan: Plan, progress: dict[str, Any]) -> None:
+        engine = runtime()
+        kinds = {m["name"]: m["kind"] for m in plan.preview["metrics"]}
+        judge = None
+        judge_error = False
+        if plan.preview["needs_judge"]:
+            try:
+                judge = await asyncio.to_thread(engine.make_judge, plan.judge)
+            except Exception:
+                judge_error = True
+
+        async def compute(uid: int, name: str) -> tuple[str, dict[str, Any]]:
+            run = plan.runs[uid]
+            async with self.slots:
+                try:
+                    if kinds[name] == "judge" and judge_error:
+                        return "error", {}
+                    return await asyncio.to_thread(
+                        engine.evaluate, name, run, plan.spans.get(run["trace_id"], []),
+                        plan.benchmark, judge if kinds[name] == "judge" else None,
+                    )
+                except Exception as exc:
+                    logger.warning("Extension %s %s failed (%s)", job.id, name, type(exc).__name__)
+                    return "error", {}
+
+        for offset in range(0, len(plan.targets), 4):
+            batch = plan.targets[offset:offset + 4]
+            started = datetime.now(timezone.utc)
+            results = await asyncio.gather(*(compute(*pair) for pair in batch))
+            for (uid, name), (state, result) in zip(batch, results):
+                run = plan.runs[uid]
+                detail = {
+                    "run": uid, "name": name, "example": run["example"]["id"],
+                    "repetition": run["repetition"],
+                }
+                kind = kinds[name]
+                reason = {"judge": "裁判请求失败或返回无效评分", "jev": "Jev 请求或评分失败",
+                          "code": "指标计算失败"}[kind]
+                if state in engine.VALID:
+                    try:
+                        await _save(self.db, job, plan, uid, name, result, kind, started, progress)
+                        continue
+                    except Exception as exc:
+                        logger.warning("Extension write %s failed (%s)", job.id, type(exc).__name__)
+                        reason = "写入失败或原结果已变化"
+                if state == "unscored":
+                    progress["unscored"] += 1
+                    progress["skipped"] += 1
+                    if len(progress["notes"]) < 50:
+                        progress["notes"].append({**detail, "reason": "证据不足或指标不适用"})
+                else:
+                    progress["failed"] += 1
+                    progress["errors"].append({**detail, "reason": reason})
+            if not await _update(self.db, job.id, progress=progress):
+                return

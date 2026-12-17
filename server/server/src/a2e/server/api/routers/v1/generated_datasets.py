@@ -79,7 +79,10 @@ class ReviewedDraft(DatasetFile):
     async def generator_snapshot(self, request: Request) -> dict[str, Any]:
         if not self.generator_profile:
             return {}
-        generator = await resolve_profile(request.app.state.db, self.generator_profile, "generator")
+        generator = await resolve_profile(
+            request.app.state.db, self.generator_profile, "generator",
+            decrypt=request.app.state.decrypt,
+        )
         if not generator or generator.profile.model != self.generator_model:
             raise HTTPException(422, "生成模型与所选配置不一致。")
         return {"generator_profile": snapshot(generator.profile)}
@@ -230,7 +233,8 @@ async def generate_draft(request: DraftRequest, http_request: Request) -> DraftR
     if "tool_failure" in categories and not request.project.tools:
         raise HTTPException(422, "生成工具故障用例前，请填写工具定义。")
     resolved = await resolve_profile(
-        http_request.app.state.db, request.generator_profile, "generator"
+        http_request.app.state.db, request.generator_profile, "generator",
+        decrypt=http_request.app.state.decrypt,
     )
     if resolved:
         model, key, base_url = resolved.profile.model, resolved.key, resolved.profile.base_url

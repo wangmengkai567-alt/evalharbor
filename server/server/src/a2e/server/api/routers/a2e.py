@@ -51,11 +51,10 @@ from a2e.server.generated_adapters import AdapterEdit, approved_adapters
 from a2e.server.job_replay import RetryRequest, bind_replay, original, scope_for
 from a2e.server.model_profiles import (
     PROFILE_PURPOSES,
+    ProfileCreate,
     ProfileEdit,
-    ProfileInput,
     ProfileStatus,
     check_connection,
-    connections,
     profile_view,
     resolve_connection,
     resolve_profile,
@@ -83,6 +82,18 @@ class _JobRoute(APIRoute):
                         field = loc[2]
                         if field in (*RunRequest.model_fields, *GeneratedRunRequest.model_fields):
                             raise invalid(field, "所选实验不支持此参数或取值超出范围。") from None
+                if "/model-profiles" in request.url.path:
+                    messages = {
+                        "base_url": "请输入有效的 HTTP 或 HTTPS Base URL。",
+                        "api_key": "请输入有效的 API Key。",
+                        "name": "请输入配置名称。",
+                        "model": "请输入模型名。",
+                    }
+                    for issue in exc.errors():
+                        field = issue["loc"][-1]
+                        if field in messages:
+                            raise HTTPException(422, messages[field]) from None
+                    raise HTTPException(422, "模型配置参数无效。") from None
                 # Union validation may echo the entire payload, including api_key.
                 raise HTTPException(422, detail="评测请求参数无效。") from None
 
@@ -109,18 +120,16 @@ async def get_profiles(request: Request) -> dict[str, Any]:
         query = query.where(WebModelProfile.enabled.is_(True))
     async with request.app.state.db() as session:
         profiles = [profile_view(row, admin) for row in await session.scalars(query)]
-    return {
-        "admin": admin, "profiles": profiles,
-        "credentials": [
-            {"id": name, "base_url": conn.endpoint, "configured": bool(conn.key())}
-            for name, conn in connections().items()
-        ] if admin else [],
-    }
+    return {"admin": admin, "profiles": profiles}
 
 
 @a2e_router.post("/model-profiles", dependencies=_admin_write, status_code=201)
-async def create_profile(request: Request, body: ProfileInput) -> dict[str, Any]:
-    row = WebModelProfile(id=uuid4().hex, version=1, **body.validated())
+async def create_profile(request: Request, body: ProfileCreate) -> dict[str, Any]:
+    row = WebModelProfile(
+        id=uuid4().hex, version=1, provider="OpenAI 兼容",
+        encrypted_api_key=request.app.state.encrypt(body.api_key.get_secret_value().encode()),
+        **body.fields_for_save(),
+    )
     async with request.app.state.db() as session:
         session.add(row)
         return profile_view(row, True)
@@ -128,35 +137,48 @@ async def create_profile(request: Request, body: ProfileInput) -> dict[str, Any]
 
 @a2e_router.put("/model-profiles/{profile_id}", dependencies=_admin_write)
 async def edit_profile(request: Request, profile_id: str, body: ProfileEdit) -> dict[str, Any]:
-    return await _update_profile(request, profile_id, body.version, body.validated())
+    changes = body.fields_for_save()
+    if body.api_key is not None:
+        changes["encrypted_api_key"] = request.app.state.encrypt(
+            body.api_key.get_secret_value().encode()
+        )
+    return await _update_profile(
+        request, profile_id, body.version, changes, keep_key=body.api_key is None,
+    )
 
 
 @a2e_router.patch("/model-profiles/{profile_id}", dependencies=_admin_write)
 async def set_profile_status(
     request: Request, profile_id: str, body: ProfileStatus,
 ) -> dict[str, Any]:
-    # Deactivation must still work after the deployment removes a credential alias.
     return await _update_profile(request, profile_id, body.version, {"enabled": body.enabled})
 
 
 async def _update_profile(
-    request: Request, profile_id: str, version: int, changes: dict[str, Any],
+    request: Request, profile_id: str, version: int, changes: dict[str, Any], *,
+    keep_key: bool = False,
 ) -> dict[str, Any]:
+    match = (
+        WebModelProfile.id == profile_id,
+        WebModelProfile.version == version,
+        WebModelProfile.purpose.in_(PROFILE_PURPOSES),
+    )
+    statement = update(WebModelProfile).where(*match)
+    if keep_key:
+        statement = statement.where(
+            WebModelProfile.base_url == changes["base_url"],
+            WebModelProfile.encrypted_api_key.is_not(None),
+        )
     async with request.app.state.db() as session:
         row = await session.scalar(
-            update(WebModelProfile)
-            .where(
-                WebModelProfile.id == profile_id,
-                WebModelProfile.version == version,
-                WebModelProfile.purpose.in_(PROFILE_PURPOSES),
-            )
-            .values(**changes, version=version + 1)
-            .returning(WebModelProfile)
+            statement.values(**changes, version=version + 1).returning(WebModelProfile)
         )
         if row is None:
+            if keep_key and await session.scalar(select(WebModelProfile.id).where(*match)):
+                raise HTTPException(422, "首次配置或修改 Base URL 时，请填写 API Key。")
             raise HTTPException(409, "配置不存在或版本已变更，请刷新后重试。")
         if row.enabled:
-            resolve_connection(row)
+            resolve_connection(row, request.app.state.decrypt)
         return profile_view(row, True)
 
 
@@ -166,7 +188,7 @@ async def check_profile(request: Request, profile_id: str) -> dict[str, str]:
         row = await session.get(WebModelProfile, profile_id)
         if not row or row.purpose not in PROFILE_PURPOSES:
             raise HTTPException(404, "模型配置不存在。")
-        resolved = resolve_connection(row)
+        resolved = resolve_connection(row, request.app.state.decrypt)
     return {"status": await check_connection(resolved)}
 
 
@@ -236,7 +258,9 @@ async def _generated_dataset_command(
     )
     judge = None
     if requirements["needs_judge"]:
-        judge = await resolve_profile(db, selection.judge_profile, "judge")
+        judge = await resolve_profile(
+            db, selection.judge_profile, "judge", decrypt=request.app.state.decrypt,
+        )
         if judge and judge.profile.model == requirements["generator_model"]:
             raise HTTPException(422, "裁判模型不能与生成模型相同。")
     elif selection.judge_profile:
@@ -290,7 +314,7 @@ async def _prepare_run(
     if req.extensions:
         command.snapshot["extensions"] = await automatic_preview(
             request.app.state.db, req.extensions, req.dataset, command.snapshot["selected_n"],
-            command.snapshot.get("primary_metric"),
+            command.snapshot.get("primary_metric"), decrypt=request.app.state.decrypt,
         )
     return command
 
@@ -349,7 +373,11 @@ async def metric_groups() -> dict[str, Any]:
 async def evaluation_preview(
     request: Request, experiment_id: str, body: EvaluationRequest,
 ) -> dict[str, Any]:
-    return (await prepare(request.app.state.db, experiment_key(experiment_id), body)).preview
+    plan = await prepare(
+        request.app.state.db, experiment_key(experiment_id), body,
+        decrypt=request.app.state.decrypt,
+    )
+    return plan.preview
 
 
 @a2e_router.post("/experiments/{experiment_id}/evaluations",
@@ -358,7 +386,7 @@ async def evaluate(
     request: Request, experiment_id: str, body: EvaluationRequest,
 ) -> dict[str, Any]:
     eid = experiment_key(experiment_id)
-    plan = await prepare(request.app.state.db, eid, body)
+    plan = await prepare(request.app.state.db, eid, body, decrypt=request.app.state.decrypt)
     check_confirmation(plan, body)
     return await request.state.benchmark_run_tasks.evaluations.submit(
         eid, body, plan, owner_id=jobs.owner(request),
@@ -461,7 +489,7 @@ async def _retry(
         if not isinstance(parent, BenchmarkRunJob) or not parent.experiment_id:
             raise HTTPException(422, "找不到可补主评分的实验。")
         eid = experiment_key(parent.experiment_id)
-        plan = await primary_plan(db, parent, eid)
+        plan = await primary_plan(db, parent, eid, decrypt=request.app.state.decrypt)
         info.update(grading=plan.preview, calls_agent=False)
     else:
         if not isinstance(source, ExtensionJob) or source.selection.get("primary"):
@@ -472,7 +500,7 @@ async def _retry(
             **source.selection, "retry_of": source.id if exact else None,
             "force": source.selection["force"] if exact else False,
         })
-        plan = await prepare(db, eid, choice)
+        plan = await prepare(db, eid, choice, decrypt=request.app.state.decrypt)
         if not plan.targets:
             raise HTTPException(422, "没有可补评的指标，请在评估分析核查依赖和证据。")
         if plan.preview["needs_judge"] and not plan.judge:

@@ -30,6 +30,7 @@ from a2e.server.benchmark_outcomes import MESSAGES, classify, experiment_outcome
 from a2e.server.benchmark_process import RunnerError, run_process
 from a2e.server.extension_jobs import EvaluationTasks, experiment_key
 from a2e.server.extension_plans import EvaluationRequest
+from a2e.server.model_profiles import Decrypt
 from a2e.server.types import DbSessionFactory
 
 logger = logging.getLogger(__name__)
@@ -162,9 +163,9 @@ async def _update_active(db: DbSessionFactory, job_id: str, **values: Any) -> bo
 
 
 class BenchmarkRunTasks:
-    def __init__(self, db: DbSessionFactory) -> None:
+    def __init__(self, db: DbSessionFactory, decrypt: Decrypt) -> None:
         self._db = db
-        self.evaluations = EvaluationTasks(db)
+        self.evaluations = EvaluationTasks(db, decrypt)
         self._slots = asyncio.Semaphore(_MAX_CONCURRENT_JOBS)
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._wake: dict[str, asyncio.Event] = {}
@@ -216,8 +217,10 @@ class BenchmarkRunTasks:
 
 
 @asynccontextmanager
-async def benchmark_run_tasks(db: DbSessionFactory) -> AsyncIterator[BenchmarkRunTasks]:
-    runs = BenchmarkRunTasks(db)
+async def benchmark_run_tasks(
+    db: DbSessionFactory, decrypt: Decrypt,
+) -> AsyncIterator[BenchmarkRunTasks]:
+    runs = BenchmarkRunTasks(db, decrypt)
     try:
         yield runs
     finally:

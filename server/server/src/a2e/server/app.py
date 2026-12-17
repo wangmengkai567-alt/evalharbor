@@ -603,6 +603,7 @@ class CapacityInterceptor(AsyncServerInterceptor):
 def _lifespan(
     *,
     db: DbSessionFactory,
+    decrypt: Callable[[bytes], bytes],
     bulk_inserter: BulkInserter,
     dml_event_handler: DmlEventHandler,
     trace_data_sweeper: Optional[TraceDataSweeper],
@@ -664,7 +665,7 @@ def _lifespan(
             await stack.enter_async_context(generative_model_store)
             await stack.enter_async_context(db_disk_usage_monitor)
             await stack.enter_async_context(experiment_runner)
-            benchmark_tasks = await stack.enter_async_context(benchmark_run_tasks(db))
+            benchmark_tasks = await stack.enter_async_context(benchmark_run_tasks(db, decrypt))
             if scaffolder_config:
                 scaffolder = Scaffolder(
                     config=scaffolder_config,
@@ -1155,6 +1156,7 @@ def create_app(
         version=REST_API_VERSION,
         lifespan=_lifespan(
             db=db,
+            decrypt=encryption_service.decrypt,
             read_only=read_only,
             grpc_port=grpc_port,
             initial_annotation_precursors=startup_annotation_precursors,
@@ -1214,7 +1216,8 @@ def create_app(
         static_dir = UI_DIR / "public"
     if serve_ui and vite is None and not has_built_ui:
         logger.warning(
-            "The EvalHarbor Web console is not mounted because built frontend assets are missing at %s. "
+            "The EvalHarbor Web console is not mounted because "
+            "built frontend assets are missing at %s. "
             "The package may be missing bundled UI files.",
             web_manifest_path,
         )

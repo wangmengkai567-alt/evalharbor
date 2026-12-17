@@ -15,7 +15,7 @@ const capabilities = {
 
 const initial: ModelProfile = {
   id: "", version: 0, name: "", purpose: "generator", provider: "", model: "",
-  base_url: "", credential_ref: "", enabled: true, configured: false,
+  base_url: "", enabled: true, configured: false,
 };
 
 export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged }: {
@@ -32,6 +32,8 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const admin = data?.admin;
+  const savedAddress = data?.profiles.find((profile) => profile.id === editing?.id)?.base_url;
+  const needsKey = !editing?.configured || editing.base_url?.trim().replace(/\/+$/, "") !== savedAddress;
 
   useEffect(() => {
     if (models || admin === undefined) return;
@@ -57,9 +59,9 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
     }
   }
 
-  function save(profile: ModelProfile, toggle = false) {
+  function save(operation: () => Promise<ModelProfile>) {
     void perform(async () => {
-      const result = await (toggle ? setProfileStatus(profile) : saveProfile(profile));
+      const result = await operation();
       setEditing(undefined);
       reload();
       onProfilesChanged();
@@ -105,23 +107,22 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
       {(busy || notice) && <p role="status">{busy ? "正在处理…" : notice}</p>}
       {!data && !error && <p>正在加载模型配置…</p>}
       {data && models && admin && editing && (
-        <form className="dataset-card dataset-fields" onSubmit={(e) => { e.preventDefault(); save(editing); }}>
+        <form className="dataset-card dataset-fields" onSubmit={(e) => {
+          e.preventDefault();
+          const key = String(new FormData(e.currentTarget).get("api_key") ?? "").trim();
+          save(() => saveProfile(editing, key));
+        }}>
           <h2>{editing.id ? "编辑配置 · v" + editing.version : "新建配置"}</h2>
           <fieldset className="dataset-columns" disabled={busy}>
             <label>配置名称<input required maxLength={120} value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></label>
             <label>用途<select value={editing.purpose} onChange={(e) => setEditing({ ...editing, purpose: e.target.value as Purpose })}>
               {Object.entries(purposes).map(([key, name]) => <option value={key} key={key}>{name}</option>)}
             </select></label>
-            <label>供应商<input required maxLength={120} value={editing.provider} onChange={(e) => setEditing({ ...editing, provider: e.target.value })} /></label>
+            <label>Base URL<input type="url" required maxLength={1024} value={editing.base_url ?? ""}
+              placeholder="https://api.example.com/v1" onChange={(e) => setEditing({ ...editing, base_url: e.target.value })} /></label>
+            <label>API Key<input type="password" name="api_key" autoComplete="new-password"
+              required={needsKey} maxLength={4096} placeholder={needsKey ? "输入服务商提供的 API Key" : "留空保留已保存的 API Key"} /></label>
             <label>模型名<input required maxLength={120} value={editing.model} onChange={(e) => setEditing({ ...editing, model: e.target.value })} /></label>
-            <label>凭据引用<select required value={editing.credential_ref} onChange={(e) => {
-              const ref = data.credentials.find((c) => c.id === e.target.value);
-              setEditing({ ...editing, credential_ref: ref?.id, base_url: ref?.base_url });
-            }}>
-              <option value="">请选择服务端预置的凭据</option>
-              {data.credentials.map((c) => <option key={c.id} value={c.id} disabled={!c.base_url}>{c.id} · {!c.base_url ? "地址无效" : c.configured ? "已配置" : "未配置"}</option>)}
-            </select></label>
-            <label>服务地址<input readOnly value={editing.base_url ?? ""} placeholder="由所选凭据绑定" /></label>
           </fieldset>
           <p>{capabilities[editing.purpose]} 仅支持 OpenAI 兼容服务。</p>
           <div className="settings-bar">
@@ -139,11 +140,11 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
           {!profiles.length && <p>{admin ? "尚未添加配置。" : "暂无已启用的配置，请联系管理员。"}</p>}
           {profiles.map((p) => <div key={p.id} className="settings-row">
             <div><strong>{p.name} · v{p.version}</strong><p>{p.provider} / {p.model}</p></div>
-            <span className={p.enabled && p.configured ? "settings-ready" : ""}>{!p.enabled ? "已停用" : p.configured ? "已启用" : "凭据未配置"}</span>
+            <span className={p.enabled && p.configured ? "settings-ready" : ""}>{!p.enabled ? "已停用" : p.configured ? "已启用" : "待填写 API Key"}</span>
             {admin && <div className="settings-bar">
               <button disabled={busy || !p.configured} className="console-secondary" onClick={() => check(p)}>检查连接</button>
               <button disabled={busy} className="console-secondary" onClick={() => { setEditing(p); setNotice(""); setFailure(""); }}>编辑</button>
-              <button disabled={busy} className="console-link" onClick={() => save(p, true)}>{p.enabled ? "停用" : "启用"}</button>
+              <button disabled={busy || (!p.enabled && !p.configured)} className="console-link" onClick={() => save(() => setProfileStatus(p))}>{p.enabled ? "停用" : "启用"}</button>
             </div>}
           </div>)}
         </section>;

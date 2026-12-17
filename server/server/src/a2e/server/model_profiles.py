@@ -1,15 +1,15 @@
-"""Resolve approved model connections without storing or serializing credentials."""
+"""Validate and resolve saved OpenAI-compatible model profiles."""
 
 import asyncio
 import json
-import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, get_args
 from urllib.parse import urlsplit
 
 import httpx
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import select
 
 from a2e.db.models import WebModelProfile
@@ -18,68 +18,56 @@ from a2e.server.types import DbSessionFactory
 Purpose = Literal["generator", "judge"]
 PROFILE_PURPOSES = get_args(Purpose)
 Name = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[^\x00-\x1f]+$")]
-Variable = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+Decrypt = Callable[[bytes], bytes]
 
 
-class Connection(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    api_key_env: Variable
-    base_url_env: Variable
-
-    @property
-    def endpoint(self) -> str:
-        value = os.getenv(self.base_url_env, "").strip().rstrip("/")
-        try:
-            url = urlsplit(value)
-            if (
-                url.scheme in {"https", "http"} and url.hostname and url.username is None
-                and not url.query and not url.fragment and "\\" not in value
-                and not any(char.isspace() for char in value)
-                and (url.port is None or url.port > 0)
-            ):
-                return value
-        except ValueError:
-            pass
-        return ""
-
-    def key(self) -> str:
-        return os.getenv(self.api_key_env, "").strip()
+def _validate_api_key(secret: SecretStr) -> SecretStr:
+    value = secret.get_secret_value().strip()
+    if not value or any(not "!" <= char <= "~" for char in value):
+        raise ValueError("请输入有效的 API Key。")
+    return SecretStr(value)
 
 
-_connections = TypeAdapter(dict[Name, Connection])
-
-
-def connections() -> dict[str, Connection]:
-    raw = os.getenv("A2E_MODEL_CREDENTIALS", "").strip()
-    if not raw:
-        return {"default": Connection(api_key_env="OPENAI_API_KEY", base_url_env="OPENAI_API_BASE")}
-    try:
-        return _connections.validate_json(raw)
-    except ValidationError:
-        raise HTTPException(503, "服务端 A2E_MODEL_CREDENTIALS 配置无效。") from None
+ApiKey = Annotated[SecretStr, Field(max_length=4096), AfterValidator(_validate_api_key)]
 
 
 class ProfileInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
     name: Name
     purpose: Purpose
-    provider: Name
     model: Name
-    base_url: str = Field(max_length=1024)
-    credential_ref: Name
+    base_url: str = Field(min_length=1, max_length=1024)
     enabled: bool = True
 
-    def validated(self) -> dict[str, Any]:
-        connection = connections().get(self.credential_ref)
-        if not connection or not connection.endpoint or self.base_url != connection.endpoint:
-            raise HTTPException(422, "服务地址与预置凭据不匹配，请刷新后重新选择。")
-        if self.enabled and not connection.key():
-            raise HTTPException(422, "凭据尚未配置，暂时无法启用。")
-        return self.model_dump(exclude={"version"})
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, value: str) -> str:
+        try:
+            url = urlsplit(value)
+            if (
+                url.scheme in {"https", "http"}
+                and url.hostname
+                and url.username is None
+                and (url.port is None or url.port > 0)
+                and not any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value)
+                and not any(char in value for char in "?#\\")
+            ):
+                return value.rstrip("/")
+        except ValueError:
+            pass
+        raise ValueError("请输入有效的 HTTP 或 HTTPS Base URL。")
+
+    def fields_for_save(self) -> dict[str, Any]:
+        return self.model_dump(exclude={"api_key", "version"})
+
+
+class ProfileCreate(ProfileInput):
+    api_key: ApiKey
 
 
 class ProfileEdit(ProfileInput):
     version: int = Field(gt=0)
+    api_key: ApiKey | None = None
 
 
 class ProfileStatus(BaseModel):
@@ -102,12 +90,11 @@ def snapshot(row: WebModelProfile) -> dict[str, Any]:
 
 
 def profile_view(row: WebModelProfile, admin: bool) -> dict[str, Any]:
-    connection = connections().get(row.credential_ref)
     return {
         **snapshot(row),
         "enabled": row.enabled,
-        "configured": bool(connection and connection.endpoint == row.base_url and connection.key()),
-        **({"base_url": row.base_url, "credential_ref": row.credential_ref} if admin else {}),
+        "configured": row.encrypted_api_key is not None,
+        **({"base_url": row.base_url} if admin else {}),
     }
 
 
@@ -125,7 +112,7 @@ class ResolvedProfile:
 
 
 async def resolve_profile(
-    db: DbSessionFactory, choice: ProfileChoice | None, purpose: Purpose,
+    db: DbSessionFactory, choice: ProfileChoice | None, purpose: Purpose, *, decrypt: Decrypt,
 ) -> ResolvedProfile | None:
     async with db() as session:
         if choice is None:
@@ -138,13 +125,16 @@ async def resolve_profile(
         row = await session.get(WebModelProfile, choice.id)
         if not row or not row.enabled or row.purpose != purpose or row.version != choice.version:
             raise HTTPException(409, "模型配置已停用、变更或用途不符，请重新选择。")
-        return resolve_connection(row)
+        return resolve_connection(row, decrypt)
 
 
-def resolve_connection(row: WebModelProfile) -> ResolvedProfile:
-    connection = connections().get(row.credential_ref)
-    if not connection or connection.endpoint != row.base_url or not (key := connection.key()):
-        raise HTTPException(422, "服务地址已变更或凭据尚未配置，请联系管理员。")
+def resolve_connection(row: WebModelProfile, decrypt: Decrypt) -> ResolvedProfile:
+    if row.encrypted_api_key is None:
+        raise HTTPException(422, "请为此模型配置填写 API Key。")
+    try:
+        key = decrypt(row.encrypted_api_key).decode("utf-8")
+    except ValueError:
+        raise HTTPException(422, "无法读取已保存的 API Key，请重新填写。") from None
     return ResolvedProfile(row, key)
 
 

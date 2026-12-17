@@ -657,7 +657,7 @@ class WebModelProfile(Base):
     provider: Mapped[str] = mapped_column(String)
     model: Mapped[str] = mapped_column(String)
     base_url: Mapped[str] = mapped_column(String)
-    credential_ref: Mapped[str] = mapped_column(String)
+    encrypted_api_key: Mapped[Optional[bytes]] = mapped_column(LargeBinary)
     enabled: Mapped[bool] = mapped_column(Boolean)
 
 

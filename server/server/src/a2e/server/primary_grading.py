@@ -13,7 +13,7 @@ from a2e.server.benchmark_capabilities import VERIFIED
 from a2e.server.benchmark_outcomes import _valid
 from a2e.server.benchmark_process import _stop_process, _task_command, _task_env
 from a2e.server.extension_plans import EvaluationRequest, Plan, _load
-from a2e.server.model_profiles import ProfileChoice, resolve_profile, snapshot
+from a2e.server.model_profiles import Decrypt, ProfileChoice, resolve_profile, snapshot
 from a2e.server.types import DbSessionFactory
 
 
@@ -29,7 +29,9 @@ def _saved_report(run: dict[str, Any], version: str) -> dict[str, Any] | None:
     return None
 
 
-async def primary_plan(db: DbSessionFactory, job: BenchmarkRunJob, eid: int) -> Plan:
+async def primary_plan(
+    db: DbSessionFactory, job: BenchmarkRunJob, eid: int, *, decrypt: Decrypt,
+) -> Plan:
     data = await _load(db, eid, EvaluationRequest())
     stats, runs = data["stats"], data["runs"]
     config = job.snapshot or {}
@@ -68,6 +70,7 @@ async def primary_plan(db: DbSessionFactory, job: BenchmarkRunJob, eid: int) -> 
             db,
             ProfileChoice(id=saved["id"], version=saved["version"]),
             "judge",
+            decrypt=decrypt,
         )
     preview = dict(
         planned=len(targets),

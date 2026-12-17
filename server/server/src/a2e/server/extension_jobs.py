@@ -17,6 +17,7 @@ from strawberry.relay import GlobalID
 from a2e.db.models import Experiment, ExperimentRun, ExperimentRunAnnotation, ExtensionJob
 from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.extension_plans import EvaluationRequest, Plan, prepare, runtime
+from a2e.server.model_profiles import Decrypt
 from a2e.server.types import DbSessionFactory
 
 logger = logging.getLogger(__name__)
@@ -143,8 +144,9 @@ async def _save(
 
 
 class EvaluationTasks:
-    def __init__(self, db: DbSessionFactory) -> None:
+    def __init__(self, db: DbSessionFactory, decrypt: Decrypt) -> None:
         self.db = db
+        self.decrypt = decrypt
         self.tasks: set[asyncio.Task[None]] = set()
         self.slots = asyncio.Semaphore(4)
 
@@ -196,7 +198,7 @@ class EvaluationTasks:
         status, message = "error", "任务中断，请补评缺失项。"
         try:
             if plan is None:
-                plan = await prepare(self.db, job.experiment_id, choice)
+                plan = await prepare(self.db, job.experiment_id, choice, decrypt=self.decrypt)
                 if plan.preview["partial"]:
                     raise HTTPException(409, "主实验部分完成，请确认可用范围后手动补评。")
                 if plan.preview["needs_judge"] and not plan.judge:

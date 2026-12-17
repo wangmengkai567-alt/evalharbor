@@ -14,7 +14,6 @@ export interface ProfileSnapshot extends ProfileChoice {
   model: string;
 }
 export interface ModelProfile extends ProfileSnapshot {
-  credential_ref?: string;
   base_url?: string;
   enabled: boolean;
   configured: boolean;
@@ -22,7 +21,6 @@ export interface ModelProfile extends ProfileSnapshot {
 export interface ProfileList {
   admin: boolean;
   profiles: ModelProfile[];
-  credentials: { id: string; base_url: string; configured: boolean }[];
 }
 
 const path = "/v1/a2e/model-profiles";
@@ -37,10 +35,11 @@ function write<T>(url: string, method: string, body: unknown) {
   });
 }
 
-export function saveProfile(profile: Omit<ModelProfile, "configured">) {
-  const { id, name, purpose, provider, model, base_url, credential_ref, enabled, version } = profile;
+export function saveProfile(profile: ModelProfile, apiKey: string) {
+  const { id, name, purpose, model, base_url, enabled, version } = profile;
   return write<ModelProfile>(id ? path + "/" + id : path, id ? "PUT" : "POST", {
-    name, purpose, provider, model, base_url, credential_ref, enabled, version: id ? version : undefined,
+    name, purpose, model, base_url, enabled, api_key: apiKey || undefined,
+    version: id ? version : undefined,
   });
 }
 
@@ -50,7 +49,7 @@ export function setProfileStatus({ id, enabled, version }: ModelProfile) {
 
 export const checkLabels = {
   ok: "连接正常，用途所需能力已通过检查。",
-  authentication_failed: "认证失败，请检查凭据与服务权限。",
+  authentication_failed: "认证失败，请检查 API Key 与服务权限。",
   unreachable: "服务地址不可达，请检查地址和网络。",
   timeout: "连接超时，请稍后重试。",
   rate_limited: "服务限流，请检查额度或稍后重试。",

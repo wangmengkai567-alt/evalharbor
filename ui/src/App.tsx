@@ -42,12 +42,20 @@ export default function App() {
   const experiments = useMemo(() => {
     const jobs = new Map(runState.runs.filter((run) => run.version_id && run.experiment_id)
       .map((run) => [run.experiment_id, run]));
-    return (data?.experiments ?? []).map((exp) => {
-      const job = jobs.get(exp.id);
-      const requested = exp.metadata?.requested_dataset_version_id;
+    return (data?.experiments ?? []).map((entry) => {
+      const job = jobs.get(entry.id);
+      const requested = entry.metadata?.requested_dataset_version_id;
+      const submittedVersionId = job?.version_id ?? (typeof requested === "string" ? requested : undefined);
+      const exp = { ...entry, submittedVersionId };
       const actual = exp.dataset_version_id;
       if (job && job.dataset !== exp.dataset_id) {
         return { ...exp, versionError: "实验与提交的测试集不一致。" };
+      }
+      if (requested != null && (typeof requested !== "string" || !requested)) {
+        return { ...exp, versionError: "提交版本标识无效。" };
+      }
+      if (job?.snapshot?.actual_version_id && job.snapshot.actual_version_id !== actual) {
+        return { ...exp, versionError: "任务记录与实验实际版本不一致。" };
       }
       const mismatch = [job?.version_id, requested].find(
         (id): id is string => typeof id === "string" && id !== actual,

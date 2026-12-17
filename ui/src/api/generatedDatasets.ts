@@ -1,5 +1,5 @@
 import type { ProfileChoice } from "./modelProfiles";
-import { fetchJSON } from "./client";
+import { apiBase, fetchJSON } from "./client";
 
 export const CASE_CATEGORIES = {
   normal: "常规任务",
@@ -17,6 +17,7 @@ export interface AgentProject {
 }
 
 export interface GeneratedCase {
+  task_id: string;
   title: string;
   category: CaseCategory;
   instruction: string;
@@ -32,7 +33,7 @@ export interface GeneratedCase {
 
 export interface DatasetDraft {
   cases: GeneratedCase[];
-  generator_model: string;
+  generator_model: string | null;
   generator_profile?: ProfileChoice;
 }
 
@@ -41,7 +42,9 @@ interface DatasetVersion {
   version_id: string;
 }
 
-export interface PublishedDataset extends DatasetVersion {
+export interface PublishedDataset {
+  dataset_id: string;
+  latest_version_id: string;
   name: string;
   project_name: string;
 }
@@ -90,11 +93,49 @@ export function generateDatasetDraft(project: AgentProject, categories: CaseCate
   });
 }
 
-export async function publishGeneratedDataset(name: string, project: AgentProject, draft: DatasetDraft) {
-  const result = await fetchJSON<{ data: DatasetVersion }>(PATH, {
+export interface DatasetFile extends DatasetDraft {
+  project: AgentProject;
+}
+
+export interface VersionDetail {
+  draft: DatasetFile;
+  added: string[];
+  modified: string[];
+  removed: string[];
+}
+
+function versionPath(datasetId: string, versionId: string) {
+  return `${PATH}/${encodeURIComponent(datasetId)}/versions/${encodeURIComponent(versionId)}`;
+}
+
+export function readDatasetVersion(datasetId: string, versionId: string, signal: AbortSignal) {
+  return fetchJSON<VersionDetail>(versionPath(datasetId, versionId), { signal });
+}
+
+export function exportUrl(datasetId: string, versionId: string, format: "json" | "jsonl") {
+  return `${apiBase()}${versionPath(datasetId, versionId)}/export?format=${format}`;
+}
+
+export async function previewDatasetFile(file: File) {
+  const format = file.name.split(".").pop()?.toLowerCase();
+  if (format !== "json" && format !== "jsonl") throw new Error("请选择 JSON 或 JSONL 文件。");
+  if (file.size > 2_000_000) throw new Error("文件大小不能超过 2 MB。");
+  const content = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+  return fetchJSON<{ errors: string[]; draft: DatasetFile | null }>(`${PATH}/import-preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, project, ...draft }),
+    body: JSON.stringify({ format, content }),
+  });
+}
+
+export async function publishGeneratedDataset(
+  name: string, project: AgentProject, draft: DatasetDraft, target?: PublishedDataset,
+) {
+  const url = target ? `${PATH}/${encodeURIComponent(target.dataset_id)}/versions` : PATH;
+  const result = await fetchJSON<{ data: DatasetVersion }>(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(target ? { latest_version_id: target.latest_version_id, project, ...draft } : { name, project, ...draft }),
   });
   return result.data;
 }

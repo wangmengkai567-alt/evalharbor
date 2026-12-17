@@ -37,6 +37,7 @@ interface Props {
   experiments: ExperimentSummary[];
   run: BenchmarkRun | undefined;
   versionError?: string;
+  initialVersionId?: string;
   onClose: () => void;
   onSubmitted: (run: BenchmarkRun) => void;
   onCreate: () => void;
@@ -44,7 +45,7 @@ interface Props {
 }
 
 export function BenchmarkRunDialog({
-  dataset, name, generated, agents, agentsError, capabilities, refreshCapabilities, experiments, run, versionError, onClose, onSubmitted, onCreate, onViewResult,
+  dataset, name, generated, agents, agentsError, capabilities, refreshCapabilities, experiments, run, versionError, initialVersionId, onClose, onSubmitted, onCreate, onViewResult,
 }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [confirmation, setConfirmation] = useState<{ request: BenchmarkRunRequest; preview: RunPreview }>();
@@ -53,7 +54,7 @@ export function BenchmarkRunDialog({
   const [uncertain, setUncertain] = useState(false);
   const submittingRef = useRef(false);
   const [agentId, setAgentId] = useState(run?.agent ?? "");
-  const [versionId, setVersionId] = useState(run?.version_id ?? "");
+  const [versionId, setVersionId] = useState(run?.version_id ?? initialVersionId ?? "");
   const [versions, setVersions] = useState<SavedDatasetVersion[] | null>(null);
   const [versionsError, setVersionsError] = useState("");
   const [historyId, setHistoryId] = useState("");

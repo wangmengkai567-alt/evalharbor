@@ -2,19 +2,28 @@
 
 import json
 import os
-import unicodedata
-from typing import Annotated, Literal
+from datetime import datetime, timezone
+from typing import Any, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlean.dbapi2 import IntegrityError as SQLiteIntegrityError  # type: ignore[import-untyped]
 from strawberry.relay import GlobalID
 
 from a2e.db import models
-from a2e.db.insertion.dataset import ExampleContent, add_dataset_examples
+from a2e.db.insertion.dataset import (
+    ExampleContent,
+    RevisionKind,
+    add_dataset_examples,
+    bulk_insert_dataset_example_revisions,
+    bulk_insert_dataset_examples,
+    insert_dataset_version,
+)
+from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.authorization import is_not_locked
 from a2e.server.bearer_auth import A2EUser
 from a2e.server.dml_event import DatasetInsertEvent
@@ -25,40 +34,26 @@ from .datasets import (
     DATASET_VERSION_NODE_NAME,
     UploadDatasetData,
     UploadDatasetResponseBody,
+    _get_db_examples,
+)
+from .generated_cases import (
+    MAX_CASES,
+    AgentProject,
+    Category,
+    DatasetFile,
+    GeneratedCase,
+    ImportPreview,
+    ImportRequest,
+    Name,
+    ReviewCase,
+    StrictModel,
+    case_errors,
+    preview_import,
 )
 
 router = APIRouter(
     prefix="/generated-datasets", tags=["datasets"], dependencies=[Depends(is_not_locked)]
 )
-
-MAX_CASES = 20
-Category = Literal["normal", "edge", "tool_failure"]
-Name = Annotated[str, Field(min_length=1, max_length=120)]
-
-
-class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
-
-
-class ToolDefinition(StrictModel):
-    name: Name
-    description: str = Field(min_length=1, max_length=1000)
-
-
-class AgentProject(StrictModel):
-    name: Name
-    description: str = Field(min_length=1, max_length=10000)
-    tools: list[ToolDefinition] = Field(max_length=30)
-    rules: list[Annotated[str, Field(min_length=1, max_length=1000)]] = Field(
-        min_length=1, max_length=30
-    )
-
-    @field_validator("tools")
-    @classmethod
-    def unique_tool_names(cls, tools: list[ToolDefinition]) -> list[ToolDefinition]:
-        if len({tool.name for tool in tools}) != len(tools):
-            raise ValueError("工具名称不能重复")
-        return tools
 
 
 class DraftRequest(StrictModel):
@@ -68,60 +63,90 @@ class DraftRequest(StrictModel):
     count: int = Field(ge=1, le=MAX_CASES)
 
 
-class GeneratedCase(StrictModel):
-    title: Name
-    category: Category
-    instruction: str = Field(min_length=1, max_length=2000)
-    initial_state: dict[str, JsonValue]
-    expected_answer: str = Field(min_length=1, max_length=2000)
-    expected_state: dict[str, JsonValue]
-    answer_mode: Literal["exact", "rubric"]
-    grading_criteria: str = Field(min_length=1, max_length=1800)
-    required_tools: list[Name] = Field(max_length=30)
-    forbidden_tools: list[Name] = Field(max_length=30)
-    rule_ids: list[Annotated[int, Field(ge=1)]] = Field(min_length=1, max_length=30)
-
-    @field_validator("initial_state", "expected_state")
-    @classmethod
-    def validate_initial_state(cls, state: dict[str, JsonValue]) -> dict[str, JsonValue]:
-        if len(json.dumps(state, ensure_ascii=False, allow_nan=False)) > 6000:
-            raise ValueError("状态不能超过 6000 个字符")
-        return state
-
-
 class Cases(StrictModel):
     cases: list[GeneratedCase] = Field(min_length=1, max_length=MAX_CASES)
 
 
-class DraftResponse(Cases):
+class DraftResponse(StrictModel):
+    cases: list[ReviewCase]
     generator_model: Name
     generator_profile: ProfileChoice | None = None
 
 
-class PublishRequest(DraftResponse):
+class ReviewedDraft(DatasetFile):
+    generator_profile: ProfileChoice | None = None
+
+    async def generator_snapshot(self, request: Request) -> dict[str, Any]:
+        if not self.generator_profile:
+            return {}
+        generator = await resolve_profile(request.app.state.db, self.generator_profile, "generator")
+        if not generator or generator.profile.model != self.generator_model:
+            raise HTTPException(422, "生成模型与所选配置不一致。")
+        return {"generator_profile": snapshot(generator.profile)}
+
+
+class PublishRequest(ReviewedDraft):
     name: Name
-    project: AgentProject
+
+    @model_validator(mode="before")
+    @classmethod
+    def assign_generated_ids(cls, data: Any) -> Any:
+        # Original generated drafts had no IDs until the first publication.
+        if isinstance(data, dict) and data.get("generator_model"):
+            cases = data.get("cases")
+            if isinstance(cases, list) and all(
+                isinstance(case, dict) and "task_id" not in case for case in cases
+            ):
+                return {
+                    **data,
+                    "cases": [
+                        {**case, "task_id": f"case-{i:03d}"} for i, case in enumerate(cases, 1)
+                    ],
+                }
+        return data
+
+
+class VersionRequest(ReviewedDraft):
+    latest_version_id: str
+
+
+class VersionDetail(StrictModel):
+    draft: DatasetFile
+    added: list[str]
+    modified: list[str]
+    removed: list[str]
 
 
 class PublishedDataset(UploadDatasetData):
     name: str
     project_name: str
+    latest_version_id: str
 
 
 @router.get("")
 async def list_generated_datasets(request: Request) -> list[PublishedDataset]:
-    published_version = (
-        select(func.min(models.DatasetVersion.id))
-        .where(models.DatasetVersion.dataset_id == models.Dataset.id)
-        .scalar_subquery()
+    versions = (
+        select(
+            models.DatasetVersion.dataset_id,
+            func.min(models.DatasetVersion.id).label("first_id"),
+            func.max(models.DatasetVersion.id).label("latest_id"),
+        )
+        .group_by(models.DatasetVersion.dataset_id)
+        .subquery()
     )
     project_name = models.Dataset.metadata_["agent_project"]["name"].as_string()
     statement = (
-        select(models.Dataset.id, models.Dataset.name, project_name, published_version)
+        select(
+            models.Dataset.id,
+            models.Dataset.name,
+            project_name,
+            versions.c.first_id,
+            versions.c.latest_id,
+        )
+        .join(versions, versions.c.dataset_id == models.Dataset.id)
         .where(
             models.Dataset.metadata_["source"].as_string() == "generated",
             project_name.is_not(None),
-            published_version.is_not(None),
         )
         .order_by(models.Dataset.id.desc())
     )
@@ -131,37 +156,13 @@ async def list_generated_datasets(request: Request) -> list[PublishedDataset]:
                 name=name,
                 project_name=agent_name,
                 dataset_id=str(GlobalID(DATASET_NODE_NAME, str(dataset_id))),
-                version_id=str(GlobalID(DATASET_VERSION_NODE_NAME, str(version_id))),
+                version_id=str(GlobalID(DATASET_VERSION_NODE_NAME, str(first_id))),
+                latest_version_id=str(GlobalID(DATASET_VERSION_NODE_NAME, str(latest_id))),
             )
-            for dataset_id, name, agent_name, version_id in (await session.execute(statement))
+            for dataset_id, name, agent_name, first_id, latest_id in await session.execute(
+                statement
+            )
         ]
-
-
-def _case_errors(project: AgentProject, cases: list[GeneratedCase]) -> list[str]:
-    known_tools = {tool.name for tool in project.tools}
-    seen_instructions: set[tuple[str, str]] = set()
-    errors = []
-    for index, case in enumerate(cases, 1):
-        prefix = f"用例 {index}"
-        instruction = " ".join(unicodedata.normalize("NFKC", case.instruction).casefold().split())
-        state = json.dumps(case.initial_state, sort_keys=True, ensure_ascii=False)
-        identity = (instruction, state)
-        if identity in seen_instructions:
-            errors.append(f"{prefix}的任务输入和初始状态重复")
-        seen_instructions.add(identity)
-        required = set(case.required_tools)
-        forbidden = set(case.forbidden_tools)
-        if required & forbidden:
-            errors.append(f"{prefix}的必调工具与禁调工具重叠")
-        if unknown := (required | forbidden) - known_tools:
-            errors.append(f"{prefix}引用了未定义的工具 {', '.join(sorted(unknown))}")
-        if len(required) != len(case.required_tools) or len(forbidden) != len(case.forbidden_tools):
-            errors.append(f"{prefix}的工具规则存在重复项")
-        if max(case.rule_ids) > len(project.rules) or len(set(case.rule_ids)) != len(case.rule_ids):
-            errors.append(f"{prefix}的规则编号不存在或重复")
-        if case.category == "tool_failure" and not required:
-            errors.append(f"{prefix}需要标记接受故障结果的必调工具")
-    return errors
 
 
 async def _generate_cases(request: DraftRequest, model: str, base_url: str, api_key: str) -> Cases:
@@ -258,18 +259,26 @@ async def generate_draft(request: DraftRequest, http_request: Request) -> DraftR
 
     if len(draft.cases) != request.count or {case.category for case in draft.cases} != categories:
         raise HTTPException(502, "生成结果的数量或场景覆盖与请求不符。")
-    if errors := _case_errors(request.project, draft.cases):
+    cases = [
+        ReviewCase(task_id=f"case-{i:03d}", **case.model_dump())
+        for i, case in enumerate(draft.cases, 1)
+    ]
+    if errors := case_errors(request.project, cases):
         raise HTTPException(502, "。".join(errors))
     return DraftResponse(
-        cases=draft.cases, generator_model=model, generator_profile=request.generator_profile
+        cases=cases, generator_model=model, generator_profile=request.generator_profile
     )
 
 
-@router.post("", status_code=201)
-async def publish_dataset(body: PublishRequest, request: Request) -> UploadDatasetResponseBody:
-    if errors := _case_errors(body.project, body.cases):
+@router.post("/import-preview")
+def import_preview(body: ImportRequest) -> ImportPreview:
+    return preview_import(body)
+
+
+def _examples(body: DatasetFile) -> list[ExampleContent]:
+    if errors := case_errors(body.project, body.cases):
         raise HTTPException(422, "。".join(errors))
-    examples = [
+    return [
         ExampleContent(
             input={"instruction": case.instruction, "initial_state": case.initial_state},
             output={
@@ -282,7 +291,7 @@ async def publish_dataset(body: PublishRequest, request: Request) -> UploadDatas
                 "forbidden_tools": case.forbidden_tools,
             },
             metadata={
-                "task_id": f"case-{index:03d}",
+                "task_id": case.task_id,
                 "title": case.title,
                 "category": case.category,
                 "source_rules": [
@@ -291,39 +300,45 @@ async def publish_dataset(body: PublishRequest, request: Request) -> UploadDatas
                 ],
             },
         )
-        for index, case in enumerate(body.cases, 1)
+        for case in body.cases
     ]
-    user_id = (
+
+
+def _user_id(request: Request) -> int | None:
+    return (
         int(request.user.identity)
         if request.app.state.authentication_enabled and isinstance(request.user, A2EUser)
         else None
     )
-    generator = await resolve_profile(request.app.state.db, body.generator_profile, "generator")
-    if generator and generator.profile.model != body.generator_model:
-        raise HTTPException(422, "生成模型与所选配置不一致。")
+
+
+@router.post("", status_code=201)
+async def publish_dataset(body: PublishRequest, request: Request) -> UploadDatasetResponseBody:
+    examples = _examples(body)
+    provenance = await body.generator_snapshot(request)
     existing_name = select(models.Dataset.id).where(models.Dataset.name == body.name)
     try:
         async with request.app.state.db() as session:
             if await session.scalar(existing_name) is not None:
-                raise HTTPException(409, "数据集名称已存在，请使用新的版本名称。")
+                raise HTTPException(409, "数据集名称已存在，请使用其他名称或选择发布新版本。")
             event = await add_dataset_examples(
                 session,
                 name=body.name,
-                description=f"{body.project.name}的生成测试集",
+                description=f"{body.project.name}的自建测试集",
                 metadata={
                     "source": "generated",
                     "agent_project": body.project.model_dump(mode="json"),
                     "generator_model": body.generator_model,
-                    **({"generator_profile": snapshot(generator.profile)} if generator else {}),
+                    **provenance,
                 },
                 examples=examples,
-                user_id=user_id,
+                user_id=_user_id(request),
             )
     except (IntegrityError, SQLiteIntegrityError) as exc:
         async with request.app.state.db() as session:
             exists = await session.scalar(existing_name)
         if exists is not None:
-            raise HTTPException(409, "数据集名称已存在，请使用新的版本名称。") from exc
+            raise HTTPException(409, "数据集名称已存在，请使用其他名称或选择发布新版本。") from exc
         raise
     if event is None:
         raise RuntimeError("Generated dataset insertion returned no dataset")
@@ -332,5 +347,197 @@ async def publish_dataset(body: PublishRequest, request: Request) -> UploadDatas
         data=UploadDatasetData(
             dataset_id=str(GlobalID(DATASET_NODE_NAME, str(event.dataset_id))),
             version_id=str(GlobalID(DATASET_VERSION_NODE_NAME, str(event.dataset_version_id))),
+        )
+    )
+
+
+def _node_id(value: str, kind: str) -> int:
+    try:
+        return from_global_id_with_expected_type(GlobalID.from_id(value), kind)
+    except ValueError as exc:
+        raise HTTPException(422, "测试集或版本编号无效。") from exc
+
+
+async def _dataset(session: AsyncSession, dataset_id: str, *, lock: bool = False) -> models.Dataset:
+    stmt = select(models.Dataset).where(
+        models.Dataset.id == _node_id(dataset_id, DATASET_NODE_NAME),
+        models.Dataset.metadata_["source"].as_string() == "generated",
+    )
+    dataset = await session.scalar(stmt.with_for_update() if lock else stmt)
+    if dataset is None:
+        raise HTTPException(404, "找不到自建测试集。")
+    return dataset
+
+
+async def _revisions(
+    session: AsyncSession,
+    dataset_id: str,
+    version_id: str,
+) -> dict[str, models.DatasetExampleRevision]:
+    _, rows = await _get_db_examples(session=session, id=dataset_id, version_id=version_id)
+    by_id = {row.metadata_.get("task_id"): row for row in rows}
+    if not rows or len(by_id) != len(rows) or not all(by_id):
+        raise HTTPException(409, "版本为空或用例 ID 缺失、重复，无法安全复用。")
+    return by_id
+
+
+def _restore(row: models.DatasetExampleRevision, project: AgentProject) -> ReviewCase:
+    metadata = row.metadata_
+    rules = metadata["source_rules"]
+    case = ReviewCase(
+        **row.input,
+        **{key: value for key, value in row.output.items() if key != "expected_outputs"},
+        task_id=metadata["task_id"],
+        title=metadata["title"],
+        category=metadata["category"],
+        rule_ids=[rule["id"] for rule in rules],
+    )
+    if any(project.rules[rule["id"] - 1] != rule["text"] for rule in rules):
+        raise ValueError("版本依据不匹配")
+    return case
+
+
+@router.get("/{dataset_id}/versions/{version_id}")
+async def version_detail(request: Request, dataset_id: str, version_id: str) -> VersionDetail:
+    async with request.app.state.db() as session:
+        dataset = await _dataset(session, dataset_id)
+        version = await session.get(
+            models.DatasetVersion, _node_id(version_id, DATASET_VERSION_NODE_NAME)
+        )
+        if not version or version.dataset_id != dataset.id:
+            raise HTTPException(404, "该版本不属于所选测试集。")
+        current = await _revisions(session, dataset_id, version_id)
+        previous = await session.scalar(
+            select(func.max(models.DatasetVersion.id)).where(
+                models.DatasetVersion.dataset_id == dataset.id,
+                models.DatasetVersion.id < version.id,
+            )
+        )
+        before = {}
+        if previous:
+            before = await _revisions(
+                session, dataset_id, str(GlobalID(DATASET_VERSION_NODE_NAME, str(previous)))
+            )
+        try:
+            project = AgentProject.model_validate(
+                version.metadata_.get("agent_project", dataset.metadata_["agent_project"])
+            )
+            draft = DatasetFile(
+                project=project,
+                generator_model=dataset.metadata_.get("generator_model"),
+                cases=[_restore(row, project) for row in current.values()],
+            )
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise HTTPException(409, "版本内容与用例结构或项目规则不一致，无法复用。") from exc
+        return VersionDetail(
+            draft=draft,
+            added=[key for key in current if key not in before],
+            modified=[
+                key for key in current if key in before and current[key].id != before[key].id
+            ],
+            removed=[key for key in before if key not in current],
+        )
+
+
+@router.get("/{dataset_id}/versions/{version_id}/export")
+async def export_version(
+    request: Request, dataset_id: str, version_id: str, format: Literal["json", "jsonl"]
+) -> Response:
+    draft = (await version_detail(request, dataset_id, version_id)).draft
+    if format == "jsonl":
+        lines = [draft.model_dump_json(exclude={"cases"})]
+        lines.extend(case.model_dump_json() for case in draft.cases)
+        content = "\n".join(lines) + "\n"
+    else:
+        content = draft.model_dump_json(indent=2)
+    number = _node_id(version_id, DATASET_VERSION_NODE_NAME)
+    return Response(
+        content,
+        media_type="application/json" if format == "json" else "application/x-ndjson",
+        headers={"Content-Disposition": f'attachment; filename="dataset-v{number}.{format}"'},
+    )
+
+
+@router.post("/{dataset_id}/versions", status_code=201)
+async def publish_version(
+    request: Request,
+    dataset_id: str,
+    body: VersionRequest,
+) -> UploadDatasetResponseBody:
+    examples = {example.metadata["task_id"]: example for example in _examples(body)}
+    provenance = await body.generator_snapshot(request)
+    expected = _node_id(body.latest_version_id, DATASET_VERSION_NODE_NAME)
+    async with request.app.state.db() as session:
+        dataset = await _dataset(session, dataset_id, lock=True)
+        if dataset.metadata_["agent_project"]["name"] != body.project.name:
+            raise HTTPException(422, "项目名称与目标测试集不一致。")
+        if dataset.metadata_.get("generator_model") != body.generator_model:
+            raise HTTPException(422, "生成模型与目标测试集不一致，请发布为新测试集。")
+        project = body.project.model_dump(mode="json")
+        created_at = datetime.now(timezone.utc)
+        version_id = await insert_dataset_version(
+            session,
+            dataset.id,
+            metadata={"agent_project": project, **provenance},
+            created_at=created_at,
+            user_id=_user_id(request),
+        )
+        # Check after acquiring the write lock, including on SQLite. Conflicts roll back.
+        previous = await session.scalar(
+            select(models.DatasetVersion)
+            .where(
+                models.DatasetVersion.dataset_id == dataset.id,
+                models.DatasetVersion.id < version_id,
+            )
+            .order_by(models.DatasetVersion.id.desc())
+            .limit(1)
+        )
+        if not previous or previous.id != expected:
+            raise HTTPException(409, "最新版本已变化或不属于目标测试集，请刷新并核对后重新发布。")
+        before = await _revisions(session, dataset_id, body.latest_version_id)
+        added = [key for key in examples if key not in before]
+        removed = [key for key in before if key not in examples]
+        modified = []
+        for key, example in examples.items():
+            if key not in before:
+                continue
+            row = before[key]
+            # JSON distinguishes boolean values from numbers even when Python considers them equal.
+            if json.dumps([row.input, row.output, row.metadata_], sort_keys=True) != json.dumps(
+                [example.input, example.output, example.metadata], sort_keys=True
+            ):
+                modified.append(key)
+        if not (added or modified or removed) and project == previous.metadata_.get(
+            "agent_project", dataset.metadata_["agent_project"]
+        ):
+            raise HTTPException(422, "草稿与最新版本相同，请修改后再发布。")
+        new_ids = await bulk_insert_dataset_examples(
+            session, dataset.id, [None] * len(added), created_at=created_at
+        )
+        await bulk_insert_dataset_example_revisions(
+            session, version_id, new_ids, [examples[key] for key in added], created_at=created_at
+        )
+        await bulk_insert_dataset_example_revisions(
+            session,
+            version_id,
+            [before[key].dataset_example_id for key in modified],
+            [examples[key] for key in modified],
+            RevisionKind.PATCH,
+            created_at=created_at,
+        )
+        await bulk_insert_dataset_example_revisions(
+            session,
+            version_id,
+            [before[key].dataset_example_id for key in removed],
+            [ExampleContent() for key in removed],
+            RevisionKind.DELETE,
+            created_at=created_at,
+        )
+        saved_id = dataset.id
+    request.state.event_queue.put(DatasetInsertEvent((saved_id,)))
+    return UploadDatasetResponseBody(
+        data=UploadDatasetData(
+            dataset_id=dataset_id,
+            version_id=str(GlobalID(DATASET_VERSION_NODE_NAME, str(version_id))),
         )
     )

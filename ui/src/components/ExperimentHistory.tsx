@@ -44,6 +44,8 @@ export function ExperimentHistory({ runs, experiments, benchmarks, loading, navi
                   <span className="dashboard-icon dashboard-icon--experiments" aria-hidden="true"><ConsoleIcon name="experiments" size={21} /></span>
                   <div className="catalog-item-name" role="cell">
                     <strong>{benchmark ? benchmarkDisplayName(benchmark) : experiment.dataset_name}</strong>
+                    {(experiment.metadata?.dataset_source === "generated" || experiment.submittedVersionId) &&
+                      <small>{experiment.submittedVersionId ? `提交${datasetVersionLabel(experiment.submittedVersionId)}` : "提交版本未知"}</small>}
                     <small>{experiment.dataset_version_id ? `实际运行${datasetVersionLabel(experiment.dataset_version_id)}` : "版本未知"} · {runLabel(experiment)}</small>
                   </div>
                   <span className="catalog-cell" role="cell">{agent ? agentDisplayName(agent.label) : "—"}</span>

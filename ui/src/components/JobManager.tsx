@@ -14,6 +14,7 @@ interface Props {
   datasetName: (id: string) => string;
   onView: (id: string, panel: 1 | 2) => void;
   onRefresh: () => void;
+  versionError: (id: string) => string | undefined;
 }
 
 function title(job: Job) {
@@ -65,7 +66,7 @@ function Confirmation({ preview }: { preview: RetryPreview }) {
   </>;
 }
 
-function JobDetails({ id, datasetName, onView, onRefresh, open, close }: Props & {
+function JobDetails({ id, datasetName, versionError, onView, onRefresh, open, close }: Props & {
   id: string; open: (id: string) => void; close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -116,6 +117,8 @@ function JobDetails({ id, datasetName, onView, onRefresh, open, close }: Props &
   if (!job) return <p role="status">{error || "读取任务详情中…"} <button onClick={close}>关闭</button></p>;
   const s = job.summary;
   const p = job.progress;
+  const mismatch = job.version_id && job.actual_version_id && job.version_id !== job.actual_version_id
+    ? "提交版本与实际运行版本不符。" : job.experiment_id && versionError(job.experiment_id);
   return <dialog className="bench-run-dialog experiment-dialog job-dialog" ref={ref}
     aria-label="任务详情" onCancel={(e) => { if (busy) e.preventDefault(); else close(); }}>
     <h2>{title(job)} · {statusLabels[job.status]}</h2>
@@ -140,11 +143,12 @@ function JobDetails({ id, datasetName, onView, onRefresh, open, close }: Props &
           运行 #{issue.run} · {getMetricLabel(issue.name)} · {issue.reason}
         </small>)}
       </div>}
+      {job.version_id && <p>提交 · {datasetVersionLabel(job.version_id)}</p>}
       {job.actual_version_id && <p>实际运行 · {datasetVersionLabel(job.actual_version_id)}</p>}
       {job.snapshot && <details><summary>运行参数与变更</summary>
         <ChangesList config={job.snapshot} /><RunParameters data={job.snapshot} />
       </details>}
-      {job.experiment_id && <div className="job-buttons">
+      {mismatch ? <p role="alert" className="bench-run-error">{mismatch}</p> : job.experiment_id && <div className="job-buttons">
         <button disabled={busy} onClick={() => onView(job.experiment_id!, 2)}>查看评估与补评</button>
         <button disabled={busy} onClick={() => onView(job.experiment_id!, 1)}>查看轨迹</button>
       </div>}

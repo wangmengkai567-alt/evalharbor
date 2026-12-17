@@ -9,7 +9,7 @@ import { DatasetReview } from "./DatasetReview";
 
 const lines = (text: string) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 
-export function DatasetGenerator({ active, onPublish }: { active: boolean; onPublish: (dataset: PublishedDataset) => void }) {
+export function DatasetGenerator({ active, datasets, onPublish }: { active: boolean; datasets: PublishedDataset[]; onPublish: (dataset: PublishedDataset, count: number) => void }) {
   const profiles = useProfiles(active);
   const [generator, setGenerator] = useState<ProfileChoice>();
   const [name, setName] = useState("");
@@ -21,14 +21,12 @@ export function DatasetGenerator({ active, onPublish }: { active: boolean; onPub
   const [review, setReview] = useState<{ project: AgentProject; draft: DatasetDraft } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
 
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!generator) return;
     setBusy(true);
     setError("");
-    setNotice("");
     try {
       const project: AgentProject = {
         name: name.trim(),
@@ -50,13 +48,9 @@ export function DatasetGenerator({ active, onPublish }: { active: boolean; onPub
   }
 
   if (review) return (
-    <DatasetReview {...review}
+    <DatasetReview {...review} datasets={datasets}
       onBack={() => setReview(null)}
-      onPublish={(dataset, size) => {
-        onPublish(dataset);
-        setNotice(`已保存 ${dataset.name}，共 ${size} 条用例。`);
-        setReview(null);
-      }}
+      onPublish={onPublish}
     />
   );
 
@@ -88,7 +82,6 @@ export function DatasetGenerator({ active, onPublish }: { active: boolean; onPub
         </fieldset>
       </form>
       {error && <p role="alert" className="dataset-error">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
     </>
   );
 }

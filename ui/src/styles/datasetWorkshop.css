@@ -231,3 +231,48 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.dataset-workshop .dataset-open {
+  border: 0;
+  padding: 6px 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+
+.dataset-open:hover strong {
+  color: var(--accent);
+}
+
+.dataset-actions a {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.dataset-version {
+  display: grid;
+  gap: 6px;
+  background: var(--card-2);
+  padding: 16px;
+  border-radius: 8px;
+}
+
+.dataset-card,
+.dataset-case pre {
+  overflow-wrap: anywhere;
+}
+
+.dataset-case pre {
+  white-space: pre-wrap;
+  font-size: var(--fs-sm);
+}
+
+.dataset-fields .dataset-sources {
+  color: inherit;
+}
+
+.dataset-fields :is(select, input) {
+  min-width: 0;
+}

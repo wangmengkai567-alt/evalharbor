@@ -53,7 +53,7 @@ export function Deck({
     || defaultExperimentId(availableExperiments, benchmarks) || availableExperiments[0]?.id || experiments.find((exp) => !exp.versionError)?.id;
   const { capabilities, refreshCapabilities, options, optionsError, adapters, adaptersError, runs, runsError, track } = runState;
   const runnableBenchmarks = useMemo(() => options && new Set(Object.keys(options)), [options]);
-  const [runDialog, setRunDialog] = useState<{ dataset: string; jobId?: string; generatedName?: string } | null>(null);
+  const [runDialog, setRunDialog] = useState<{ dataset: string; jobId?: string; versionId?: string; generatedName?: string } | null>(null);
   const [autoOpenJobId, setAutoOpenJobId] = useState<string | null>(null);
   const [requestedResult, setRequestedResult] = useState<{ id: string; panel: 1 | 2 } | null>(null);
   const runBenchmark = benchmarks.find((benchmark) => benchKey(benchmark) === runDialog?.dataset);
@@ -165,6 +165,7 @@ export function Deck({
           </div>
           <JobManager jobId={requestedId} select={(id) => navigate("experiments", id)}
             datasetName={jobDatasetName} onView={viewResult}
+            versionError={(id) => experiments.find((exp) => exp.id === id)?.versionError}
             onRefresh={onRefreshExperiments} />
           <ExperimentHistory runs={runs} experiments={experiments} benchmarks={benchmarks} loading={loading} navigate={navigate} />
         </div>
@@ -241,7 +242,7 @@ export function Deck({
           runs={runs.filter((run) => Boolean(run.version_id))}
           runsError={runsError}
           agentName={generatedAgentName}
-          onRun={(dataset, name, jobId) => setRunDialog({ dataset, generatedName: name, jobId })}
+          onRun={(dataset, name, jobId, versionId) => setRunDialog({ dataset, generatedName: name, jobId, versionId })}
           onExperimentSelect={(id) => navigate("evaluation", id)}
         />
       </section>
@@ -252,6 +253,7 @@ export function Deck({
           dataset={runDialog.dataset}
           name={runDialog.generatedName ?? benchmarkName(runDialog.dataset)}
           generated={generatedDialog}
+          initialVersionId={runDialog.versionId}
           agents={generatedDialog ? adapters : options && (options[runDialog.dataset] ?? []).map((id) => ({ id, label: `${agentDisplayName(id)}（${id}）` }))}
           capabilities={capabilities}
           refreshCapabilities={refreshCapabilities}

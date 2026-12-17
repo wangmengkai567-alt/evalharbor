@@ -1,4 +1,4 @@
-# Python bytecode and caches
+# Python 字节码和缓存
 __pycache__/
 *.py[cod]
 *$py.class
@@ -8,48 +8,48 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Build outputs
+# 构建产物
 build/
 dist/
 sdist/
 *.egg-info/
 
-# Virtual environments
+# Python 虚拟环境
 .venv/
 venv/
 env/
 
-# Environment and local secrets
+# 本地环境变量和凭据
 .env
 .env.*
 !.env.example
 
-# Jupyter
+# Jupyter 检查点
 .ipynb_checkpoints/
 
-# OS and editor state
+# 操作系统和编辑器的本地状态
 .DS_Store
 .idea/
 .vscode/
 
-# Logs
+# 日志
 *.log
 
-# Node / frontend
+# Node.js 和前端依赖与缓存
 node_modules/
 .pnpm-store/
 *.tsbuildinfo
 
-# uv lockfiles are committed per workspace, e.g. eval/uv.lock, monitor/uv.lock,
-# and task/uv.lock. Do not ignore them here.
+# 各工作区的 uv.lock 纳入版本控制
+# 例如 eval/uv.lock、monitor/uv.lock 和 task/uv.lock
 
-# A2E runtime data (SQLite, traces, etc.)
+# A2E 运行数据（SQLite、轨迹等）
 .a2e-data/
 .a2e-data*
 .a2e-*
 task/runs/*
 !task/runs/.gitkeep
-# Campaign files are local experiment inputs. Keep only the public example.
+# 批量实验配置仅在本地使用，公开示例除外
 task/campaigns/*
 !task/campaigns/example.yaml
 *.db
@@ -57,32 +57,34 @@ task/campaigns/*
 *.db-wal
 /outputs/
 
-# Claude Code / project-unrelated tooling state
+# Claude Code 等工具的本地状态
 .omc/
 .claude/
 
-# Local-only pre-push self-check (xuan-branch specific, not shared)
+# xuan 分支使用的本地推送前自检脚本
 scripts/check_before_push.sh
 
-# Plan / notes scratch
+# 本地计划、笔记和临时文件
 plan/
 notes/
 /tmp/
 
-# Local AI workspace files
+# AI 助手的本地工作区文件
 /.workbuddy-ai/
 /.codex-attachments/
 AGENTS.md
 CLAUDE.md
 
-# Results
+# 实验结果
 results/
 
-# LaTeX report — its own git repo, synced to Overleaf (see docs/report/README.md)
-docs/report/
+# 本地实施方案、阶段验收记录及其他文档中间产物
+/A2E智能体评测平台分阶段实施方案.md
+/智能体评测平台全流程 Web 化分阶段实施方案.md
+/docs/
 
-# Local agent workspace
+# 智能体的本地工作区
 agent/
 
-# Local dependency/package cache
+# 本地依赖包缓存
 .extra-pkgs/

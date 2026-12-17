@@ -1,8 +1,4 @@
 <p align="center">
-  <img src="docs/A2E_logo.jpg" alt="A2E" width="900"/>
-</p>
-
-<p align="center">
   <a href="https://arxiv.org/abs/2608.07346"><img src="https://img.shields.io/badge/Paper-b31b1b?style=for-the-badge&logo=arxiv&logoColor=white" alt="Paper"/></a>
   <a href="https://github.com/datamllab/A2E"><img src="https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub"/></a>
   <a href="https://colab.research.google.com/github/stevewithjobs/AEP/blob/yuchenyue/notebooks/a2e_quickstart.ipynb"><img src="https://img.shields.io/badge/Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white" alt="Colab"/></a>
@@ -83,7 +79,7 @@ Once the server is up, open [http://localhost:6006](http://localhost:6006). Star
 
 ## 2. Build experiments
 
-In the Web console, open **实验管理** to filter execution and grading jobs, inspect progress, or cancel a job. Retry confirmed failed or missing samples in a linked experiment, or rerun the full configuration after reviewing changes. Repair missing primary grades or run extension grading on saved outputs without invoking the agent again. See the [job management verification record](docs/Web阶段5验收.md).
+In the Web console, open **实验管理** to filter execution and grading jobs, inspect progress, or cancel a job. Retry confirmed failed or missing samples in a linked experiment, or rerun the full configuration after reviewing changes. Repair missing primary grades or run extension grading on saved outputs without invoking the agent again.
 
 Start the server and configure `.env` using the [quick start](#1-quick-start), then open a second terminal at the repository root.
 
@@ -282,16 +278,12 @@ A2E/
 └── example/             # Interactive walkthrough
 ```
 
-Those directories are not layers stacked on top of each other — they are four independent processes that meet at the server. The diagram below shows what each one sends across:
+Those directories are not layers stacked on top of each other — they are four independent processes that meet at the server.
 
-<p align="center">
-  <img src="docs/pipeline.png" alt="A2E pipeline" width="720"/>
-</p>
-
-- **`task/` + `monitor/` — ①** `task/` pairs a benchmark with an agent harness and runs the pair in a sandbox. `monitor/` wraps that run, auto-instrumenting every LLM and tool call, and writes the run plus its traces to the server. The harness stays unmodified: nothing in your agent code has to know A<sup>2</sup>E exists.
+- **`task/` + `monitor/`** `task/` pairs a benchmark with an agent harness and runs the pair in a sandbox. `monitor/` wraps that run, auto-instrumenting every LLM and tool call, and writes the run plus its traces to the server. The harness stays unmodified: nothing in your agent code has to know A<sup>2</sup>E exists.
 - **`server/` — the hub** One local store holding three kinds of records: `data` (datasets and samples), `trace` (execution trees), and `eval` (scores). Every other component talks only to this store, never directly to each other, so a run can be scored or re-scored long after it finished.
-- **`eval/` — ② ③** Pulls traces back out and scores them on two axes: *trace eval* judges the process (did the agent call the right tools, in a sensible order?) while *outcome eval* judges the final answer. Scores are written back to the server against the same trace IDs.
-- **`ui/` — ④** Reads it all back and renders datasets, experiments, trace trees, and scores at http://localhost:6006.
+- **`eval/`** Pulls traces back out and scores them on two axes: *trace eval* judges the process (did the agent call the right tools, in a sensible order?) while *outcome eval* judges the final answer. Scores are written back to the server against the same trace IDs.
+- **`ui/`** Reads it all back and renders datasets, experiments, trace trees, and scores at http://localhost:6006.
 
 Because everything routes through the server, each stage is independently runnable — you can capture traces today, add an evaluator next week, and score the old runs without re-running a single agent.
 

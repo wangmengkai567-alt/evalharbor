@@ -1,8 +1,4 @@
 <p align="center">
-  <img src="docs/A2E_logo.jpg" alt="A2E" width="900"/>
-</p>
-
-<p align="center">
   <a href="https://arxiv.org/abs/2608.07346"><img src="https://img.shields.io/badge/Paper-b31b1b?style=for-the-badge&logo=arxiv&logoColor=white" alt="Paper"/></a>
   <a href="https://github.com/datamllab/A2E"><img src="https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub"/></a>
   <a href="https://colab.research.google.com/github/stevewithjobs/AEP/blob/yuchenyue/notebooks/a2e_quickstart.ipynb"><img src="https://img.shields.io/badge/Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white" alt="Colab"/></a>
@@ -87,7 +83,7 @@ bash scripts/start.sh
 
 首次使用前，从仓库根目录执行 `uv sync --project task --frozen --all-packages`，并在「系统设置」启用模型配置。在「评测任务」选择可运行的基准和框架，预览实验参数并确认运行。
 
-在「实验管理」按类型或状态筛选任务，打开详情查看执行进度、主评分覆盖和扩展评测结果。取消时保留已写入的数据。重试失败项只执行能精确定位的失败或缺失样本，重新运行会创建独立实验。仅评分失败时选择「只补主评分」或在「评估分析」补评扩展指标，无需再次运行智能体。详见[任务管理验收记录](docs/Web阶段5验收.md)。
+在「实验管理」按类型或状态筛选任务，打开详情查看执行进度、主评分覆盖和扩展评测结果。取消时保留已写入的数据。重试失败项只执行能精确定位的失败或缺失样本，重新运行会创建独立实验。仅评分失败时选择「只补主评分」或在「评估分析」补评扩展指标，无需再次运行智能体。
 
 按[快速开始](#1-快速开始)启动服务并配置好 `.env`，然后从仓库根目录打开第二个终端。
 
@@ -300,16 +296,12 @@ A2E/
 └── example/             # 交互式走查
 ```
 
-这几个目录不是自上而下的分层，而是四个彼此独立、只在 server 处汇合的环节。下图是它们之间实际传递的东西：
+这几个目录不是自上而下的分层，而是四个彼此独立、只在 server 处汇合的环节。
 
-<p align="center">
-  <img src="docs/pipeline.png" alt="A2E 管线" width="720"/>
-</p>
-
-- **`task/` + `monitor/` — ①** `task/` 把 benchmark 与 agent harness 配对，放进沙盒里跑；`monitor/` 包在这次运行外层，自动打桩采集每一次 LLM / tool 调用，并把 run 与轨迹写入 server。harness 本身不需要改：你的 agent 代码完全不必知道 A<sup>2</sup>E 的存在。
+- **`task/` + `monitor/`** `task/` 把 benchmark 与 agent harness 配对，放进沙盒里跑；`monitor/` 包在这次运行外层，自动打桩采集每一次 LLM / tool 调用，并把 run 与轨迹写入 server。harness 本身不需要改：你的 agent 代码完全不必知道 A<sup>2</sup>E 的存在。
 - **`server/` — 中枢** 一个本地存储，存三类记录：`data`（数据集与样本）、`trace`（执行树）、`eval`（分数）。其余组件只跟它打交道，彼此之间不直接通信 —— 所以一次 run 跑完很久之后，仍然可以重新打分。
-- **`eval/` — ② ③** 把轨迹取回来，从两个维度打分：*trace eval* 看过程（工具选得对不对、调用顺序是否合理），*outcome eval* 看最终答案。分数按相同的 trace ID 写回 server。
-- **`ui/` — ④** 把这些全部读回来，在 http://localhost:6006 展示数据集、实验、轨迹树与分数。
+- **`eval/`** 把轨迹取回来，从两个维度打分：*trace eval* 看过程（工具选得对不对、调用顺序是否合理），*outcome eval* 看最终答案。分数按相同的 trace ID 写回 server。
+- **`ui/`** 把这些全部读回来，在 http://localhost:6006 展示数据集、实验、轨迹树与分数。
 
 正因为一切都经由 server 中转，每个环节都能单独跑：今天先采轨迹，下周再加一个 evaluator，然后直接给旧的 run 打分，一次 agent 都不用重跑。
 

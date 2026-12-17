@@ -26,7 +26,7 @@ export function BenchmarkAvailability({ dataset, capabilities, error, onRefresh 
       </div>
       {row.grader && <div>主评分器　{row.grader.id} · {row.grader.version}{!row.grader.official && "（非官方）"}</div>}
       {row.source && <div>样本来源　{row.source}{row.samples ? ` · ${row.samples} 条` : ""}</div>}
-      {dataset === "traject-bench" && <div>仅运行随包样本，请选择支持函数调用的被测模型。</div>}
+      {dataset === "traject-bench" && <div>仅运行随包样本，内置执行器需支持函数调用。</div>}
       {row.domains.length > 0 && <div>适用领域　{row.domains.join("、")}，组合可运行后可选。</div>}
       {row.task_filters && <div>专用筛选　可运行后可指定任务 ID 或排除类别，两项互斥。</div>}
       {row.missing.length > 0 && <div>缺少模块　{row.missing.join("、")}</div>}

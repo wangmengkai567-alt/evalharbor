@@ -61,14 +61,12 @@ export function BenchmarkRunDialog({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const busy = submitting || Boolean(run && isBenchmarkRunActive(run));
-  const profiles = useProfiles(!run);
   const capability = capabilities?.benchmarks[dataset];
-  const [target, setTarget] = useState<ProfileChoice>();
   const [judge, setJudge] = useState<ProfileChoice>();
   const [requirements, setRequirements] = useState<GeneratedRequirements>();
   const [requirementError, setRequirementError] = useState("");
   const selectedAgent = agentId ? agents?.find(({ id }) => id === agentId) : agents?.[0];
-  const needsTarget = !generated || selectedAgent?.accepts_model;
+  const profiles = useProfiles(!run && requirements?.needs_judge === true);
   const recorded = run?.snapshot;
   const selectedVersion = versions?.find(({ version_id }) => version_id === versionId);
   const history = generated
@@ -76,7 +74,7 @@ export function BenchmarkRunDialog({
     : experiments;
   const selectedHistory = history.find(({ id }) => id === historyId) ?? history[0];
   const showRunForm = !run && (generated || Boolean(agents?.length));
-  const canRun = Boolean(selectedAgent && (!needsTarget || target)
+  const canRun = Boolean(selectedAgent
     && (!generated || (selectedVersion && requirements && (!requirements.needs_judge || judge))));
 
   useEffect(() => {
@@ -127,10 +125,10 @@ export function BenchmarkRunDialog({
       if (generated && selectedVersion) {
         request = {
           dataset, agent: selectedAgent.id, n: "all", version_id: selectedVersion.version_id,
-          model_profile: needsTarget ? target : undefined, judge_profile: requirements?.needs_judge ? judge : undefined,
+          judge_profile: requirements?.needs_judge ? judge : undefined,
         };
-      } else if (!generated && target) {
-        request = { dataset, agent: selectedAgent.id, model_profile: target, ...readSettings(form) };
+      } else if (!generated) {
+        request = { dataset, agent: selectedAgent.id, ...readSettings(form) };
       } else return;
       if (extensions) {
         if (!extensions.metrics.length) {
@@ -169,7 +167,6 @@ export function BenchmarkRunDialog({
         if (!generated) refreshCapabilities();
         setJudge(undefined);
         profiles.reload();
-        setTarget(undefined);
       }
     } finally {
       submittingRef.current = false;
@@ -190,8 +187,7 @@ export function BenchmarkRunDialog({
             {" · "}{run.version_id ? `提交${datasetVersionLabel(run.version_id)}` : run.n === "all" ? "全部样本" : `${run.n} 道题`}
           </span>
           {recorded?.budget_sources ? <details><summary>运行参数</summary><RunParameters data={recorded} /></details> :
-            [recorded?.model_profile, recorded?.judge_profile].map((p) => p &&
-            <span key={p.id}>{p.purpose === "judge" ? "裁判" : "被测"} · {p.name} · v{p.version} · {p.model}</span>)}
+            recorded?.judge_profile && <span>裁判 · {recorded.judge_profile.name} · v{recorded.judge_profile.version} · {recorded.judge_profile.model}</span>}
           <p>{run.status === "done" && !isBenchmarkRunComplete(run) ? "历史任务缺少完整性记录。" : run.message}</p>
           {isBenchmarkRunActive(run) && run.status !== "cancelling" && <button type="button"
             disabled={cancelling} onClick={async () => {
@@ -234,8 +230,6 @@ export function BenchmarkRunDialog({
         onRefresh={() => {
           setSubmitError("");
           refreshCapabilities();
-          profiles.reload();
-          setTarget(undefined);
         }} />}
 
       <form onSubmit={(event) => void start(event)} onInputCapture={(event) => {
@@ -249,7 +243,7 @@ export function BenchmarkRunDialog({
             <MetricScope info={confirmation.preview.snapshot.extensions}
               limit={confirmation.preview.snapshot.extensions.run_limit} />
           </>}
-          <p className="muted">确认后将启动实验并调用模型，可能消耗额度。</p>
+          <p className="muted">确认后将发送测试用例给智能体并评分，可能消耗额度。</p>
         </>}
         <div hidden={Boolean(confirmation || run)}>
           {showRunForm ? (
@@ -273,7 +267,6 @@ export function BenchmarkRunDialog({
                   {agents?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                 </select>
               </label>
-              {needsTarget && <ProfileSelect state={profiles} purpose="target" value={target} onChange={setTarget} />}
               {selectedVersion && !requirements && !requirementError && <small>正在核对评分要求…</small>}
               {requirementError && <span role="alert">{requirementError}</span>}
               {requirements?.needs_judge && <ProfileSelect state={profiles} purpose="judge" value={judge}

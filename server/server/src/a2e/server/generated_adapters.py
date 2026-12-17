@@ -24,7 +24,6 @@ class GeneratedAdapter(BaseModel):
 
     label: str = Field(min_length=1, max_length=120)
     entrypoint: EntryPoint
-    accepts_model: bool = False
 
 
 _adapter_registry = TypeAdapter(dict[AdapterId, GeneratedAdapter])

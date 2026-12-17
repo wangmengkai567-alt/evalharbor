@@ -9,7 +9,7 @@
 | Workflow | In the Web console |
 | --- | --- |
 | Prepare test datasets | Import JSON or JSONL, or generate cases with a configured model. Review cases, publish a version, and reuse that version in future experiments. |
-| Run and manage experiments | Select a benchmark, agent framework, model, sample count, and run budget. Track progress, cancel jobs, or retry failed or missing runs. |
+| Run and manage experiments | Use a registered external agent adapter, or choose a framework and model for a built-in benchmark. Track progress, cancel jobs, or retry failed or missing runs. |
 | Inspect traces and scores | Open a sample and a specific repetition to inspect its model and tool calls. Review primary scores and run supported additional evaluations on saved results. |
 | Compare and share results | Compare configuration differences, matched samples, scoring coverage, and resource usage. Open traces from the comparison and export CSV details or a printable HTML report. |
 
@@ -35,16 +35,20 @@ bash scripts/start.sh
 
 Open [http://localhost:6006](http://localhost:6006). The Web console starts without a `.env` file.
 
-### Configure credentials for evaluations
+### Evaluate an external agent
 
-Before starting the server for a model evaluation, supply `OPENAI_API_BASE` and `OPENAI_API_KEY` in its environment. The Web console uses this connection through the `default` credential reference. If you keep these variables in a local `.env` file, add `--env-file .env` before `a2e serve` in the PowerShell command. The Bash script loads an existing `.env` file automatically.
+EvalHarbor sends test cases to an external agent through its adapter and evaluates the returned results. Fixed-answer datasets can be scored directly. Rubric-based cases can use a judge model.
 
-### Run your first Web evaluation
+1. Install the adapter in the task environment and register its Python `module:factory` in the server's `A2E_GENERATED_DATASET_ADAPTERS` setting. Check that the adapter is available under **系统设置 → 智能体适配器** (Settings → Agent adapters). Remove `accepts_model` from any existing adapter registrations.
+2. Under **测试集管理 → 导入文件** (Datasets → Import file), import and publish your dataset. Open **历史版本** (Version history), choose a version, and select **运行此版本** (Run this version).
+3. Select the agent adapter and preview the run. A judge profile is required if that version contains answers graded against a rubric. Imported fixed-answer datasets can run without a generator or judge profile.
+4. Open the finished experiment under **实验管理** (Experiments) and review scores and any recorded traces. Select multiple experiments to compare results or export a report.
 
-1. Under **系统设置 → 模型配置** (Settings → Model profiles), create and enable a target model profile. Select the `default` credential reference for the configuration above.
-2. Under **评测任务** (Evaluation tasks), choose a benchmark marked as runnable and select **运行测试** (Run test). Choose a supported framework and your model profile. Start with a small sample and review the run parameters before submitting.
-3. Under **实验管理** (Experiments), open the completed experiment. Select a sample and repetition to inspect its score and trace.
-4. Run a second experiment and select both in the experiment history. Open **对比分析** (Comparison) to review the configurations, filter samples, and export a report. Score differences use the matched samples with comparable scoring and valid scores across all selected experiments.
+### Run a built-in benchmark
+
+Configure `A2E_MODEL`, `OPENAI_API_BASE`, and `OPENAI_API_KEY` in the server's environment for the built-in runner. If you keep these variables in a local `.env` file, add `--env-file .env` before `a2e serve` in the PowerShell command. The Bash script loads an existing `.env` file automatically.
+
+Under **评测任务** (Evaluation tasks), choose a runnable benchmark, then select a framework and sample count before submitting.
 
 Which benchmarks can run in the Web console depends on the model, data, and execution environment. Benchmarks requiring a sandbox use the [sandbox runner](task/run_sandbox_experiment.sh). See [benchmark configuration](task/datasets/README.md).
 

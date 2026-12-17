@@ -170,7 +170,6 @@ async def _run(args: argparse.Namespace) -> None:
 
         scope = json.loads(Path(replay_file).read_text(encoding="utf-8"))
         dataset = replay_selection(dataset, scope, snapshot)
-    target = snapshot.get("model_profile")
     judge = None
     if any(example["output"]["answer_mode"] == "rubric" for example in dataset.examples):
         judge = _build_judge(dataset.metadata["generator_model"])
@@ -190,8 +189,6 @@ async def _run(args: argparse.Namespace) -> None:
             return {"status": "timeout", "error": "Agent 执行超时。"}
         except Exception as exc:
             return {"status": "error", "error": f"Agent 执行失败 ({type(exc).__name__})"}
-        if target and trace.raw.get("agent_model") != target["model"]:
-            return {"status": "error", "error": "适配器报告的模型与所选配置不一致。"}
         grade_report = await _grade_report(task, trace, expected, judge)
         return redact_credentials({
             "final_answer": trace.final_answer,
@@ -210,7 +207,6 @@ async def _run(args: argparse.Namespace) -> None:
             ],
             "final_state": trace.raw.get("final_state"),
             "evidence": trace.raw.get("evidence"),
-            "agent_model": trace.raw.get("agent_model"),
             "error": trace.error,
             "grade_report": grade_report,
             **{
@@ -247,7 +243,6 @@ async def _run(args: argparse.Namespace) -> None:
             experiment_name=experiment_name,
             experiment_metadata=redact_credentials({
                 **snapshot,
-                **({"model": target["model"]} if target else {}),
                 "generator_profile": dataset.metadata.get("generator_profile"),
                 "concurrency": RUN_SETTINGS["concurrency"],
                 "project_name": project_name,

@@ -1,7 +1,6 @@
 import { fetchJSON } from "./client";
 
 export const purposes = {
-  target: "被测模型",
   generator: "测试集生成模型",
   judge: "裁判模型",
 };

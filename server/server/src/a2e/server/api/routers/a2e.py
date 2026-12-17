@@ -50,6 +50,7 @@ from a2e.server.extension_plans import EvaluationRequest, automatic_preview, pre
 from a2e.server.generated_adapters import AdapterEdit, approved_adapters
 from a2e.server.job_replay import RetryRequest, bind_replay, original, scope_for
 from a2e.server.model_profiles import (
+    PROFILE_PURPOSES,
     ProfileEdit,
     ProfileInput,
     ProfileStatus,
@@ -99,7 +100,11 @@ _admin_write = [Depends(require_admin), Depends(is_not_locked)]
 @a2e_router.get("/model-profiles")
 async def get_profiles(request: Request) -> dict[str, Any]:
     admin = is_admin(request)
-    query = select(WebModelProfile).order_by(WebModelProfile.name, WebModelProfile.id)
+    query = (
+        select(WebModelProfile)
+        .where(WebModelProfile.purpose.in_(PROFILE_PURPOSES))
+        .order_by(WebModelProfile.name, WebModelProfile.id)
+    )
     if not admin:
         query = query.where(WebModelProfile.enabled.is_(True))
     async with request.app.state.db() as session:
@@ -140,7 +145,11 @@ async def _update_profile(
     async with request.app.state.db() as session:
         row = await session.scalar(
             update(WebModelProfile)
-            .where(WebModelProfile.id == profile_id, WebModelProfile.version == version)
+            .where(
+                WebModelProfile.id == profile_id,
+                WebModelProfile.version == version,
+                WebModelProfile.purpose.in_(PROFILE_PURPOSES),
+            )
             .values(**changes, version=version + 1)
             .returning(WebModelProfile)
         )
@@ -155,7 +164,7 @@ async def _update_profile(
 async def check_profile(request: Request, profile_id: str) -> dict[str, str]:
     async with request.app.state.db() as session:
         row = await session.get(WebModelProfile, profile_id)
-        if not row:
+        if not row or row.purpose not in PROFILE_PURPOSES:
             raise HTTPException(404, "模型配置不存在。")
         resolved = resolve_connection(row)
     return {"status": await check_connection(resolved)}
@@ -167,13 +176,13 @@ def get_registry() -> JSONResponse:
 
 
 @a2e_router.get("/capabilities")
-async def get_capabilities(request: Request) -> dict[str, Any]:
-    return await capabilities(request.app.state.db)
+async def get_capabilities() -> dict[str, Any]:
+    return await capabilities()
 
 
 @a2e_router.get("/run-options")
-async def get_workspace_run_options(request: Request) -> dict[str, list[str]]:
-    return (await capabilities(request.app.state.db))["options"]
+async def get_workspace_run_options() -> dict[str, list[str]]:
+    return (await capabilities())["options"]
 
 
 @a2e_router.get("/generated-run-requirements")
@@ -222,14 +231,9 @@ async def _generated_dataset_command(
     if not entry or not entry[1]:
         raise HTTPException(422, "所选适配器未安装、未获批准或已停用。")
     adapter = entry[0]
-    if not adapter.accepts_model and selection.model_profile:
-        raise HTTPException(422, "此适配器由外部服务决定被测模型。")
     requirements = await generated_run_requirements(
         request, selection.dataset, selection.version_id
     )
-    target = None
-    if adapter.accepts_model:
-        target = await resolve_profile(db, selection.model_profile, "target")
     judge = None
     if requirements["needs_judge"]:
         judge = await resolve_profile(db, selection.judge_profile, "judge")
@@ -237,7 +241,7 @@ async def _generated_dataset_command(
             raise HTTPException(422, "裁判模型不能与生成模型相同。")
     elif selection.judge_profile:
         raise HTTPException(422, "该版本仅含固定答案用例，无需指定裁判模型。")
-    return generated_command(selection, adapter, target, judge, requirements, entry[2])
+    return generated_command(selection, adapter, judge, requirements, entry[2])
 
 
 @a2e_router.get("/generated-adapters")
@@ -247,8 +251,7 @@ async def list_generated_adapters(
     if include_disabled:
         require_admin(request)
     return [
-        {"id": key, "label": adapter.label, "enabled": enabled,
-         "accepts_model": adapter.accepts_model}
+        {"id": key, "label": adapter.label, "enabled": enabled}
         for key, (adapter, enabled, _) in (await approved_adapters(request.app.state.db)).items()
         if enabled or include_disabled
     ]
@@ -280,11 +283,8 @@ async def _prepare_run(
         else:
             if dataset.type_name == DATASET_NODE_NAME:
                 raise HTTPException(422, detail="运行自建测试集必须指定版本。")
-        if req.model_profile and any(v is not None for v in (req.model, req.api_base, req.api_key)):
-            raise HTTPException(422, "选用配置时不能覆盖模型、服务地址或凭据。")
-        row = await validate_combination(request.app.state.db, req)
-        target = await resolve_profile(request.app.state.db, req.model_profile, "target")
-        command = benchmark_command(req, target, row, job_id)
+        row = await validate_combination(req)
+        command = benchmark_command(req, row, job_id)
     else:
         command = await _generated_dataset_command(request, req)
     if req.extensions:

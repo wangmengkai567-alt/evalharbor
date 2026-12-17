@@ -6,13 +6,9 @@ import subprocess
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
 
-from a2e.db.models import WebModelProfile
 from a2e.server.benchmark_commands import MODEL_BUDGETS, RunRequest, invalid
 from a2e.server.benchmark_process import RunnerError, read_registry
-from a2e.server.model_profiles import profile_view
-from a2e.server.types import DbSessionFactory
 
 # Canonical IDs, independent of installation. Missing registrations remain visible.
 CATALOG = (
@@ -36,7 +32,7 @@ GUIDANCE = {
     "dependency_missing": "请管理员检查 task 环境的依赖。独立环境的框架暂不支持网页运行。",
     "data_missing": "请管理员在 task 环境中准备对应数据分片，并检查服务的缓存目录。",
     "unverified": "此组合尚未完成网页运行和主评分验证，暂未开放。",
-    "model_missing": "请在「系统设置 → 模型配置」启用已配置凭据的被测模型。",
+    "model_missing": "请为内置执行器配置 A2E_MODEL、OPENAI_API_BASE 和 OPENAI_API_KEY。",
 }
 
 
@@ -115,22 +111,14 @@ def _benchmark(
     }
 
 
-async def capabilities(
-    db: DbSessionFactory, *, submission: RunRequest | None = None,
-) -> dict[str, Any]:
+async def capabilities(*, submission: RunRequest | None = None) -> dict[str, Any]:
     registry = await asyncio.to_thread(load_registry, submission)
-    async with db() as session:
-        profiles = list(await session.scalars(
-            select(WebModelProfile).where(WebModelProfile.purpose == "target")
-        ))
-        ready = any(p.enabled and profile_view(p, False)["configured"] for p in profiles)
-    if submission and not profiles and not submission.model_profile:
-        # Preserve existing API clients on deployments without managed target profiles.
-        ready = bool(
-            (submission.api_key or os.getenv("OPENAI_API_KEY", "").strip())
-            and (submission.api_base or os.getenv("OPENAI_API_BASE", "").strip())
-            and (submission.model or os.getenv("A2E_MODEL", "").strip())
+    ready = all(
+        (submission and getattr(submission, field)) or os.getenv(variable, "").strip()
+        for field, variable in (
+            ("model", "A2E_MODEL"), ("api_base", "OPENAI_API_BASE"), ("api_key", "OPENAI_API_KEY"),
         )
+    )
     try:
         verified_agents = [agent for group in VERIFIED.values() for agent in group]
         agents = list(dict.fromkeys([*verified_agents, *registry["agents"]]))
@@ -149,8 +137,8 @@ async def capabilities(
     }
 
 
-async def validate_combination(db: DbSessionFactory, request: RunRequest) -> dict[str, Any]:
-    catalog = await capabilities(db, submission=request)
+async def validate_combination(request: RunRequest) -> dict[str, Any]:
+    catalog = await capabilities(submission=request)
     row = catalog["benchmarks"].get(request.dataset)
     pair = row and row["combinations"].get(request.agent)
     if not pair:

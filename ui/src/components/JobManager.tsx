@@ -47,7 +47,7 @@ function Confirmation({ preview }: { preview: RetryPreview }) {
   return <>
     <h3>确认范围 · {actions[preview.mode]}</h3>
     {snapshot && <>
-      <p>将创建新实验并调用被测智能体，共 {snapshot.selected_n} 个样本。被测模型和裁判可能产生费用，原实验保留。</p>
+      <p>将创建新实验并调用被测智能体，共 {snapshot.selected_n} 个样本。智能体调用和评分可能产生费用，原实验保留。</p>
       <ChangesList config={snapshot} />
       <RunParameters data={snapshot} />
       {snapshot.extensions && <MetricScope info={snapshot.extensions} limit={snapshot.extensions.run_limit} />}

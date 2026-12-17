@@ -12,7 +12,6 @@ const TESTED_AGENT_MODEL_KEYS = [
   "answer_model",
   "completion_model",
   "chat_model",
-  "model_profile",
   "model",
   "model_name",
 ] as const;
@@ -58,6 +57,7 @@ export function dbTestedAgentModelNamesForSelection(
   exp: ExperimentSummary | null,
   records: ExperimentRecord[],
 ): string[] {
+  if (exp?.metadata?.dataset_source === "generated") return [];
   const models = new Set<string>();
   function collect(fields?: Record<string, unknown>) {
     if (!fields) return;

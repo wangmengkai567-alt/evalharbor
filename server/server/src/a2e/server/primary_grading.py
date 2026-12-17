@@ -95,7 +95,7 @@ async def grade(plan: Plan, run: dict[str, Any]) -> dict[str, Any]:
     command, root = _task_command("grade_saved_run.py", ())
     env = _task_env()
     if plan.judge:
-        env.update(plan.judge.environment())
+        env.update(plan.judge.judge_environment())
     data = dict(
         output=run["output"],
         example=run["example"],

@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 from dataclasses import dataclass, field
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 from urllib.parse import urlsplit
 
 import httpx
@@ -15,7 +15,8 @@ from sqlalchemy import select
 from a2e.db.models import WebModelProfile
 from a2e.server.types import DbSessionFactory
 
-Purpose = Literal["target", "generator", "judge"]
+Purpose = Literal["generator", "judge"]
+PROFILE_PURPOSES = get_args(Purpose)
 Name = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[^\x00-\x1f]+$")]
 Variable = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 
@@ -115,14 +116,12 @@ class ResolvedProfile:
     profile: WebModelProfile
     key: str = field(repr=False)
 
-    def environment(self) -> dict[str, str]:
-        row = self.profile
-        if row.purpose == "judge":
-            return {
-                "A2E_DATASET_JUDGE_MODEL": row.model,
-                "A2E_JUDGE_API_BASE": row.base_url, "A2E_JUDGE_API_KEY": self.key,
-            }
-        return {"A2E_MODEL": row.model, "OPENAI_API_BASE": row.base_url, "OPENAI_API_KEY": self.key}
+    def judge_environment(self) -> dict[str, str]:
+        return {
+            "A2E_DATASET_JUDGE_MODEL": self.profile.model,
+            "A2E_JUDGE_API_BASE": self.profile.base_url,
+            "A2E_JUDGE_API_KEY": self.key,
+        }
 
 
 async def resolve_profile(
@@ -151,11 +150,10 @@ def resolve_connection(row: WebModelProfile) -> ResolvedProfile:
 
 def _probe_body(row: WebModelProfile) -> dict[str, Any]:
     body: dict[str, Any] = {"model": row.model, "max_tokens": 64}
-    prompt = "Reply with OK."
     if row.purpose == "generator":
         prompt = 'Reply with the JSON object {"ok": true}.'
         body["response_format"] = {"type": "json_object"}
-    if row.purpose == "judge":
+    else:
         prompt = "Call the pass_check function."
         function = {"name": "pass_check", "parameters": {"type": "object", "properties": {}}}
         body["tools"] = [{"type": "function", "function": function}]
@@ -190,10 +188,8 @@ async def check_connection(resolved: ResolvedProfile) -> str:
             valid = function["name"] == "pass_check" and isinstance(
                 json.loads(function["arguments"]), dict
             )
-        elif row.purpose == "generator":
-            valid = isinstance(json.loads(message["content"]), dict)
         else:
-            valid = isinstance(message["content"], str) and bool(message["content"].strip())
+            valid = isinstance(json.loads(message["content"]), dict)
         return "ok" if valid else "capability_mismatch"
     except (httpx.TimeoutException, TimeoutError):
         return "timeout"

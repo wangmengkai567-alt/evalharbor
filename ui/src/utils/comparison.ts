@@ -44,7 +44,7 @@ interface SampleResult {
   issues: string[];
 }
 
-function prepare(exp: ExperimentSummary, data: ComparisonData) {
+function prepare(exp: ExperimentSummary, data: ComparisonData, showModel: boolean) {
   const s = exp.result_summary;
   const meta = exp.metadata ?? {};
   const models = dbTestedAgentModelNamesForSelection(exp, data.records);
@@ -94,8 +94,7 @@ function prepare(exp: ExperimentSummary, data: ComparisonData) {
     "运行版本": exp.dataset_version_id ? datasetVersionLabel(exp.dataset_version_id) : "未知",
     "样本范围": scope,
     "框架或适配器": [dbAgentFromExperiment(exp)?.label, text(meta.agent_adapter_id)].filter(Boolean).join(" · ") || "未知",
-    "被测模型": models.join("、") || "未知",
-    "模型配置": profile(meta.model_profile) || "未知",
+    ...(showModel ? { "被测模型": meta.dataset_source === "generated" ? "—" : models.join("、") || "未知" } : {}),
     "预算": budget,
     "主指标": s.metric || "未知",
     "评分器版本": version ?? (s.recorded_versions.join("、") || "未知"),
@@ -115,7 +114,8 @@ function prepare(exp: ExperimentSummary, data: ComparisonData) {
 }
 
 export function compareExperiments(experiments: ExperimentSummary[], data: ComparisonData[]) {
-  const columns = experiments.map((exp, i) => prepare(exp, data[i]));
+  const showModel = experiments.some((exp) => exp.metadata?.dataset_source !== "generated");
+  const columns = experiments.map((exp, i) => prepare(exp, data[i], showModel));
   const reasons: string[] = [];
   const summaries = experiments.map((exp) => exp.result_summary);
   if (summaries.some((s) => !s.metric) || new Set(summaries.map((s) => s.metric)).size !== 1)

@@ -9,13 +9,12 @@ import { useProfiles } from "./ProfileSelect";
 import "../styles/settings.css";
 
 const capabilities = {
-  target: "需要 Chat Completions 文本回答，用于运行被测智能体。",
   generator: "需要 JSON 对象输出，用于生成测试用例。",
   judge: "需要函数调用，用于自由回答判分。裁判与生成模型须不同。",
 };
 
 const initial: ModelProfile = {
-  id: "", version: 0, name: "", purpose: "target", provider: "", model: "",
+  id: "", version: 0, name: "", purpose: "generator", provider: "", model: "",
   base_url: "", credential_ref: "", enabled: true, configured: false,
 };
 
@@ -166,7 +165,7 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
           {loading ? <p>正在检查安装状态…</p> : !adapters.length && !failure && <p>暂无可用适配器。</p>}
           {!loading && adapters.map((item) => (
             <form className="settings-row" key={item.id} onSubmit={(e) => updateAdapter(e, item)}>
-              <div><strong>{item.id}</strong><p>{item.accepts_model ? "可选择被测模型" : "模型由适配器决定"}</p></div>
+              <strong>{item.id}</strong>
               {admin ? <>
                 <label>显示名称<input required name="label" maxLength={120} defaultValue={item.label} /></label>
                 <div className="settings-bar">

@@ -36,7 +36,6 @@ class RunRequest(BaseModel):
     dataset: str
     agent: AdapterId
     extensions: ExtensionSelection | None = None
-    model_profile: ProfileChoice | None = None
     n: PositiveCount | Literal["all"] = 1
     project_name: Annotated[str, StringConstraints(
         strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$",
@@ -77,7 +76,6 @@ class GeneratedRunRequest(BaseModel):
     dataset: str
     agent: AdapterId
     extensions: ExtensionSelection | None = None
-    model_profile: ProfileChoice | None = None
     judge_profile: ProfileChoice | None = None
     version_id: str = Field(min_length=1)
     n: Literal["all"] = "all"
@@ -97,7 +95,7 @@ class ExperimentCommand:
 
 
 def benchmark_command(
-    request: RunRequest, target: ResolvedProfile | None, row: dict[str, Any], job_id: str,
+    request: RunRequest, row: dict[str, Any], job_id: str,
 ) -> ExperimentCommand:
     args = [f"--dataset={request.dataset}", f"--agent={request.agent}", f"--n={request.n}"]
     settings = row["settings"]
@@ -131,7 +129,7 @@ def benchmark_command(
     metadata: dict[str, Any] = {
         "agent": request.agent, "dataset": request.dataset, "project_name": project,
         "project_source": "cli" if request.project_name else "auto",
-        "model": target.profile.model if target else request.model or os.getenv("A2E_MODEL"),
+        "model": request.model or os.getenv("A2E_MODEL"),
         "sample_seed": str(seed) if seed is not None else None,
         "seed_source": None if seed is None else "auto" if request.sample_seed is None else "cli",
         "sampling_strategy": "all" if request.n == "all" else "random",
@@ -143,15 +141,12 @@ def benchmark_command(
             include={"domain", "task_ids", "exclude_categories"}, exclude_defaults=True,
         ),
     }
-    if target:
-        overrides.update(target.environment())
-        metadata["model_profile"] = snapshot(target.profile)
     return ExperimentCommand("run_experiment.py", tuple(args), overrides, snapshot=metadata)
 
 
 def generated_command(
     request: GeneratedRunRequest, adapter: GeneratedAdapter,
-    target: ResolvedProfile | None, judge: ResolvedProfile | None,
+    judge: ResolvedProfile | None,
     requirements: dict[str, Any], settings: dict[str, Any],
 ) -> ExperimentCommand:
     metadata: dict[str, Any] = {
@@ -163,11 +158,8 @@ def generated_command(
         "budget_sources": {"concurrency": "runner", "timeout": "runner"},
     }
     overrides = {}
-    if target:
-        overrides.update(target.environment())
-        metadata["model_profile"] = snapshot(target.profile)
     if judge:
-        overrides.update(judge.environment())
+        overrides.update(judge.judge_environment())
         metadata["judge_profile"] = snapshot(judge.profile)
     return ExperimentCommand(
         "run_generated_experiment.py",

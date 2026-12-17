@@ -42,7 +42,7 @@ def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
     if spec:
         names.update({
             "A2E_API_KEY", "A2E_CLIENT_HEADERS", "A2E_HOST", "A2E_PORT", "A2E_HOST_ROOT_PATH",
-            "A2E_COLLECTOR_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "A2E_MODEL",
+            "A2E_COLLECTOR_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT",
             "OPENAI_API_KEY", "OPENAI_API_BASE", *BUDGET_ENV,
             "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
         })
@@ -50,20 +50,13 @@ def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
             names.update({"A2E_DATASET_JUDGE_MODEL", "A2E_KB_IDS", "A2E_KB_ACCESS_TOKEN"})
         else:
             names.update({
-                "HF_ENDPOINT", "HF_HUB_OFFLINE", "HF_TOKEN",
+                "HF_ENDPOINT", "HF_HUB_OFFLINE", "HF_TOKEN", "A2E_MODEL",
                 "A2E_LEGACY_RUN_ROOT", "A2E_SANDBOX_CLEANUP", "DOCKER_HOST",
             })
             if "--agent=claude-sdk" in spec.arguments:
                 names.update({"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"})
     env = {key: os.environ[key] for key in names if key in os.environ}
     if spec:
-        if (
-            spec.version_id and "model_profile" in spec.snapshot
-            and "judge_profile" not in spec.snapshot
-        ):
-            # Keep the legacy judge independent of an adapter's selected target.
-            env["A2E_JUDGE_API_BASE"] = env.get("OPENAI_API_BASE", "")
-            env["A2E_JUDGE_API_KEY"] = env.get("OPENAI_API_KEY", "")
         env.update(spec.overrides)
         # The full ID list travels in the per-invocation file, not the OS environment.
         env["A2E_WEB_SNAPSHOT"] = json.dumps({
@@ -192,18 +185,7 @@ async def _stop_process(process: asyncio.subprocess.Process) -> None:
 
 
 async def run_process(job_id: str, spec: ExperimentCommand, result_file: Path) -> None:
-    args = spec.arguments
-    if spec.version_id is None and (profile := spec.snapshot.get("model_profile")):
-        # The CLI receives only a temporary public gateway profile. Values stay in the child env.
-        path = result_file.with_name("profile.json")
-        path.write_text(json.dumps({
-            "id": profile["id"], "provider": profile["provider"], "model": profile["model"],
-            "upstream_protocol": "openai_chat_completions",
-            "connection": {"base_url_env": "OPENAI_API_BASE", "api_key_env": "OPENAI_API_KEY"},
-            "concurrency": {"group": profile["id"], "max_sessions": spec.snapshot["concurrency"]},
-        }), encoding="utf-8")
-        args = (*args, f"--model-profile={path}")
-    command, root = _task_command(spec.script, (*args, f"--result-file={result_file}"))
+    command, root = _task_command(spec.script, (*spec.arguments, f"--result-file={result_file}"))
     env = _task_env(spec)
     if spec.replay is not None:
         replay = result_file.with_name("replay.json")

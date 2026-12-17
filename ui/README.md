@@ -2,7 +2,7 @@
 
 The evaluation workspace runs as a React SPA. The EvalHarbor server on port 6006 serves both the production build and the REST API.
 
-Both startup commands work without a `.env` file. See the [model credential setup](../README.md#configure-credentials-for-evaluations) when running evaluations.
+Both startup commands work without a `.env` file. See [built-in benchmark setup](../README.md#run-a-built-in-benchmark) for runner credentials.
 
 ## Frontend Development
 

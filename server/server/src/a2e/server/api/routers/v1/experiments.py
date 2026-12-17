@@ -671,7 +671,7 @@ async def list_experiments(
 
 
 async def _get_experiment_runs_and_revisions(
-    session: AsyncSession, experiment_rowid: int
+    session: AsyncSession, experiment_rowid: int, *, allow_empty: bool = False
 ) -> tuple[
     models.Experiment, Sequence[tuple[models.ExperimentRun, models.DatasetExampleRevision, bool]]
 ]:
@@ -731,12 +731,88 @@ async def _get_experiment_runs_and_revisions(
         .tuples()
         .all()
     )
-    if not runs_and_revisions:
+    if not runs_and_revisions and not allow_empty:
         raise HTTPException(
             detail="Experiment has no runs",
             status_code=404,
         )
     return experiment, runs_and_revisions
+
+
+async def _comparison_samples(
+    session: AsyncSession, experiment: models.Experiment
+) -> list[dict[str, Any]]:
+    """Include planned examples even when none of their runs have been recorded."""
+    snapshot = models.ExperimentDatasetExample
+    revision = models.DatasetExampleRevision
+    stmt = (
+        select(revision)
+        .join(snapshot, snapshot.dataset_example_revision_id == revision.id)
+        .where(snapshot.experiment_id == experiment.id)
+        .order_by(snapshot.dataset_example_id)
+    )
+    generated = experiment.metadata_.get("dataset_source") == "generated"
+    tools = None
+    if generated:
+        version = await session.get(models.DatasetVersion, experiment.dataset_version_id)
+        dataset = await session.get(models.Dataset, experiment.dataset_id)
+        if not version or not dataset or version.dataset_id != dataset.id:
+            raise HTTPException(409, "实验与测试集版本不匹配。")
+        project = version.metadata_.get("agent_project", dataset.metadata_.get("agent_project"))
+        if isinstance(project, dict):
+            tools = project.get("tools")
+
+    samples = []
+    async for row in await session.stream_scalars(stmt):
+        task_id = row.metadata_.get("task_id")
+        fingerprint = None
+        # Include the grader's references, rule texts and environment in cross-version checks.
+        if row.input and row.output and (
+            not generated or (tools is not None and row.metadata_.get("source_rules"))
+        ):
+            content = json.dumps(
+                [row.input, row.output, row.metadata_, tools], sort_keys=True, ensure_ascii=False
+            )
+            fingerprint = sha256(content.encode()).hexdigest()
+        samples.append(
+            {
+                "example_id": str(GlobalID("DatasetExample", str(row.dataset_example_id))),
+                "task_id": str(task_id) if isinstance(task_id, (str, int)) else None,
+                "fingerprint": fingerprint,
+            }
+        )
+    return samples
+
+
+def _comparison_output(output: Any) -> dict[str, Any]:
+    """Keep measurements needed for the UI. Do not forward task responses or tool calls."""
+    if not isinstance(output, dict):
+        return {}
+    fields = {
+        "status": output.get("status"),
+        "error": bool(output.get("error")),
+        "agent_model": output.get("agent_model"),
+        "total_token_usage": output.get("total_token_usage"),
+    }
+    activity = output.get("model_activity")
+    if isinstance(activity, dict):
+        fields["model_activity"] = {"aggregate": activity.get("aggregate")}
+    return fields
+
+
+def _comparison_annotation(annotation: models.ExperimentRunAnnotation) -> dict[str, Any]:
+    meta = annotation.metadata_
+    return {
+        "name": annotation.name,
+        "score": annotation.score,
+        "label": annotation.label,
+        "error": "error" if annotation.error else None,
+        "metadata": {
+            "version": meta.get("version"),
+            "grader_error": "error" if meta.get("grader_error") else None,
+            "invalid_score": "invalid" if meta.get("invalid_score") is not None else None,
+        },
+    }
 
 
 @router.get(
@@ -753,6 +829,7 @@ async def _get_experiment_runs_and_revisions(
 async def get_experiment_json(
     request: Request,
     experiment_id: str = Path(..., title="Experiment ID"),
+    comparison: bool = False,
 ) -> Response:
     try:
         experiment_globalid = GlobalID.from_id(experiment_id)
@@ -770,7 +847,9 @@ async def get_experiment_json(
         )
 
     async with request.app.state.db() as session:
-        experiment, rows = await _get_experiment_runs_and_revisions(session, experiment_rowid)
+        experiment, rows = await _get_experiment_runs_and_revisions(
+            session, experiment_rowid, allow_empty=comparison
+        )
         trace_rows = await session.execute(
             select(models.Trace.trace_id, models.Project.name, models.Trace.spans.any())
             .select_from(models.ExperimentRun)
@@ -782,8 +861,11 @@ async def get_experiment_json(
         records = []
         for run, revision, in_plan in rows:
             trace = traces.get(run.trace_id) if run.trace_id else None
-            annotations = []
+            annotations: list[dict[str, Any]] = []
             for annotation in run.annotations:
+                if comparison:
+                    annotations.append(_comparison_annotation(annotation))
+                    continue
                 annotations.append(
                     {
                         "name": annotation.name,
@@ -798,7 +880,7 @@ async def get_experiment_json(
                         "end_time": annotation.end_time.isoformat(),
                     }
                 )
-            record = {
+            record: dict[str, Any] = {
                 "experiment_id": experiment_id,
                 "primary_metric": experiment.metadata_.get("primary_metric"),
                 "grading_version": experiment.metadata_.get("grading_version"),
@@ -807,11 +889,6 @@ async def get_experiment_json(
                     GlobalID(models.DatasetExample.__name__, str(run.dataset_example_id))
                 ),
                 "repetition_number": run.repetition_number,
-                "input": revision.input,
-                "reference_output": revision.output,
-                "metadata": revision.metadata_,
-                "output": run.output["task_output"],
-                "error": run.error,
                 "latency_ms": run.latency_ms,
                 "start_time": run.start_time.isoformat(),
                 "end_time": run.end_time.isoformat(),
@@ -822,7 +899,32 @@ async def get_experiment_json(
                 "completion_token_count": run.completion_token_count,
                 "annotations": annotations,
             }
+            if comparison:
+                record["output"] = _comparison_output(run.output["task_output"])
+                record["error"] = "error" if run.error else None
+            else:
+                record.update(
+                    input=revision.input,
+                    reference_output=revision.output,
+                    metadata=revision.metadata_,
+                    output=run.output["task_output"],
+                    error=run.error,
+                )
             records.append(record)
+
+        if comparison:
+            samples = await _comparison_samples(session, experiment)
+            stats = await experiment_stats(session, [experiment])
+            return Response(
+                content=json.dumps(
+                    {
+                        "samples": samples,
+                        "records": records,
+                        "revision": stats[experiment.id].result.revision,
+                    }
+                ),
+                media_type="application/json",
+            )
 
         return Response(
             content=json.dumps(records, ensure_ascii=False, indent=2),

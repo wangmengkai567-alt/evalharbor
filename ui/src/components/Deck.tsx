@@ -8,7 +8,7 @@ import type { useBenchmarkRuns } from "../hooks/useBenchmarkRuns";
 import { useExperimentResult } from "../hooks/useExperimentResult";
 import { useRunSelection } from "../hooks/useRunSelection";
 import { useDeck } from "../hooks/useDeck";
-import { isResultPage, type Navigate, type RunQuery, type WorkspacePage } from "../navigation";
+import { isResultPage, type ComparisonQuery, type Navigate, type RunQuery, type WorkspacePage } from "../navigation";
 import { coverage, defaultExperimentId } from "../utils/eval";
 import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
 import { ExtensionPanel } from "./ExtensionPanel";
@@ -17,6 +17,7 @@ import { BenchmarkRunDialog } from "./BenchmarkRunDialog";
 import { JobManager } from "./JobManager";
 import { BenchmarkCatalog } from "./BenchmarkCatalog";
 import { ConsoleIcon } from "./ConsoleIcon";
+import { ExperimentComparison } from "./ExperimentComparison";
 import { ExperimentHistory } from "./ExperimentHistory";
 import { DatasetWorkshop } from "./DatasetWorkshop";
 import { SystemSettings } from "./SystemSettings";
@@ -25,6 +26,7 @@ import { RunControls, TraceControls } from "./TraceControls";
 import { TracePanel } from "./TracePanel";
 
 interface Props {
+  comparison?: ComparisonQuery;
   page: WorkspacePage | null;
   navigate: Navigate;
   requestedId: string | null;
@@ -42,10 +44,14 @@ interface Props {
 }
 
 export function Deck({
-  page, navigate, requestedId, runQuery, benchmarkIntent, experiments, datasets, availableExperiments,
+  comparison, page, navigate, requestedId, runQuery, benchmarkIntent, experiments, datasets, availableExperiments,
   benchmarkExperiments, benchmarks, runState, loading, loadFailed, onRefreshExperiments,
 }: Props) {
   useDeck(page, navigate);
+  const [selection, setSelection] = useState<string[]>([]);
+  useEffect(() => {
+    if (comparison) setSelection(comparison.ids);
+  }, [comparison]);
   const generatedExperiments = availableExperiments.filter((exp) => exp.metadata?.dataset_source === "generated");
   const resultPage = isResultPage(page);
   const [lastExperimentId, setLastExperimentId] = useState<string | null>(null);
@@ -157,7 +163,10 @@ export function Deck({
           onOpen={(dataset) => setRunDialog({ dataset })} onView={(id) => navigate("evaluation", id)} />
       )}
 
-      {page === "experiments" && (
+      {page === "experiments" && comparison && (
+        <ExperimentComparison query={comparison} experiments={experiments} loading={loading} navigate={navigate} />
+      )}
+      {page === "experiments" && !comparison && (
         <div className="console-page">
           <div className="console-page-heading">
             <div><h1>实验管理</h1><p>查看运行进度、执行轨迹和历史结果。</p></div>
@@ -167,7 +176,7 @@ export function Deck({
             datasetName={jobDatasetName} onView={viewResult}
             versionError={(id) => experiments.find((exp) => exp.id === id)?.versionError}
             onRefresh={onRefreshExperiments} />
-          <ExperimentHistory runs={runs} experiments={experiments} benchmarks={benchmarks} loading={loading} navigate={navigate} />
+          <ExperimentHistory selection={selection} onSelect={setSelection} runs={runs} experiments={experiments} benchmarks={benchmarks} loading={loading} navigate={navigate} />
         </div>
       )}
 
@@ -181,6 +190,8 @@ export function Deck({
                   <ExtensionPanel key={selectedExp.id} experimentId={selectedExp.id}
                     automatic={selectedExp.metadata?.extensions as AutoEvaluation | undefined}
                     refresh={onRefreshExperiments} />}
+                {comparison && <button type="button" className="console-primary"
+                  onClick={() => navigate("experiments", undefined, { comparison })}>返回对比分析</button>}
                 <button type="button" className="console-secondary" onClick={() => navigate("experiments")}>实验管理</button>
                 {selectedExp && <button type="button" className="console-link" onClick={() => navigate(page === "trace" ? "evaluation" : "trace", selectedExp.id)}>
                   {page === "trace" ? "查看结果" : "查看轨迹"} <ConsoleIcon name="arrow" size={16} />

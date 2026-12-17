@@ -5,10 +5,12 @@ import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
 import { coverage, formatScore, resultDescription } from "../utils/eval";
 import { isBenchmarkRunActive, type BenchmarkRun } from "../api/benchmarkRuns";
 import { datasetVersionLabel } from "../api/generatedDatasets";
-import { ConsoleIcon } from "./ConsoleIcon";
+import "../styles/comparison.css";
 import { runLabel } from "./TraceControls";
 
 interface Props {
+  selection: string[];
+  onSelect: (ids: string[]) => void;
   runs: BenchmarkRun[];
   experiments: ExperimentSummary[];
   benchmarks: Benchmark[];
@@ -16,16 +18,24 @@ interface Props {
   navigate: Navigate;
 }
 
-export function ExperimentHistory({ runs, experiments, benchmarks, loading, navigate }: Props) {
+export function ExperimentHistory({ selection, onSelect, runs, experiments, benchmarks, loading, navigate }: Props) {
+  const ids = selection.filter((id) => experiments.some((exp) => exp.id === id && !exp.versionError));
   return (
     <section className="dashboard-card console-history" aria-labelledby="history-title">
       <div className="console-history-head">
         <h2 id="history-title">历史实验</h2>
-        <span className="console-history-count">{experiments.length} 场</span>
+        <div className="comparison-actions">
+          <span className="console-history-count">已选 {ids.length} / {experiments.length} 场 · 第一场为基准</span>
+          {ids.length > 0 && <button className="console-link" onClick={() => onSelect([])}>清空选择</button>}
+          <button className="console-primary" disabled={ids.length < 2} onClick={() => navigate("experiments", undefined, {
+            comparison: { ids, filter: "all", sort: "change", page: 1 },
+          })}>对比分析</button>
+        </div>
       </div>
       {experiments.length ? (
         <div className="catalog-table catalog-table--runs" role="table" aria-label="历史实验列表">
           <div className="catalog-head" role="row">
+            <span role="columnheader" className="compare-check">对比</span>
             <span role="columnheader">实验</span>
             <span role="columnheader">智能体框架</span>
             <span role="columnheader">执行成功</span>
@@ -41,7 +51,12 @@ export function ExperimentHistory({ runs, experiments, benchmarks, loading, navi
               const running = runs.some((job) => job.experiment_id === experiment.id && isBenchmarkRunActive(job));
               return (
                 <li key={experiment.id} role="row" title={resultDescription(experiment)}>
-                  <span className="dashboard-icon dashboard-icon--experiments" aria-hidden="true"><ConsoleIcon name="experiments" size={21} /></span>
+                  <label className="compare-check" role="cell">
+                    <input type="checkbox" checked={ids.includes(experiment.id)} disabled={Boolean(experiment.versionError)}
+                      aria-label={`选择对比 ${experiment.dataset_name} ${runLabel(experiment)}`}
+                      onChange={(event) => onSelect(event.target.checked ? [...ids, experiment.id] : ids.filter((id) => id !== experiment.id))} />
+                    {ids[0] === experiment.id && <small>基准</small>}
+                  </label>
                   <div className="catalog-item-name" role="cell">
                     <strong>{benchmark ? benchmarkDisplayName(benchmark) : experiment.dataset_name}</strong>
                     {(experiment.metadata?.dataset_source === "generated" || experiment.submittedVersionId) &&

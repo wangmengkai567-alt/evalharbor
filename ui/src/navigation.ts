@@ -22,7 +22,23 @@ export interface RunQuery {
   threshold: number;
 }
 
+export const COMPARISON_FILTERS = {
+  all: "全部样本", common: "共有样本", paired: "有效配对", missing: "缺失样本",
+  excluded: "未能配对", low: "低分样本", issues: "异常样本",
+} as const;
+
+export interface ComparisonQuery {
+  ids: string[];
+  focus?: string;
+  filter: keyof typeof COMPARISON_FILTERS;
+  sort: "change" | "id";
+  page: number;
+}
+
+type NavigationChanges = Partial<RunQuery> & { comparison?: ComparisonQuery; replace?: boolean };
+
 export interface RouteState {
+  comparison?: ComparisonQuery;
   page: ConsolePage;
   targetId: string | null;
   runs: RunQuery;
@@ -31,7 +47,7 @@ export interface RouteState {
 export type Navigate = (
   page: ConsolePage,
   id?: string,
-  changes?: Partial<RunQuery> & { replace?: boolean },
+  changes?: NavigationChanges,
 ) => void;
 
 const initialRuns: RunQuery = { target: null, filter: "all", order: "original", threshold: 0.5 };
@@ -59,8 +75,18 @@ export function readRoute(url = new URL(window.location.href)): RouteState {
   const view = params.get("view") ?? "";
   const experimentId = params.get("experimentId");
   const page = isWorkspacePage(view) ? view : experimentId ? "trace" : params.has("workspace") ? "tasks" : "home";
+  const ids = [...new Set(params.getAll("compare").filter(Boolean))];
+  const scope = params.get("scope");
+  const index = Number(params.get("offsetPage"));
+  const comparison: ComparisonQuery | undefined = ids.length >= 2 ? {
+    ids,
+    focus: params.get("compareExample") ?? undefined,
+    filter: scope && Object.hasOwn(COMPARISON_FILTERS, scope) ? scope as ComparisonQuery["filter"] : "all",
+    sort: params.get("orderBy") === "id" ? "id" : "change",
+    page: Number.isSafeInteger(index) && index > 0 ? index : 1,
+  } : undefined;
   if (!isResultPage(page)) {
-    return { page, targetId: page === "datasets" ? params.get("datasetId") : page === "experiments" ? params.get("jobId") : null, runs: initialRuns };
+    return { page, comparison, targetId: page === "datasets" ? params.get("datasetId") : page === "experiments" ? params.get("jobId") : null, runs: initialRuns };
   }
 
   const filter = params.get("filter");
@@ -72,6 +98,7 @@ export function readRoute(url = new URL(window.location.href)): RouteState {
     : null;
   return {
     page,
+    comparison,
     targetId: experimentId,
     runs: {
       target,
@@ -82,12 +109,21 @@ export function readRoute(url = new URL(window.location.href)): RouteState {
   };
 }
 
-export function routeUrl(page: ConsolePage, id?: string, changes?: Partial<RunQuery>): URL {
+export function routeUrl(page: ConsolePage, id?: string, changes?: NavigationChanges): URL {
   const url = new URL(window.location.href);
   const current = readRoute(url);
   const params = url.searchParams;
-  for (const key of ["workspace", "jobId", "experimentId", "datasetId", "exampleId", "repetition", "filter", "sort", "threshold"]) {
+  for (const key of ["workspace", "jobId", "experimentId", "datasetId", "exampleId", "repetition", "filter", "sort", "threshold", "compare", "scope", "orderBy", "offsetPage", "compareExample"]) {
     params.delete(key);
+  }
+  const comparison = changes?.comparison ?? (isResultPage(page) && isResultPage(current.page)
+    && (!id || current.comparison?.ids.includes(id)) ? current.comparison : undefined);
+  if (comparison) {
+    for (const selected of comparison.ids) params.append("compare", selected);
+    if (comparison.focus) params.set("compareExample", comparison.focus);
+    if (comparison.filter !== "all") params.set("scope", comparison.filter);
+    if (comparison.sort !== "change") params.set("orderBy", comparison.sort);
+    if (comparison.page > 1) params.set("offsetPage", String(comparison.page));
   }
   if (page === "home") params.delete("view");
   else params.set("view", page);

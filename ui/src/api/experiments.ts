@@ -41,3 +41,22 @@ export async function getExperimentJson(experimentId: string, signal?: AbortSign
   if (Array.isArray(data)) return data;
   return data.data ?? [];
 }
+
+export interface ComparisonSample {
+  example_id: string;
+  task_id: string | null;
+  fingerprint: string | null;
+}
+
+export interface ComparisonData {
+  revision: string;
+  samples: ComparisonSample[];
+  records: ExperimentRecord[];
+}
+
+export function getComparisonData(experimentId: string, signal: AbortSignal) {
+  return fetchJSON<ComparisonData>(
+    `/v1/experiments/${encodeURIComponent(experimentId)}/json?comparison=true`,
+    { signal, cache: "no-store" },
+  );
+}

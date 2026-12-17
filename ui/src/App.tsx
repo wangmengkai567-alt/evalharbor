@@ -199,7 +199,7 @@ export default function App() {
       {route.page === "home" && <Dashboard data={data} experiments={availableExperiments} benchmarks={benchmarks}
         runnableCount={runState.options ? Object.keys(runState.options).length : null} navigate={navigate} />}
       <div className="console-workspace" hidden={!workspacePage}>
-        <Deck page={workspacePage} navigate={navigate} requestedId={route.targetId} runQuery={route.runs} benchmarkIntent={benchmarkIntent}
+        <Deck comparison={route.comparison} page={workspacePage} navigate={navigate} requestedId={route.targetId} runQuery={route.runs} benchmarkIntent={benchmarkIntent}
           experiments={experiments} datasets={data?.datasets ?? []} availableExperiments={availableExperiments} benchmarkExperiments={benchmarkExperiments}
           benchmarks={benchmarks} runState={runState} loading={!data && !error} loadFailed={Boolean(error)} onRefreshExperiments={refreshExperiments} />
       </div>

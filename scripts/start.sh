@@ -14,14 +14,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-[[ -f .env ]] || cp .env.example .env
-
 (cd task && uv sync --frozen --all-packages --index-strategy unsafe-best-match)
 (cd server && uv sync)
 (cd eval && uv sync)
 (cd ui && pnpm install && pnpm build)
 
-set -a; source .env; set +a
+if [[ -f .env ]]; then
+    set -a
+    source .env
+    set +a
+fi
 export no_proxy="127.0.0.1,localhost,${no_proxy:-}"
 export NO_PROXY="$no_proxy"
 

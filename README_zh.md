@@ -1,333 +1,61 @@
-<p align="center">
-  <a href="https://arxiv.org/abs/2608.07346"><img src="https://img.shields.io/badge/Paper-b31b1b?style=for-the-badge&logo=arxiv&logoColor=white" alt="Paper"/></a>
-  <a href="https://github.com/datamllab/A2E"><img src="https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub"/></a>
-  <a href="https://colab.research.google.com/github/stevewithjobs/AEP/blob/yuchenyue/notebooks/a2e_quickstart.ipynb"><img src="https://img.shields.io/badge/Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white" alt="Colab"/></a>
-  <a href="https://huggingface.co/papers/2608.07346"><img src="https://img.shields.io/badge/HuggingFace-FFD21E?style=for-the-badge&logo=huggingface&logoColor=black" alt="HuggingFace"/></a>
-</p>
+# EvalHarbor
 
-<p align="center">
-  <a href="#-更新日志">🎉 更新日志</a> •
-  <a href="#1-快速开始">🚀 快速开始</a> •
-  <a href="#2-构建实验">🧪 构建实验</a> •
-  <a href="#3-捕获轨迹">📡 捕获轨迹</a> •
-  <a href="#4-评测打分">📊 评测打分</a> •
-  <a href="#5-查看结果">👀 查看结果</a>
-</p>
+[English](README.md) · [MIT 许可证](LICENSE)
 
-<p align="center">
-  <em>在任意数据集上评测任意 agent，并具备完整轨迹可见性。</em>
-</p>
+**EvalHarbor 是一个可视化智能体评测平台。** 通过 Web 控制台准备测试集、运行实验、查看模型与工具的调用轨迹，并比较不同智能体框架、模型或测试集版本下的评测结果。
 
-<p align="center">
-  <a href="README.md">English</a> | <strong>中文</strong>
-</p>
+## 核心功能
 
----
+| 场景 | 网页操作 |
+| --- | --- |
+| 准备测试集 | 导入 JSON 或 JSONL，也可用已配置的模型生成用例。审核后发布版本，后续实验可复用指定版本。 |
+| 运行与管理实验 | 选择基准、智能体框架、模型、样本数和运行预算。查看进度、取消任务，或重试失败及缺失项。 |
+| 查看轨迹与评分 | 打开指定样本和运行次数，检查模型与工具调用。查看主评分，或对已保存的结果补充可用的扩展评测。 |
+| 对比与分享结果 | 核对配置差异、配对样本、评分覆盖率和资源用量。可从对比页跳转到运行轨迹，并导出 CSV 明细或可打印的 HTML 报告。 |
 
-**A<sup>2</sup>E**（Agent Auditing Engine）是面向 agent harness 的端到端开源审计平台。它帮你：
+## 快速开始
 
-- **构建实验** — 用一套 CLI 把任意 benchmark 与任意 agent harness 组合起来跑
-- **捕获轨迹** — 自动采集 LLM / tool 调用，沉淀为标准化执行轨迹
-- **评测打分** — 同时对过程与最终结果打分，而不仅看准确率
-- **查看结果** — 在本地 UI 浏览数据集、实验与轨迹树
+安装 [uv](https://docs.astral.sh/uv/)、Node.js 和 pnpm。在仓库根目录运行以下命令。
 
-闭环很简单：**构建 → 捕获 → 打分 → 查看**。本地 server 统一存放 runs、轨迹与分数。
-
-A<sup>2</sup>E 与 harness、模型厂商无关，对主流 agent SDK（[OpenAI Agents SDK](#harness-openai-agents)、[Claude Agent SDK](#harness-claude-sdk)、[LangGraph](#harness-langgraph)、[Google ADK](#harness-google-adk)、[AutoGen AgentChat](#harness-autogen-agentchat)、[CrewAI](#harness-crewai)、[LlamaIndex](#harness-llama-index)、[Agno](#harness-agno)、[smolagents](#harness-smolagents)）开箱即用，模型侧走任意 OpenAI 兼容端点或 Anthropic 端点。每个 harness 都通过 OpenInference 自动打桩，你的 agent 代码无需改动 —— 完整列表与 instrumentor 路径见[支持的 harness 表](#3-捕获轨迹)。
-
-## 🎉 更新日志
-
-- **2026-10-09** — ⚖️ 新增 Jev as Judge，为完整评测流水线补充 4 个 Jev 配套分数（`*_jev`）。
-- **2026-08-12** — 🤗 论文页面已上线 [Hugging Face](https://huggingface.co/papers/2608.07346)。
-- **2026-08-11** — 📓 [Colab quickstart notebook](https://colab.research.google.com/github/stevewithjobs/AEP/blob/yuchenyue/notebooks/a2e_quickstart.ipynb) 已发布，可在浏览器中端到端跑通 A<sup>2</sup>E。
-- **2026-08-10** — ✨✨ A<sup>2</sup>E 完整代码库已发布。
-- **2026-08-07** — 📄 A<sup>2</sup>E 预印本已发布于 [arXiv](https://arxiv.org/abs/2608.07346)。
-
-## 1. 快速开始
-
-先安装 `uv`（0.10.9 或更新版本）、Node.js 和 pnpm。以下命令均从仓库根目录执行。
-
-### Windows（PowerShell）
-
-首次启动或依赖变更后，准备配置文件、安装依赖并构建前端。
+### Windows PowerShell
 
 ```powershell
-if (-not (Test-Path -LiteralPath '.env')) {
-    Copy-Item -LiteralPath '.env.example' -Destination '.env'
-}
-
 uv sync --project server --frozen --all-packages
+uv sync --project task --frozen --all-packages
 pnpm.cmd --dir ui install --frozen-lockfile
 pnpm.cmd --dir ui build
+uv run --project server --frozen --no-sync a2e serve
 ```
 
-拉取前端更新后，先重新执行 `pnpm.cmd --dir ui build`，再启动服务。
-
-准备完成后启动服务。以后可直接执行这条命令。
-
-```powershell
-uv run --project server --frozen --no-sync --env-file .env a2e serve
-```
-
-### Linux / macOS（Bash）
+### Linux 和 macOS
 
 ```bash
 bash scripts/start.sh
 ```
 
-服务启动后，打开 [http://localhost:6006](http://localhost:6006)。`.env` 会在缺失时创建。运行模型实验前，在 `.env` 中填写模型服务地址和 API 密钥。
+启动后打开 [http://localhost:6006](http://localhost:6006)。启动控制台无需 `.env` 文件。
 
-## 2. 构建实验
+### 配置评测所需的模型凭据
 
-### 从网页启动
+运行模型评测前，在启动服务的环境中提供 `OPENAI_API_BASE` 和 `OPENAI_API_KEY`。网页通过 `default` 凭据引用使用这组连接配置。如果你习惯将变量保存在本地 `.env` 中，可以在 PowerShell 命令的 `a2e serve` 前加上 `--env-file .env`。Bash 脚本会自动加载已有的 `.env`。
 
-首次使用前，从仓库根目录执行 `uv sync --project task --frozen --all-packages`，并在「系统设置」启用模型配置。在「评测任务」选择可运行的基准和框架，预览实验参数并确认运行。
+### 运行第一场网页评测
 
-在「实验管理」按类型或状态筛选任务，打开详情查看执行进度、主评分覆盖和扩展评测结果。取消时保留已写入的数据。重试失败项只执行能精确定位的失败或缺失样本，重新运行会创建独立实验。仅评分失败时选择「只补主评分」或在「评估分析」补评扩展指标，无需再次运行智能体。
+1. 在「系统设置 → 模型配置」新建并启用一个被测模型配置。使用上述配置时，选择 `default` 凭据引用。
+2. 在「评测任务」选择标记为可运行的基准，点击「运行测试」。选择受支持的框架和已启用的模型，先用少量样本，核对参数后提交。
+3. 在「实验管理」打开完成的实验，选择样本和运行次数，查看评分及执行轨迹。
+4. 运行第二场实验后，在历史实验中勾选两场并打开「对比分析」。核对配置差异、筛选样本并导出报告。评分差值只使用所有选中实验均有有效评分且评分口径可比的配对样本。
 
-按[快速开始](#1-快速开始)启动服务并配置好 `.env`，然后从仓库根目录打开第二个终端。
+可从网页运行的基准取决于模型、数据和运行环境。需要沙盒的基准通过[沙盒脚本](task/run_sandbox_experiment.sh)运行。参见[基准配置说明](task/datasets/README.md)。
 
-### Windows（PowerShell）
+## 开发与自动化
 
-运行一条 MMLU 样本。首次运行时先安装实验依赖。
+- `ui/` 提供 React 控制台。[前端开发](ui/README.md)
+- `server/` 提供网页和 API，保存实验、轨迹与评分。
+- `task/` 运行基准和智能体适配器。[批量实验](task/CAMPAIGNS.md)
+- `monitor/` 采集 OpenTelemetry 和 OpenInference 轨迹。[观测埋点](monitor/README.md)
+- `eval/` 提供针对已保存运行与轨迹的评测器。[评测命令行](eval/README.md)
 
-```powershell
-uv sync --project task --frozen --all-packages
-uv run --project task --frozen --no-sync --env-file .env python task/examples/run_experiment.py --dataset mmlu --agent langgraph --n 1 --sample-seed 20260822
-```
+## 许可证与致谢
 
-### Linux / macOS（Bash）
-
-使用官方脚本运行一条样本，评测器和随机种子由数据集决定。
-
-```bash
-# source scripts/a2e_net.sh             # autogen-agentchat 用 source scripts/autogen_env.sh
-bash scripts/run_n1.sh <agent> <dataset>
-# 例如 bash scripts/run_n1.sh agno tau-bench
-#      bash scripts/run_n1.sh langgraph deepsearchqa
-#      bash scripts/run_n1.sh llama-index gdpval-aa
-```
-
-也可走交互式示例：`bash example/run_examples.sh`。
-
-### CLI
-
-Windows 下可调整上面的 `run_experiment.py` 参数。Bash 下可在 `task/` 目录使用 `run_n1.sh` 所用的 Python 环境。
-
-```bash
-# source scripts/a2e_net.sh
-cd task
-"$AEP_PY" examples/run_experiment.py \
-  --dataset <数据集> \
-  --agent   <框架>           # 默认 agno
-  --model   kimi/kimi-k3 \
-  --n       1 \
-  --sample-seed 20260816 \
-  --domain  retail           # tau-bench / tau2 / tau3
-```
-
-| 旗标 | 作用 |
-|------|------|
-| `--list` | 打印全部 dataset / agent harness / grader |
-| `--dataset` | 数据集名（必填） |
-| `--agent` | agent harness（默认 `agno`） |
-| `--model` | 覆盖本次的 `A2E_MODEL` |
-| `--n` | 样本数（绝对数量，随机无放回） |
-| `--domain` | `retail` / `airline`（tau-bench / tau2） |
-
-```bash
-# source scripts/a2e_net.sh
-cd task
-"$AEP_PY" examples/run_experiment.py --list
-```
-
-### Benchmarks
-
-每个 benchmark 都自带一个主 grader，运行时会自动选择并执行。
-使用 `--list` 可查看全部 benchmark、agent harness 和 grader。
-
-| Benchmark | 类型 | 沙箱 |
-|-----------|------|------|
-| `tau-bench` | Tool | / |
-| `tau2` | Tool | / |
-| `tau3` | Tool | / |
-| `traject-bench` | Tool | / |
-| `mmlu` | QA | / |
-| `gsm8k` | QA | / |
-| `humaneval` | QA | / |
-| `persistbench` | QA | / |
-| `gdpval-aa` | QA | HF [`openai/gdpval`](https://huggingface.co/datasets/openai/gdpval) |
-| `gpqa` | QA | / |
-| `mmlu-pro` | QA | / |
-| `arc-challenge` | QA | / |
-| `truthfulqa` | QA | / |
-| `agieval` | QA | / |
-| `commonsenseqa` | QA | / |
-| `hellaswag` | QA | / |
-| `openbookqa` | QA | / |
-| `bbh` | QA | / |
-| `math` | QA | / |
-| `swe-bench-lite` | Sandbox | ✅ |
-| `swe-bench-verified` | Sandbox | ✅ |
-| `swe-bench-pro` | Sandbox | ✅ |
-| `terminal-bench-2` | Sandbox | ✅ |
-| `terminal-bench-2.1` | Sandbox | ✅ |
-
-### Agent Harnesses
-
-所有支持的 agent harness 都会自动打桩。使用 `--agent` 选择：
-
-| `--agent` | Harness |
-|-----------|---------|
-| `agno` | Agno |
-| `smolagents` | smolagents |
-| `llama-index` | LlamaIndex |
-| `langgraph` | LangGraph |
-| `crewai` | CrewAI |
-| `google-adk` | Google ADK |
-| `autogen-agentchat` | AutoGen AgentChat |
-| `claude-sdk` | Claude Agent SDK |
-| `openai-agents` | OpenAI Agents SDK |
-
-实现与 OpenInference 打桩包路径见 [捕获轨迹](#3-捕获轨迹)。
-
-### 沙盒实验
-
-沙盒 benchmark 需要 Docker，且每个镜像约为 1–3 GB。如需可复现的 SWE-bench
-实验，将已缓存的实例 ID 传给辅助脚本：
-
-```bash
-bash task/run_sandbox_experiment.sh <cached_instance_id>
-```
-
-### 生成自己的测试集
-
-在评测工作区选择 **生成测试集**。填写 Agent 项目说明、工具和可核对的业务规则或参考事实。生成后可以逐条编辑、移除用例并保存。每次保存会创建一个具名数据集及其版本，可用同一版本比较多次实验。
-
-在服务端配置 `A2E_DATASET_GENERATOR_MODEL`、`OPENAI_API_BASE` 和 `OPENAI_API_KEY`。生成模型需要支持 Chat Completions 的 JSON 对象输出。自由回答需要另外配置一个支持工具调用的 `A2E_DATASET_JUDGE_MODEL`。固定答案、必调工具、禁调工具和预期状态由程序判分。
-
-在服务端的 `.env` 中通过 `A2E_GENERATED_DATASET_ADAPTERS` 注册可以运行的适配器。每项包含显示名称和已经安装在 task 环境中的 Python `模块:工厂函数`。工厂函数返回 `AgentRunner`，每条用例会单独创建一个实例。 `TaskInput` 提供用户任务和初始状态，`TaskTrace` 提供实际回答和工具调用。需要校验状态时，适配器通过 `TaskTrace.raw["final_state"]` 返回最终状态。
-
-```dotenv
-A2E_GENERATED_DATASET_ADAPTERS='{"kb-mywmk":{"label":"知识库问答","entrypoint":"kb_mywmk_agent:build_agent"}}'
-```
-
-上面的知识库适配器需要配置 `A2E_KB_ACCESS_TOKEN` 和用逗号分隔的 `A2E_KB_IDS`。它会查询所选知识库，并固定发送 `rerank: false` 与 `allow_web: false`。该站点的用例应根据已入库文档出题，初始状态填写 `{}` 或 `{"rerank": false}`。
-
-保存测试集后，在「已保存的测试集」中点「运行评测」，选定**版本和智能体适配器**，再点「开始实验」。该版本的所有用例都会参与评测。可在同页的「实验任务」中查看状态，或在「评估」和「轨迹」中查看评分、实际运行的版本及执行过程。
-
-## 3. 捕获轨迹
-
-实验运行时，**Monitor** 会自动打桩：LLM 调用、tool 调用及相关 span 以
-OpenTelemetry / OpenInference 轨迹写入 server。对已支持的 harness，通常不需要单独做捕获步骤。
-
-已支持自动打桩的 agent harness：
-
-| `--agent` | Harness 目录 | OpenInference 打桩包 |
-|-----------|--------------|----------------------|
-| <a id="harness-agno"></a>`agno` | `task/agents/agno` | `monitor/instrumentation/openinference-instrumentation-agno` |
-| <a id="harness-smolagents"></a>`smolagents` | `task/agents/smolagents` | `monitor/instrumentation/openinference-instrumentation-smolagents` |
-| <a id="harness-llama-index"></a>`llama-index` | `task/agents/llama_index` | `monitor/instrumentation/openinference-instrumentation-llama-index` |
-| <a id="harness-langgraph"></a>`langgraph` | `task/agents/langgraph` | `monitor/instrumentation/openinference-instrumentation-langchain` |
-| <a id="harness-crewai"></a>`crewai` | `task/agents/crewai` | `monitor/instrumentation/openinference-instrumentation-crewai` |
-| <a id="harness-google-adk"></a>`google-adk` | `task/agents/google_adk` | `monitor/instrumentation/openinference-instrumentation-google-adk` |
-| <a id="harness-autogen-agentchat"></a>`autogen-agentchat` | `task/agents/autogen_agentchat` | `monitor/instrumentation/openinference-instrumentation-autogen-agentchat` |
-| <a id="harness-claude-sdk"></a>`claude-sdk` | `task/agents/claude_sdk` | `monitor/instrumentation/openinference-instrumentation-anthropic` |
-| <a id="harness-openai-agents"></a>`openai-agents` | `task/agents/openai_agents` | `monitor/instrumentation/openinference-instrumentation-openai-agents` |
-
-公共 OpenInference 能力还在 `monitor/openinference-instrumentation` 与
-`monitor/openinference-semantic-conventions`。具体框架映射由
-`task/runners/.../registry.py` 中的 `framework_for_agent()` 决定。
-
-在结果页打开样本，选择 **轨迹** 即可查看模型与工具的调用树。[结果页](http://localhost:6006)
-
-## 4. 评测打分
-
-主评分随实验自动保存。创建实验时可勾选自动追加扩展评测，主实验完整结束后才启动。也可在「评估分析」点击「选择扩展指标」，选择全部、分组或单项，再预览已记录的运行、证据缺口、裁判依赖和潜在费用。部分完成的实验需要确认范围。
-
-默认跳过已有的有效分数和分类结果。强制重算须确认覆盖范围，主评分始终受到保护。失败后可单独重试受影响的运行和指标，无需重跑智能体。网页使用管理员启用的裁判配置，Jev 另需专用凭据。
-
-完整说明见 [`eval/README.md`](eval/README.md)。
-
-### 跑完全部指标
-
-按[快速开始](#1-快速开始)启动服务。将 `YOUR_EXPERIMENT_ID` 换成结果页上的实验编号，在第二个终端从仓库根目录运行。
-
-```text
-uv run --project server --frozen --no-sync --env-file .env python eval/scripts/run_eval.py --base-url http://localhost:6006 --experiment-id YOUR_EXPERIMENT_ID --part all
-```
-
-`--part all` 还会在原有 LLM 评测注释旁写入 4 个额外的 Jev 分数（`*_jev`）。运行前在 `.env` 中设置 `OPENROUTER_API_KEY` 或 `A2E_JEV_API_KEY`。详情见 [Jev as Judge](eval/README.md#jev-as-judge)。
-
-### 跑某一组指标
-
-| 部分 | 评测内容 |
-|------|----------|
-| `plan` | 规划质量与决策 |
-| `tool` | 工具选择与执行 |
-| `correct` | 最终任务正确性 |
-| `efficiency` | 简洁性、词元、成本、轮次、耗时 |
-| `safety` | 安全相关行为 |
-
-```text
-uv run --project server --frozen --no-sync --env-file .env python eval/scripts/run_eval.py --base-url http://localhost:6006 --experiment-id YOUR_EXPERIMENT_ID --part plan
-```
-
-历史参数 `memory` 映射到整个 `safety` 组。简洁性归入 `efficiency`，没有独立的 `skill` 组。当前五组如下。
-
-```text
-plan, tool, correct, efficiency, safety
-```
-
-## 5. 查看结果
-
-在 [http://localhost:6006](http://localhost:6006) 选择数据集、实验与样本，通过 **任务 / 轨迹 / 评估** 标签查看同一条样本的内容。**轨迹** 中可查看模型与工具的调用树。
-
-## 项目结构
-
-```
-A2E/
-├── scripts/             # 一键安装并启动服务
-├── task/                # 构建实验（数据集、agent、runners）
-├── monitor/             # 捕获轨迹（自动打桩）
-├── eval/                # 评测打分（过程与结果）
-├── server/              # 存放 runs、轨迹与分数
-├── ui/                  # 查看结果
-└── example/             # 交互式走查
-```
-
-这几个目录不是自上而下的分层，而是四个彼此独立、只在 server 处汇合的环节。
-
-- **`task/` + `monitor/`** `task/` 把 benchmark 与 agent harness 配对，放进沙盒里跑；`monitor/` 包在这次运行外层，自动打桩采集每一次 LLM / tool 调用，并把 run 与轨迹写入 server。harness 本身不需要改：你的 agent 代码完全不必知道 A<sup>2</sup>E 的存在。
-- **`server/` — 中枢** 一个本地存储，存三类记录：`data`（数据集与样本）、`trace`（执行树）、`eval`（分数）。其余组件只跟它打交道，彼此之间不直接通信 —— 所以一次 run 跑完很久之后，仍然可以重新打分。
-- **`eval/`** 把轨迹取回来，从两个维度打分：*trace eval* 看过程（工具选得对不对、调用顺序是否合理），*outcome eval* 看最终答案。分数按相同的 trace ID 写回 server。
-- **`ui/`** 把这些全部读回来，在 http://localhost:6006 展示数据集、实验、轨迹树与分数。
-
-正因为一切都经由 server 中转，每个环节都能单独跑：今天先采轨迹，下周再加一个 evaluator，然后直接给旧的 run 打分，一次 agent 都不用重跑。
-
-## 致谢
-
-A<sup>2</sup>E 的实现依赖并参考了以下开源项目：
-
-- [OpenInference](https://github.com/Arize-ai/openinference)
-- [Phoenix](https://github.com/Arize-ai/phoenix)
-
-## 许可证
-
-A<sup>2</sup>E 使用 [MIT License](LICENSE) 开源。
-
-## 引用
-
-如果 A<sup>2</sup>E 对你的研究有帮助，欢迎引用：
-
-```bibtex
-@misc{wang2026a2eendtoendagent,
-      title={$A^2E$ : An End-to-End Agent Auditing Engine}, 
-      author={Haoning Wang and Mingxun Zhang and Chenyue Yu and Yingjun Shang and Xia Hu and Guanchu Wang and Na Zou},
-      year={2026},
-      eprint={2608.07346},
-      archivePrefix={arXiv},
-      primaryClass={cs.AI},
-      url={https://arxiv.org/abs/2608.07346}, 
-}
-```
+EvalHarbor 使用 [MIT 许可证](LICENSE)。项目基于 [A²E](https://github.com/datamllab/A2E)，并借鉴了 [OpenInference](https://github.com/Arize-ai/openinference) 和 [Phoenix](https://github.com/Arize-ai/phoenix)。使用原始评测引擎开展研究时，可引用 [A²E 论文](https://arxiv.org/abs/2608.07346)。

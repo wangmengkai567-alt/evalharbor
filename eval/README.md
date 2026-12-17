@@ -16,9 +16,9 @@ A<sup>2</sup>E supports:
 - **Full evaluation**: run all available metrics for a comprehensive analysis.
 - **Targeted evaluation**: evaluate specific aspects of agent behavior.
 
-## Start A<sup>2</sup>E Server
+## Start the EvalHarbor Server
 
-Start the server from the repository root using the Windows PowerShell or Linux / macOS instructions in the quick start. The default endpoint is [http://localhost:6006](http://localhost:6006). [English quick start](../README.md#1-quick-start) · [中文快速开始](../README_zh.md#1-快速开始)
+Start the server from the repository root using the Windows PowerShell or Linux / macOS instructions in the quick start. The default endpoint is [http://localhost:6006](http://localhost:6006). [English quick start](../README.md#quick-start) · [中文快速开始](../README_zh.md#快速开始)
 
 ## Run All Evaluations
 

@@ -160,9 +160,9 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
     <div className="console-shell">
       <AuroraBackground />
       <aside className="console-sidebar">
-        <button type="button" className="console-brand" onClick={() => navigate("home")} aria-label="A²E 智能体评测平台首页">
+        <button type="button" className="console-brand" onClick={() => navigate("home")} aria-label="EvalHarbor 首页">
           <span className="console-brand-mark" aria-hidden="true" />
-          <strong>智能体评测平台</strong>
+          <strong>EvalHarbor</strong>
         </button>
         <nav ref={nav} className="console-nav" aria-label="主导航">
           <span ref={glider} className="nav-glider" aria-hidden="true" />
@@ -179,7 +179,7 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
       </aside>
       <div className={`console-main console-main--${page}`}>
         <header className="console-header">
-          {page === "home" && <div className="console-greeting"><small>{greeting}，</small><strong>欢迎使用 智能体评测平台</strong></div>}
+          {page === "home" && <div className="console-greeting"><small>{greeting}，</small><strong>欢迎使用 EvalHarbor</strong></div>}
           <button type="button" className="console-search-trigger" onClick={openSearch} aria-label="搜索基准、实验和测试集">
             <ConsoleIcon name="search" size={18} />
             <span>搜索基准、实验和测试集</span>

@@ -1151,7 +1151,7 @@ def create_app(
     grpc_interceptors: list[ServerInterceptor] = []
     grpc_interceptors.append(DbDiskUsageInterceptor(db))
     app = FastAPI(
-        title="A2E REST API",
+        title="EvalHarbor REST API",
         version=REST_API_VERSION,
         lifespan=_lifespan(
             db=db,
@@ -1214,7 +1214,7 @@ def create_app(
         static_dir = UI_DIR / "public"
     if serve_ui and vite is None and not has_built_ui:
         logger.warning(
-            "A2E UI is not mounted because built frontend assets are missing at %s. "
+            "The EvalHarbor Web console is not mounted because built frontend assets are missing at %s. "
             "The package may be missing bundled UI files.",
             web_manifest_path,
         )

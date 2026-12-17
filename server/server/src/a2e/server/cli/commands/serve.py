@@ -81,17 +81,9 @@ logger = logging.getLogger(__name__)
 
 _WELCOME_MESSAGE = Environment(loader=BaseLoader()).from_string("""
 
-    █████╗ ██████╗ ███████╗
-   ██╔══██╗╚════██╗██╔════╝
-   ███████║ █████╔╝█████╗  
-   ██╔══██║██╔═══╝ ██╔══╝  
-   ██║  ██║███████╗███████╗
-   ╚═╝  ╚═╝╚══════╝╚══════╝ v{{ version }}
-
-|  A2E — Agent Evaluation Platform
-|
-|  🚀 A2E Server 🚀
-|  A2E UI: {{ ui_path }}
+|  EvalHarbor v{{ version }}
+|  Visual Agent Evaluation Platform
+|  Web console: {{ ui_path }}
 |
 |  Authentication: {{ auth_enabled }}
 {%- if basic_auth_disabled %}

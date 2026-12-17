@@ -1,315 +1,61 @@
-<p align="center">
-  <a href="https://arxiv.org/abs/2608.07346"><img src="https://img.shields.io/badge/Paper-b31b1b?style=for-the-badge&logo=arxiv&logoColor=white" alt="Paper"/></a>
-  <a href="https://github.com/datamllab/A2E"><img src="https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub"/></a>
-  <a href="https://colab.research.google.com/github/stevewithjobs/AEP/blob/yuchenyue/notebooks/a2e_quickstart.ipynb"><img src="https://img.shields.io/badge/Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white" alt="Colab"/></a>
-  <a href="https://huggingface.co/papers/2608.07346"><img src="https://img.shields.io/badge/HuggingFace-FFD21E?style=for-the-badge&logo=huggingface&logoColor=black" alt="HuggingFace"/></a>
-</p>
+# EvalHarbor
 
-<p align="center">
-  <a href="#-updates">🎉 Updates</a> •
-  <a href="#1-quick-start">🚀 Quick start</a> •
-  <a href="#2-build-experiments">🧪 Build experiments</a> •
-  <a href="#3-capture-trajectories">📡 Capture trajectories</a> •
-  <a href="#4-score-results">📊 Score results</a> •
-  <a href="#5-view-results">👀 View results</a>
-</p>
+[简体中文](README_zh.md) · [MIT License](LICENSE)
 
-<p align="center">
-  <em>Evaluate any agent on any dataset, with full trajectory visibility.</em>
-</p>
+**EvalHarbor is a visual platform for evaluating AI agents.** Use the Web console to prepare test datasets, run experiments, inspect model and tool calls, and compare results across agent frameworks, models, or dataset versions.
 
-<p align="center">
-  <strong>English</strong> | <a href="README_zh.md">中文</a>
-</p>
+## What you can do
 
----
+| Workflow | In the Web console |
+| --- | --- |
+| Prepare test datasets | Import JSON or JSONL, or generate cases with a configured model. Review cases, publish a version, and reuse that version in future experiments. |
+| Run and manage experiments | Select a benchmark, agent framework, model, sample count, and run budget. Track progress, cancel jobs, or retry failed or missing runs. |
+| Inspect traces and scores | Open a sample and a specific repetition to inspect its model and tool calls. Review primary scores and run supported additional evaluations on saved results. |
+| Compare and share results | Compare configuration differences, matched samples, scoring coverage, and resource usage. Open traces from the comparison and export CSV details or a printable HTML report. |
 
-**A<sup>2</sup>E** (Agent Auditing Engine) is an open-source platform for auditing agent harnesses end to end. It helps you:
+## Quick start
 
-- **Build experiments** — pair any benchmark with any agent harness and run them through one CLI
-- **Capture trajectories** — auto-instrument LLM and tool calls into standardized traces
-- **Score results** — score both the process and the final outcome with multidimensional metrics
-- **View results** — browse datasets, experiments, and trace trees in a local UI
+Install [uv](https://docs.astral.sh/uv/), Node.js, and pnpm. Run these commands from the repository root.
 
-The loop is simple: **build → capture → score → view**. A local server stores runs, traces, and scores for every step.
-
-A<sup>2</sup>E is harness and vendor agnostic, with out-of-the-box support for popular agent SDKs ([OpenAI Agents SDK](#harness-openai-agents), [Claude Agent SDK](#harness-claude-sdk), [LangGraph](#harness-langgraph), [Google ADK](#harness-google-adk), [AutoGen AgentChat](#harness-autogen-agentchat), [CrewAI](#harness-crewai), [LlamaIndex](#harness-llama-index), [Agno](#harness-agno), [smolagents](#harness-smolagents)) reached through any OpenAI-compatible or Anthropic endpoint. Each harness is auto-instrumented through OpenInference, so your agent code stays untouched — see the [supported harness table](#3-capture-trajectories) for the full list and instrumentor paths.
-
-## 🎉 Updates
-
-- **2026-10-09** — ⚖️ Added Jev as Judge, extending the full evaluation pipeline with four companion Jev scores (`*_jev`).
-- **2026-08-12** — 🤗 Paper page live on [Hugging Face](https://huggingface.co/papers/2608.07346).
-- **2026-08-11** — 📓 [Colab quickstart notebook](https://colab.research.google.com/github/stevewithjobs/AEP/blob/yuchenyue/notebooks/a2e_quickstart.ipynb) published — run A<sup>2</sup>E end to end in the browser.
-- **2026-08-10** — ✨✨ Full codebase of A<sup>2</sup>E released.
-- **2026-08-07** — 📄 A<sup>2</sup>E preprint posted on [arXiv](https://arxiv.org/abs/2608.07346).
-
-## 1. Quick start
-
-Install `uv` (0.10.9 or later), Node.js, and pnpm. Run the commands below from the repository root.
-
-### Windows (PowerShell)
-
-Set up the configuration, install dependencies, and build the UI on first use or after dependency changes.
+### Windows PowerShell
 
 ```powershell
-if (-not (Test-Path -LiteralPath '.env')) {
-    Copy-Item -LiteralPath '.env.example' -Destination '.env'
-}
-
 uv sync --project server --frozen --all-packages
+uv sync --project task --frozen --all-packages
 pnpm.cmd --dir ui install --frozen-lockfile
 pnpm.cmd --dir ui build
+uv run --project server --frozen --no-sync a2e serve
 ```
 
-After pulling UI changes, run `pnpm.cmd --dir ui build` again before starting the server.
-
-Run this command to start the server. You can run it on its own after setup.
-
-```powershell
-uv run --project server --frozen --no-sync --env-file .env a2e serve
-```
-
-### Linux / macOS (Bash)
+### Linux and macOS
 
 ```bash
 bash scripts/start.sh
 ```
 
-Once the server is up, open [http://localhost:6006](http://localhost:6006). Startup creates `.env` if it is missing. Set your model endpoint and API key in `.env` before running a model experiment.
+Open [http://localhost:6006](http://localhost:6006). The Web console starts without a `.env` file.
 
-## 2. Build experiments
+### Configure credentials for evaluations
 
-In the Web console, open **实验管理** to filter execution and grading jobs, inspect progress, or cancel a job. Retry confirmed failed or missing samples in a linked experiment, or rerun the full configuration after reviewing changes. Repair missing primary grades or run extension grading on saved outputs without invoking the agent again.
+Before starting the server for a model evaluation, supply `OPENAI_API_BASE` and `OPENAI_API_KEY` in its environment. The Web console uses this connection through the `default` credential reference. If you keep these variables in a local `.env` file, add `--env-file .env` before `a2e serve` in the PowerShell command. The Bash script loads an existing `.env` file automatically.
 
-Start the server and configure `.env` using the [quick start](#1-quick-start), then open a second terminal at the repository root.
+### Run your first Web evaluation
 
-### Windows (PowerShell)
+1. Under **系统设置 → 模型配置** (Settings → Model profiles), create and enable a target model profile. Select the `default` credential reference for the configuration above.
+2. Under **评测任务** (Evaluation tasks), choose a benchmark marked as runnable and select **运行测试** (Run test). Choose a supported framework and your model profile. Start with a small sample and review the run parameters before submitting.
+3. Under **实验管理** (Experiments), open the completed experiment. Select a sample and repetition to inspect its score and trace.
+4. Run a second experiment and select both in the experiment history. Open **对比分析** (Comparison) to review the configurations, filter samples, and export a report. Score differences use the matched samples with comparable scoring and valid scores across all selected experiments.
 
-Run one MMLU sample. Install the experiment dependencies on first use.
+Which benchmarks can run in the Web console depends on the model, data, and execution environment. Benchmarks requiring a sandbox use the [sandbox runner](task/run_sandbox_experiment.sh). See [benchmark configuration](task/datasets/README.md).
 
-```powershell
-uv sync --project task --frozen --all-packages
-uv run --project task --frozen --no-sync --env-file .env python task/examples/run_experiment.py --dataset mmlu --agent langgraph --n 1 --sample-seed 20260822
-```
+## Development and automation
 
-### Linux / macOS (Bash)
+- `ui/` hosts the React console. [Frontend development](ui/README.md)
+- `server/` serves the console and API and stores experiments, traces, and scores.
+- `task/` runs benchmarks and agent adapters. [Batch experiments](task/CAMPAIGNS.md)
+- `monitor/` captures OpenTelemetry and OpenInference traces. [Instrumentation](monitor/README.md)
+- `eval/` provides evaluators for saved runs and traces. [Evaluation CLI](eval/README.md)
 
-The Bash runner selects the grader and seed for the dataset.
+## License and acknowledgements
 
-```bash
-# source scripts/a2e_net.sh             # autogen-agentchat: source scripts/autogen_env.sh
-bash scripts/run_n1.sh <agent> <dataset>
-# e.g. bash scripts/run_n1.sh agno tau-bench
-#      bash scripts/run_n1.sh langgraph deepsearchqa
-#      bash scripts/run_n1.sh llama-index gdpval-aa
-```
-
-Or follow the interactive walkthrough: `bash example/run_examples.sh`.
-
-### CLI
-
-On Windows, adjust the arguments to `run_experiment.py` in the PowerShell example. In Bash, run custom experiments from `task/` using the Python environment configured for `run_n1.sh`.
-
-```bash
-# source scripts/a2e_net.sh
-cd task
-"$AEP_PY" examples/run_experiment.py \
-  --dataset <dataset> \
-  --agent   <framework>      # default: agno
-  --model   kimi/kimi-k3 \
-  --n       1 \
-  --sample-seed 20260816 \
-  --domain  retail           # tau-bench / tau2 / tau3
-```
-
-| Flag             | Purpose                                                  |
-| ---------------- | -------------------------------------------------------- |
-| `--list`       | Print all datasets / agent harnesses / graders           |
-| `--dataset`    | Dataset name (required)                                  |
-| `--agent`      | Agent harness (default`agno`)                          |
-| `--model`      | Override`A2E_MODEL` for this run                       |
-| `--n`          | Sample size (absolute count, random without replacement) |
-| `--domain`     | `retail` / `airline` (tau-bench / tau2)              |
-
-```bash
-# source scripts/a2e_net.sh
-cd task
-"$AEP_PY" examples/run_experiment.py --list
-```
-
-### Benchmarks
-
-Each benchmark owns one primary grader, which is selected and run automatically.
-Use `--list` to inspect every available benchmark, harness, and grader.
-
-| Benchmark              | Kind    | Sandbox |
-| ---------------------- | ------- | ------- |
-| `tau-bench`            | Tool    | /       |
-| `tau2`                 | Tool    | /       |
-| `tau3`                 | Tool    | /       |
-| `traject-bench`        | Tool    | /       |
-| `mmlu`                 | QA      | /       |
-| `gsm8k`                | QA      | /       |
-| `humaneval`            | QA      | /       |
-| `persistbench`         | QA      | /       |
-| `gdpval-aa`            | QA      | /       |
-| `gpqa`                 | QA      | /       |
-| `mmlu-pro`             | QA      | /       |
-| `arc-challenge`        | QA      | /       |
-| `truthfulqa`           | QA      | /       |
-| `agieval`              | QA      | /       |
-| `commonsenseqa`        | QA      | /       |
-| `hellaswag`            | QA      | /       |
-| `openbookqa`           | QA      | /       |
-| `bbh`                  | QA      | /       |
-| `math`                 | QA      | /       |
-| `swe-bench-lite`       | Sandbox | ✅      |
-| `swe-bench-verified`   | Sandbox | ✅      |
-| `swe-bench-pro`        | Sandbox | ✅      |
-| `terminal-bench-2`     | Sandbox | ✅      |
-| `terminal-bench-2.1`   | Sandbox | ✅      |
-
-### Agent Harnesses
-
-All supported agent harnesses are auto-instrumented. Select one with `--agent`:
-
-| `--agent`           | Harness           |
-| --------------------- | ----------------- |
-| `agno`              | Agno              |
-| `smolagents`        | smolagents        |
-| `llama-index`       | LlamaIndex        |
-| `langgraph`         | LangGraph         |
-| `crewai`            | CrewAI            |
-| `google-adk`        | Google ADK        |
-| `autogen-agentchat` | AutoGen AgentChat |
-| `claude-sdk`        | Claude Agent SDK  |
-| `openai-agents`     | OpenAI Agents SDK |
-
-Implementation and OpenInference instrumentor paths are listed under
-[Capture trajectories](#3-capture-trajectories).
-
-### Sandbox experiments
-
-Sandbox benchmarks require Docker and pull images of 1–3 GB each. For a repeatable
-SWE-bench run, pass a cached instance ID to the helper script:
-
-```bash
-bash task/run_sandbox_experiment.sh <cached_instance_id>
-```
-
-## 3. Capture trajectories
-
-While an experiment runs, **Monitor** auto-instruments the agent: LLM calls, tool
-calls, and related spans are written to the server as OpenTelemetry / OpenInference
-traces. You do not need a separate capture step for supported harnesses.
-
-Supported auto-instrumented agent harnesses:
-
-| `--agent`                                                 | Harness package                   | OpenInference instrumentor                                                  |
-| ----------------------------------------------------------- | --------------------------------- | --------------------------------------------------------------------------- |
-| <a id="harness-agno"></a>`agno`                           | `task/agents/agno`              | `monitor/instrumentation/openinference-instrumentation-agno`              |
-| <a id="harness-smolagents"></a>`smolagents`               | `task/agents/smolagents`        | `monitor/instrumentation/openinference-instrumentation-smolagents`        |
-| <a id="harness-llama-index"></a>`llama-index`             | `task/agents/llama_index`       | `monitor/instrumentation/openinference-instrumentation-llama-index`       |
-| <a id="harness-langgraph"></a>`langgraph`                 | `task/agents/langgraph`         | `monitor/instrumentation/openinference-instrumentation-langchain`         |
-| <a id="harness-crewai"></a>`crewai`                       | `task/agents/crewai`            | `monitor/instrumentation/openinference-instrumentation-crewai`            |
-| <a id="harness-google-adk"></a>`google-adk`               | `task/agents/google_adk`        | `monitor/instrumentation/openinference-instrumentation-google-adk`        |
-| <a id="harness-autogen-agentchat"></a>`autogen-agentchat` | `task/agents/autogen_agentchat` | `monitor/instrumentation/openinference-instrumentation-autogen-agentchat` |
-| <a id="harness-claude-sdk"></a>`claude-sdk`               | `task/agents/claude_sdk`        | `monitor/instrumentation/openinference-instrumentation-anthropic`         |
-| <a id="harness-openai-agents"></a>`openai-agents`         | `task/agents/openai_agents`     | `monitor/instrumentation/openinference-instrumentation-openai-agents`     |
-
-Shared OpenInference plumbing also lives under `monitor/openinference-instrumentation`
-and `monitor/openinference-semantic-conventions`. Wiring is selected via
-`framework_for_agent()` in `task/runners/.../registry.py`.
-
-Open a sample in the results viewer and select **轨迹** (Trace) to see the tree of model and tool calls. [Results viewer](http://localhost:6006)
-
-## 4. Score results
-
-The benchmark saves its primary grade during execution. Opt in to automatic extension grading when creating an experiment, or open **Evaluation → Select extension metrics** for a saved experiment. Select all metrics, groups or individual metrics. Preview the eligible runs, missing evidence, judge dependencies and potential charges. Partial experiments require explicit confirmation.
-
-Valid numeric and categorical results are skipped by default. Forced recalculation requires confirmation and preserves primary grades. Retry failed run/metric pairs without invoking the agent again. Web evaluations use an enabled judge profile. Jev requires separate credentials.
-
-Full details: [`eval/README.md`](eval/README.md).
-
-### Run all metrics
-
-Start the server using the [quick start](#1-quick-start). Replace `YOUR_EXPERIMENT_ID` with the experiment ID from the results page, then run the command from the repository root in a second terminal.
-
-```text
-uv run --project server --frozen --no-sync --env-file .env python eval/scripts/run_eval.py --base-url http://localhost:6006 --experiment-id YOUR_EXPERIMENT_ID --part all
-```
-
-`--part all` also writes four extra Jev scores (`*_jev`) next to the original LLM annotations. Set `OPENROUTER_API_KEY` or `A2E_JEV_API_KEY` in `.env` before running the command. See [Jev as judge](eval/README.md#jev-as-judge).
-
-### Run one metric group
-
-| Part           | What it scores                       |
-| -------------- | ------------------------------------ |
-| `plan`       | Planning quality and decision-making |
-| `tool`       | Tool selection and execution         |
-| `correct`    | Final task correctness               |
-| `efficiency` | Conciseness, tokens, cost, turns, latency         |
-| `safety`     | Safety-related behaviors             |
-
-```text
-uv run --project server --frozen --no-sync --env-file .env python eval/scripts/run_eval.py --base-url http://localhost:6006 --experiment-id YOUR_EXPERIMENT_ID --part plan
-```
-
-The legacy `memory` alias selects the entire `safety` group. Conciseness belongs to `efficiency`. There is no separate `skill` group. The five groups are listed below.
-
-```text
-plan, tool, correct, efficiency, safety
-```
-
-## 5. View results
-
-Open [http://localhost:6006](http://localhost:6006) and select a dataset, an experiment, and a sample. The Chinese UI provides the **任务** (Task), **轨迹** (Trace), and **评估** (Evaluation) tabs. Open **轨迹** to see the tree of model and tool calls.
-
-## Project layout
-
-```
-A2E/
-├── scripts/             # One-click install + server start
-├── task/                # Build experiments (datasets, agents, runners)
-├── monitor/             # Capture trajectories (auto-instrumentation)
-├── eval/                # Score results (process and outcomes)
-├── server/              # Store runs, traces, and scores
-├── ui/                  # View results
-└── example/             # Interactive walkthrough
-```
-
-Those directories are not layers stacked on top of each other — they are four independent processes that meet at the server.
-
-- **`task/` + `monitor/`** `task/` pairs a benchmark with an agent harness and runs the pair in a sandbox. `monitor/` wraps that run, auto-instrumenting every LLM and tool call, and writes the run plus its traces to the server. The harness stays unmodified: nothing in your agent code has to know A<sup>2</sup>E exists.
-- **`server/` — the hub** One local store holding three kinds of records: `data` (datasets and samples), `trace` (execution trees), and `eval` (scores). Every other component talks only to this store, never directly to each other, so a run can be scored or re-scored long after it finished.
-- **`eval/`** Pulls traces back out and scores them on two axes: *trace eval* judges the process (did the agent call the right tools, in a sensible order?) while *outcome eval* judges the final answer. Scores are written back to the server against the same trace IDs.
-- **`ui/`** Reads it all back and renders datasets, experiments, trace trees, and scores at http://localhost:6006.
-
-Because everything routes through the server, each stage is independently runnable — you can capture traces today, add an evaluator next week, and score the old runs without re-running a single agent.
-
-## Acknowledgements
-
-A<sup>2</sup>E depends on and draws from the following open-source projects:
-
-- [OpenInference](https://github.com/Arize-ai/openinference)
-- [Phoenix](https://github.com/Arize-ai/phoenix)
-
-## License
-
-A<sup>2</sup>E is licensed under the [MIT License](LICENSE).
-
-## Citation
-
-If you find A<sup>2</sup>E useful in your research, please cite:
-
-```bibtex
-@misc{wang2026a2eendtoendagent,
-      title={$A^2E$ : An End-to-End Agent Auditing Engine}, 
-      author={Haoning Wang and Mingxun Zhang and Chenyue Yu and Yingjun Shang and Xia Hu and Guanchu Wang and Na Zou},
-      year={2026},
-      eprint={2608.07346},
-      archivePrefix={arXiv},
-      primaryClass={cs.AI},
-      url={https://arxiv.org/abs/2608.07346}, 
-}
-```
+EvalHarbor is distributed under the [MIT License](LICENSE). The project builds on [A²E](https://github.com/datamllab/A2E) and draws on [OpenInference](https://github.com/Arize-ai/openinference) and [Phoenix](https://github.com/Arize-ai/phoenix). For research using the original evaluation engine, see the [A²E paper](https://arxiv.org/abs/2608.07346).

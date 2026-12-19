@@ -13,7 +13,8 @@ import {
   type BenchmarkRunRequest,
   type RunAgentOption,
 } from "../api/benchmarkRuns";
-import { datasetVersionLabel, listSavedDatasetVersions, type SavedDatasetVersion } from "../api/generatedDatasets";
+import { datasetVersionLabel } from "../api/generatedDatasets";
+import { useDatasetVersions } from "../hooks/useDatasetVersions";
 import type { ProfileChoice } from "../api/modelProfiles";
 import { cancelJob } from "../api/jobs";
 import { ProfileSelect, useProfiles } from "./ProfileSelect";
@@ -56,8 +57,7 @@ export function BenchmarkRunDialog({
   const submittingRef = useRef(false);
   const [agentId, setAgentId] = useState(run?.agent ?? pinnedAgentId ?? "");
   const [versionId, setVersionId] = useState(run?.version_id ?? initialVersionId ?? "");
-  const [versions, setVersions] = useState<SavedDatasetVersion[] | null>(null);
-  const [versionsError, setVersionsError] = useState("");
+  const { versions, error: versionsError, retry: retryVersions } = useDatasetVersions(!run && generated ? dataset : "");
   const [historyId, setHistoryId] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
@@ -95,16 +95,6 @@ export function BenchmarkRunDialog({
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
   }, []);
-
-  useEffect(() => {
-    if (run || !generated) return;
-    const controller = new AbortController();
-    void listSavedDatasetVersions(dataset, controller.signal).then(
-      (value) => { if (!controller.signal.aborted) setVersions(value); },
-      (error: Error) => { if (!controller.signal.aborted) setVersionsError(error.message); },
-    );
-    return () => controller.abort();
-  }, [dataset, generated, run]);
 
   async function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -255,7 +245,7 @@ export function BenchmarkRunDialog({
               {generated && !pinnedAgentId ? (
                 <label>可选版本
                   <select required value={selectedVersion?.version_id ?? ""} disabled={!versions?.length} onChange={(event) => { setRequirements(undefined); setVersionId(event.currentTarget.value); }}>
-                    {!versions?.length ? <option value="">{versions === null && !versionsError ? "正在加载版本…" : "暂无可用版本"}</option> : null}
+                    {!versions?.length ? <option value="">{versionsError ? "版本加载失败" : !versions ? "正在加载版本…" : "暂无可用版本"}</option> : null}
                     {versions?.length && !selectedVersion ? (
                       <option value="" disabled>{versionId ? "原版本不可用，请重新选择" : "请选择运行版本"}</option>
                     ) : null}
@@ -263,6 +253,12 @@ export function BenchmarkRunDialog({
                   </select>
                 </label>
               ) : null}
+              {versionsError && <p className="bench-run-error" role="alert">
+                无法加载测试集版本。{versionsError} <button type="button" className="console-link" onClick={retryVersions}>重试</button>
+              </p>}
+              {generated && pinnedAgentId && !versionsError && (!versions || !selectedVersion) && (
+                <p role="status">{!versions ? "正在加载版本…" : "所选版本不可用。"}</p>
+              )}
               {!pinnedAgentId && <label>{generated ? "智能体" : "智能体框架"}
                 <select value={selectedAgent?.id ?? ""} disabled={!agents?.length} onChange={(event) => setAgentId(event.currentTarget.value)}>
                   {!agents?.length ? <option value="">{agents === null && !agentsError ? "正在加载适配器…" : "暂无可用选项"}</option> : null}
@@ -304,8 +300,8 @@ export function BenchmarkRunDialog({
             <p className="muted">请在「系统设置 → 智能体适配器」添加并启用适配器。</p>
           ) : null}
         </div>
-        {submitError || (!run && !confirmation && (agentsError || versionsError)) ? (
-          <p className="bench-run-error" role="alert">{submitError || agentsError || versionsError}</p>
+        {submitError || (!run && !confirmation && agentsError) ? (
+          <p className="bench-run-error" role="alert">{submitError || agentsError}</p>
         ) : null}
         <div className="bench-run-actions">
           <button type="button" disabled={submitting} onClick={() => dialogRef.current?.close()}>关闭</button>

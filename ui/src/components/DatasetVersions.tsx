@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import {
-  datasetVersionLabel, exportUrl, listSavedDatasetVersions, readDatasetVersion,
-  type SavedDatasetVersion, type VersionDetail,
+  datasetVersionLabel, exportUrl, readDatasetVersion, type VersionDetail,
 } from "../api/generatedDatasets";
+import { useDatasetVersions } from "../hooks/useDatasetVersions";
 import type { DatasetActions } from "./DatasetImport";
 import { DatasetReview } from "./DatasetReview";
 
@@ -13,41 +13,32 @@ interface Props extends DatasetActions {
 }
 
 export function DatasetVersions({ datasets, datasetId, onSelect, onRun, onPublish }: Props) {
-  const [versions, setVersions] = useState<SavedDatasetVersion[]>([]);
-  const [selected, setSelected] = useState("");
-  const [detail, setDetail] = useState<VersionDetail>();
-  const [error, setError] = useState("");
-  const [editing, setEditing] = useState(false);
   const dataset = datasets.find((item) => item.dataset_id === datasetId);
-
-  useEffect(() => {
-    if (!datasetId) return;
-    const controller = new AbortController();
-    listSavedDatasetVersions(datasetId, controller.signal).then((items) => {
-      if (controller.signal.aborted) return;
-      setVersions(items);
-      if (items.length) setSelected(items[0].version_id);
-      else setError("此测试集没有可用的版本。");
-    }, (e: Error) => { if (!controller.signal.aborted) setError(e.message); });
-    return () => controller.abort();
-  }, [datasetId]);
+  const { versions, error: versionsError, retry: retryVersions } = useDatasetVersions(dataset?.dataset_id ?? "");
+  const [versionId, setVersionId] = useState("");
+  const [detail, setDetail] = useState<VersionDetail>();
+  const [detailError, setDetailError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const latest = versions?.[0];
+  const selected = versionId || latest?.version_id;
 
   useEffect(() => {
     if (!selected) return;
     const controller = new AbortController();
     readDatasetVersion(datasetId, selected, controller.signal).then(
       (item) => { if (!controller.signal.aborted) setDetail(item); },
-      (e: Error) => { if (!controller.signal.aborted) setError(e.message); },
+      (e: Error) => { if (!controller.signal.aborted) setDetailError(e.message); },
     );
     return () => controller.abort();
-  }, [datasetId, selected]);
+  }, [datasetId, selected, attempt]);
 
-  if (!dataset) return <p>请选择已保存的测试集，查看版本、导出或创建草稿。</p>;
-  const index = versions.findIndex((item) => item.version_id === selected);
-  const previous = versions[index + 1];
+  if (!datasets.length) return <p>暂无已保存的测试集。</p>;
+  const index = versions?.findIndex((item) => item.version_id === selected) ?? -1;
+  const previous = index >= 0 ? versions?.[index + 1] : undefined;
 
-  if (editing && detail) {
-    const source = { ...dataset, latest_version_id: versions[0].version_id };
+  if (editing && dataset && latest && selected && detail) {
+    const source = { ...dataset, latest_version_id: latest.version_id };
     return <>
       <h3>草稿来自 {dataset.name} · {datasetVersionLabel(selected)}</h3>
       <DatasetReview draft={detail.draft} project={detail.draft.project} datasets={[source]} source={source}
@@ -57,22 +48,30 @@ export function DatasetVersions({ datasets, datasetId, onSelect, onRun, onPublis
 
   return <div className="dataset-fields">
     <label>已发布测试集
-      <select value={datasetId} onChange={(e) => onSelect(e.target.value)}>
+      <select value={dataset?.dataset_id ?? ""} onChange={(e) => onSelect(e.target.value)}>
+        {!dataset && <option value="" disabled>请选择已保存的测试集</option>}
         {datasets.map((item) => <option key={item.dataset_id} value={item.dataset_id}>{item.name}</option>)}
       </select>
     </label>
-    {versions.length > 0 && <label>选择历史版本
+    {versions && versions.length > 0 && <label>选择历史版本
       <select value={selected} onChange={(e) => {
         setDetail(undefined);
-        setError("");
-        setSelected(e.target.value);
+        setDetailError("");
+        setVersionId(e.target.value);
       }}>
         {versions.map((item, i) => <option key={item.version_id} value={item.version_id}>
           V{versions.length - i} · {datasetVersionLabel(item.version_id)} · {new Date(item.created_at).toLocaleString("zh-CN")}
         </option>)}
       </select>
     </label>}
-    {error ? <p role="alert" className="dataset-error">{error}</p> : !detail ? <p>正在读取版本…</p> : <>
+    {dataset && (versionsError ? <p role="alert" className="dataset-error">
+      无法加载测试集版本。{versionsError} <button type="button" className="console-link" onClick={retryVersions}>重试</button>
+    </p> : versions?.length === 0 ? <p>此测试集没有可用的版本。</p> : detailError ? <p role="alert" className="dataset-error">
+      无法读取版本详情。{detailError} <button type="button" className="console-link" onClick={() => {
+        setDetailError("");
+        setAttempt((value) => value + 1);
+      }}>重试</button>
+    </p> : !detail || !selected ? <p role="status">{versions ? "正在读取版本详情…" : "正在加载版本…"}</p> : <>
       <div className="dataset-version">
         <h3>{detail.draft.cases.length} 条用例 · 已发布，只读</h3>
         <p>{previous ? `与上一版（${datasetVersionLabel(previous.version_id)}）相比` : "首次发布"}</p>
@@ -101,6 +100,6 @@ export function DatasetVersions({ datasets, datasetId, onSelect, onRun, onPublis
           </div>
         </details>
       ))}
-    </>}
+    </>)}
   </div>;
 }

@@ -89,6 +89,9 @@ export function Deck({
     page, requestedId, selectedExp?.id, runQuery, records, navigate,
   );
 
+  const clearRunFilter = resultPage && selectedExp && filter !== "all" && rows.length > 0
+    ? () => navigate(page, selectedExp.id, { filter: "all" }) : undefined;
+
   const matchingExperiments = useMemo(() => {
     const matches = selectedBench ? benchExperiments(selectedBench, availableExperiments)
       : availableExperiments.filter((exp) => exp.dataset_id === selectedExp?.dataset_id);
@@ -166,7 +169,7 @@ export function Deck({
       )}
 
       {page === "experiments" && comparison && (
-        <ExperimentComparison query={comparison} experiments={experiments} loading={loading} navigate={navigate} />
+        <ExperimentComparison query={comparison} experiments={experiments} loading={loading} loadFailed={loadFailed} navigate={navigate} />
       )}
       {page === "experiments" && !comparison && (
         <div className="console-page">
@@ -178,7 +181,7 @@ export function Deck({
             datasetName={jobDatasetName} onView={viewResult}
             versionError={(id) => experiments.find((exp) => exp.id === id)?.versionError}
             onRefresh={onRefreshExperiments} />
-          <ExperimentHistory selection={selection} onSelect={setSelection} runs={runs} experiments={experiments} benchmarks={benchmarks} loading={loading} navigate={navigate} />
+          <ExperimentHistory selection={selection} onSelect={setSelection} runs={runs} experiments={experiments} benchmarks={benchmarks} loading={loading} loadFailed={loadFailed} navigate={navigate} />
         </div>
       )}
 
@@ -222,18 +225,21 @@ export function Deck({
             实验运行中 · 运行记录覆盖率 {coverage(selectedExp.result_summary.recorded, selectedExp.result_summary.planned)}
           </p>}
           {selectedExp && runsError && <p className="console-alert" role="alert">无法确认运行状态。{runsError}</p>}
-          {selectedExp && !running && !selectedRunCount && !loadFailed && !runsError && (
+          {page === "trace" && selectedExp && !running && !selectedRunCount && !loadFailed && !runsError && (
             <p className="console-empty">该实验尚无运行记录。</p>
           )}
           {selectedExp && !toast && selectedRunCount > 0 && !activeResult && (
             <p className="console-empty">正在加载实验结果…</p>
           )}
           {selectedExp && !toast && activeResult && page === "trace" && (
-            <TracePanel key={selectedExp.id} rows={visible} selected={selected} onSelect={selectRun} />
+            <TracePanel key={selectedExp.id} rows={visible} selected={selected} onSelect={selectRun} onClearFilter={clearRunFilter} />
           )}
           {selectedExp && !toast && page === "evaluation" && (activeResult || !selectedRunCount) && (
             <EvalPanel
-              details={{ rows: visible, selected, filtered: filter !== "all" || order !== "original", onView: viewTrace }}
+              details={{
+                rows: visible, selected, filtered: filter !== "all" || order !== "original",
+                onView: viewTrace, onClearFilter: clearRunFilter,
+              }}
               metadata={selectedExp.metadata}
               summary={selectedExp.result_summary} repetitions={selectedExp.repetitions}
               benchmark={selectedBench} records={records} agent={selectedAgent}

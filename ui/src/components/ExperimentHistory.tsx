@@ -15,10 +15,11 @@ interface Props {
   experiments: ExperimentSummary[];
   benchmarks: Benchmark[];
   loading: boolean;
+  loadFailed: boolean;
   navigate: Navigate;
 }
 
-export function ExperimentHistory({ selection, onSelect, runs, experiments, benchmarks, loading, navigate }: Props) {
+export function ExperimentHistory({ selection, onSelect, runs, experiments, benchmarks, loading, loadFailed, navigate }: Props) {
   const ids = selection.filter((id) => experiments.some((exp) => exp.id === id && !exp.versionError));
   return (
     <section className="dashboard-card console-history" aria-labelledby="history-title">
@@ -87,7 +88,7 @@ export function ExperimentHistory({ selection, onSelect, runs, experiments, benc
             })}
           </ul>
         </div>
-      ) : <p className="console-empty">{loading ? "正在加载实验…" : "暂无实验记录。"}</p>}
+      ) : !loadFailed && <p className="console-empty" role="status">{loading ? "正在加载实验…" : "暂无实验记录。"}</p>}
     </section>
   );
 }

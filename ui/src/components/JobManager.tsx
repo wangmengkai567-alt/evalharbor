@@ -74,11 +74,15 @@ function JobDetails({ id, datasetName, versionError, onView, onRefresh, open, cl
   const [preview, setPreview] = useState<RetryPreview>();
   const [changes, setChanges] = useState<Changes>({});
   const [busy, setBusy] = useState(false);
+  const [readError, setReadError] = useState("");
   const [error, setError] = useState("");
   const [cancel, setCancel] = useState(false);
   const [editing, setEditing] = useState(false);
   const [update, setUpdate] = useState(0);
-  useEffect(() => { ref.current?.showModal(); }, [Boolean(job)]);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     let timer: number;
@@ -87,10 +91,11 @@ function JobDetails({ id, datasetName, versionError, onView, onRefresh, open, cl
         const current = await getJob(id, controller.signal);
         if (controller.signal.aborted) return;
         setJob(current);
+        setReadError("");
         if (isBenchmarkRunActive(current)) timer = window.setTimeout(load, 1500);
         else onRefresh();
       } catch (e) {
-        if (!controller.signal.aborted) setError((e as Error).message);
+        if (!controller.signal.aborted) setReadError((e as Error).message);
       }
     }
     void load();
@@ -114,14 +119,11 @@ function JobDetails({ id, datasetName, versionError, onView, onRefresh, open, cl
     void act(async () => setPreview(await previewRetry(id, mode, values)));
   }
 
-  if (!job) return <p role="status">{error || "读取任务详情中…"} <button onClick={close}>关闭</button></p>;
-  const s = job.summary;
-  const p = job.progress;
-  const mismatch = job.version_id && job.actual_version_id && job.version_id !== job.actual_version_id
-    ? "提交版本与实际运行版本不符。" : job.experiment_id && versionError(job.experiment_id);
-  return <dialog className="bench-run-dialog experiment-dialog job-dialog" ref={ref}
-    aria-label="任务详情" onCancel={(e) => { if (busy) e.preventDefault(); else close(); }}>
-    <h2>{title(job)} · {statusLabels[job.status]}</h2>
+  const s = job?.summary;
+  const p = job?.progress;
+  const mismatch = job && (job.version_id && job.actual_version_id && job.version_id !== job.actual_version_id
+    ? "提交版本与实际运行版本不符。" : job.experiment_id && versionError(job.experiment_id));
+  const details = job && <>
     <p className="bench-run-name">{datasetName(job.dataset)} · {job.agent}</p>
     {preview ? <Confirmation preview={preview} /> : <>
       <div className="job-meta">
@@ -184,6 +186,18 @@ function JobDetails({ id, datasetName, versionError, onView, onRefresh, open, cl
         </>}
       </div>}
     </>}
+  </>;
+
+  return <dialog className="bench-run-dialog experiment-dialog job-dialog" ref={ref}
+    aria-label="任务详情" onCancel={(e) => { if (busy) e.preventDefault(); else close(); }}>
+    <h2>{job ? `${title(job)} · ${statusLabels[job.status]}` : "任务详情"}</h2>
+    {readError ? <p role="alert" className="bench-run-error">
+      无法读取任务详情。{readError} <button type="button" className="console-link" disabled={busy} onClick={() => {
+        setReadError("");
+        setUpdate((value) => value + 1);
+      }}>重试</button>
+    </p> : !job && <p role="status">读取任务详情中…</p>}
+    {details}
     {error && <p role="alert" className="bench-run-error">{error}</p>}
     <div className="bench-run-actions">
       <button disabled={busy} onClick={close}>关闭</button>
@@ -227,13 +241,22 @@ export function JobManager(props: Props & { jobId: string | null; select: (id?: 
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [page, kind, status, props.jobId, refresh]);
 
+  const filtered = Boolean(kind || status);
+
+  function applyFilters(nextKind: string, nextStatus: string) {
+    setData(undefined);
+    setKind(nextKind);
+    setStatus(nextStatus);
+    setPage(1);
+  }
+
   return <section className="panel benchmark-run-list job-manager">
     <header>
       <h2>实验与评测任务</h2>
-      <select aria-label="任务类型" value={kind} onChange={(e) => { setData(undefined); setKind(e.target.value); setPage(1); }}>
+      <select aria-label="任务类型" value={kind} onChange={(e) => applyFilters(e.target.value, status)}>
         <option value="">全部类型</option><option value="experiment">实验执行</option><option value="evaluation">评分任务</option>
       </select>
-      <select aria-label="任务状态" value={status} onChange={(e) => { setData(undefined); setStatus(e.target.value); setPage(1); }}>
+      <select aria-label="任务状态" value={status} onChange={(e) => applyFilters(kind, e.target.value)}>
         <option value="">全部状态</option>
         {Object.entries(statusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
@@ -241,7 +264,10 @@ export function JobManager(props: Props & { jobId: string | null; select: (id?: 
     {error ? <p className="console-alert" role="alert">
       {error} <button type="button" className="console-link" onClick={() => setRefresh((value) => value + 1)}>重试</button>
     </p> : !data ? <p role="status">读取任务中…</p> : <>
-      {!data.jobs.length && <p>没有符合条件的任务</p>}
+      {!data.jobs.length && <p role="status">
+        {filtered ? "没有符合筛选条件的任务。" : "暂无实验与评测任务。"}
+        {filtered && <button type="button" className="console-link" onClick={() => applyFilters("", "")}>清除筛选</button>}
+      </p>}
       {data.jobs.map((job) => <button key={job.id} className="job-row" onClick={() => props.select(job.id)}>
         <span>{title(job)}</span>
         <strong>{props.datasetName(job.dataset)}<small>{job.agent} · {job.id.slice(0, 8)}</small></strong>

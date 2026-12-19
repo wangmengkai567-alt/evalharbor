@@ -14,18 +14,21 @@ interface Props {
   query: ComparisonQuery;
   experiments: ExperimentSummary[];
   loading: boolean;
+  loadFailed: boolean;
   navigate: Navigate;
 }
 
-export function ExperimentComparison({ query, experiments, loading, navigate }: Props) {
+export function ExperimentComparison({ query, experiments, loading, loadFailed, navigate }: Props) {
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<{ key: string; data?: ComparisonData[]; error?: string }>();
   const ids = query.ids.join(",");
   const selected = useMemo(() => ids.split(",").flatMap((id) => experiments.find((exp) => exp.id === id) ?? []),
     [experiments, ids]);
   const invalid = selected.find((exp) => exp.versionError);
-  const blocked = !loading && (invalid?.versionError || (selected.length !== query.ids.length && "所选实验不存在或已删除。"));
-  const key = !blocked && !loading ? JSON.stringify([attempt, selected.map((exp) => [exp.id, exp.result_summary.revision])]) : "";
+  const unavailable = selected.length !== query.ids.length;
+  const workspaceFailed = unavailable && loadFailed;
+  const blocked = !loading && (invalid?.versionError || (!workspaceFailed && unavailable && "所选实验不存在或已删除。"));
+  const key = !blocked && !loading && !workspaceFailed ? JSON.stringify([attempt, selected.map((exp) => [exp.id, exp.result_summary.revision])]) : "";
   useEffect(() => {
     if (!key) return;
     const controller = new AbortController();
@@ -55,7 +58,7 @@ export function ExperimentComparison({ query, experiments, loading, navigate }: 
     {error ? <p role="alert" className="console-alert">{error}
       {!blocked && <button className="console-link" onClick={() => setAttempt(attempt + 1)}>重试</button>}
     </p> : result ? <ComparisonDetails result={result} query={query} navigate={navigate} />
-      : <p role="status" className="console-empty">正在读取样本快照和评分…</p>}
+      : !workspaceFailed && <p role="status" className="console-empty">正在读取样本快照和评分…</p>}
   </div>;
 }
 
@@ -168,7 +171,10 @@ function ComparisonDetails({ result, query, navigate }: Pick<Props, "query" | "n
           </tr>)}</tbody>
         </table>
       </div>
-      {!visible.length && <p className="console-empty">没有符合条件的样本。</p>}
+      {!visible.length && <p className="console-empty" role="status">
+        {query.filter === "all" ? "所选实验暂无样本。" : "没有符合筛选条件的样本。"}
+        {query.filter !== "all" && <button type="button" className="console-link" onClick={() => update({ filter: "all" })}>显示全部样本</button>}
+      </p>}
       {pages > 1 && <footer className="comparison-actions">
         <button className="console-secondary" disabled={page <= 1} onClick={() => update({ page: page - 1 })}>上一页</button>
         第 {page} / {pages} 页

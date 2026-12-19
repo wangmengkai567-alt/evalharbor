@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { assignAdapterDataset, connectionLabels, type AdapterSettings } from "../api/adapterSettings";
-import { datasetVersionLabel, listSavedDatasetVersions, type PublishedDataset, type SavedDatasetVersion } from "../api/generatedDatasets";
+import { datasetVersionLabel, type PublishedDataset } from "../api/generatedDatasets";
+import { useDatasetVersions } from "../hooks/useDatasetVersions";
 import { DatasetGenerator } from "./DatasetGenerator";
 
 export interface AgentEvaluationActions {
@@ -17,24 +18,17 @@ function ReuseDataset({ agent, datasets, onUpdated, onBack }: {
 }) {
   const [datasetId, setDatasetId] = useState(agent.dataset?.dataset_id ?? "");
   const [versionId, setVersionId] = useState(agent.dataset?.version_id ?? "");
-  const [versions, setVersions] = useState<SavedDatasetVersion[]>([]);
+  const { versions, error: versionsError, retry } = useDatasetVersions(datasetId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const dataset = datasets.find(({ dataset_id }) => dataset_id === datasetId);
-
-  useEffect(() => {
-    if (!datasetId) return;
-    const controller = new AbortController();
-    void listSavedDatasetVersions(datasetId, controller.signal).then(
-      (items) => { if (!controller.signal.aborted) setVersions(items); },
-      (reason: Error) => { if (!controller.signal.aborted) setError(reason.message); },
-    );
-    return () => controller.abort();
-  }, [datasetId]);
+  const selected = versions?.find(({ version_id }) => version_id === versionId);
+  const versionPrompt = !datasetId ? "请选择测试集" : versionsError ? "版本加载失败"
+    : !versions ? "正在加载版本…" : !versions.length ? "暂无可用版本" : "请选择版本";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!dataset || !versions.some(({ version_id }) => version_id === versionId)) return;
+    if (!dataset || !selected) return;
     setBusy(true);
     setError("");
     try {
@@ -51,20 +45,23 @@ function ReuseDataset({ agent, datasets, onUpdated, onBack }: {
     <fieldset className="dataset-columns" disabled={busy}>
       <label>测试集<select required value={datasetId} onChange={(e) => {
         const id = e.target.value;
-        setError(""); setVersions([]); setDatasetId(id);
+        setError(""); setDatasetId(id);
         setVersionId(datasets.find(({ dataset_id }) => dataset_id === id)?.latest_version_id ?? "");
       }}>
         <option value="">选择可复用的测试集</option>
         {datasets.map((item) => <option key={item.dataset_id} value={item.dataset_id}>{item.name}</option>)}
       </select></label>
-      <label>版本<select required value={versionId} disabled={!versions.length} onChange={(e) => setVersionId(e.target.value)}>
-        {!versions.length && <option value="">{datasetId ? "正在加载版本…" : "请选择测试集"}</option>}
-        {versions.map(({ version_id }) => <option key={version_id} value={version_id}>{datasetVersionLabel(version_id)}</option>)}
+      <label>版本<select required value={selected?.version_id ?? ""} disabled={!versions?.length} onChange={(e) => setVersionId(e.target.value)}>
+        {!selected && <option value="">{versionPrompt}</option>}
+        {versions?.map(({ version_id }) => <option key={version_id} value={version_id}>{datasetVersionLabel(version_id)}</option>)}
       </select></label>
     </fieldset>
+    {versionsError && <p role="alert" className="dataset-error">
+      无法加载测试集版本。{versionsError} <button type="button" className="console-link" onClick={retry}>重试</button>
+    </p>}
     {error && <p role="alert" className="dataset-error">{error}</p>}
     <div className="dataset-actions">
-      <button type="submit" className="dataset-primary" disabled={busy || !versions.some((v) => v.version_id === versionId)}>设为当前测试集</button>
+      <button type="submit" className="dataset-primary" disabled={busy || !selected}>设为当前测试集</button>
       <button type="button" className="dataset-secondary" disabled={busy} onClick={onBack}>取消</button>
     </div>
   </form>;

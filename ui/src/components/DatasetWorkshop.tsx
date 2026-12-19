@@ -31,6 +31,8 @@ export function DatasetWorkshop(props: Props) {
   const [publishedVersion, setPublishedVersion] = useState("");
   const [notice, setNotice] = useState("");
   const [listError, setListError] = useState("");
+  const [listAttempt, setListAttempt] = useState(0);
+  const historyId = datasetId || props.requestedDatasetId || datasets?.[0]?.dataset_id || "";
 
   useEffect(() => {
     if (!active) return;
@@ -41,7 +43,7 @@ export function DatasetWorkshop(props: Props) {
       (reason: Error) => { if (!controller.signal.aborted) setListError(reason.message); },
     );
     return () => controller.abort();
-  }, [active]);
+  }, [active, listAttempt]);
 
   function history(id: string) {
     setDatasetId(id);
@@ -70,7 +72,7 @@ export function DatasetWorkshop(props: Props) {
               className={mode === name ? "dataset-primary" : "dataset-secondary"}
               onClick={() => {
                 if (mode === name) return;
-                if (name === "历史版本") history(props.requestedDatasetId ?? datasets?.[0]?.dataset_id ?? "");
+                if (name === "历史版本") history("");
                 else { setMode(name); setNotice(""); }
               }}>{name}</button>)}
           </div>
@@ -80,19 +82,20 @@ export function DatasetWorkshop(props: Props) {
             workflow={{ datasets: datasets ?? [], onPublish: updateDatasets, onRun: props.onRun }} />}
           {mode === "AI 生成" && <DatasetGenerator active={active} datasets={datasets ?? []} onPublish={published} />}
           {mode === "导入文件" && <DatasetImport datasets={datasets ?? []} onPublish={published} />}
-          {mode === "历史版本" && <DatasetVersions key={datasetId + ":" + publishedVersion}
-            datasetId={datasetId} onSelect={history} onRun={props.onRun}
-            datasets={datasets ?? []} onPublish={published} />}
+          {mode === "历史版本" && (datasets ? <DatasetVersions key={historyId + ":" + publishedVersion}
+            datasetId={historyId} onSelect={history} onRun={props.onRun}
+            datasets={datasets} onPublish={published} /> : !listError && <p role="status">正在加载已保存的测试集…</p>)}
         </section>
-        <PublishedDatasets {...props} history={history} datasets={datasets} listError={listError} />
+        <PublishedDatasets {...props} history={history} datasets={datasets} listError={listError}
+          retry={() => setListAttempt((value) => value + 1)} />
       </div>
     </article>
   );
 }
 
 function PublishedDatasets({
-  requestedDatasetId, experiments, runs, runsError, agentName, onRun, onExperimentSelect, datasets, listError, history,
-}: Props & { history: (id: string) => void; datasets: PublishedDataset[] | null; listError: string }) {
+  requestedDatasetId, experiments, runs, runsError, agentName, onRun, onExperimentSelect, datasets, listError, history, retry,
+}: Props & { history: (id: string) => void; datasets: PublishedDataset[] | null; listError: string; retry: () => void }) {
   const requestedDataset = useRef<HTMLLIElement>(null);
   const datasetNameForRun = (id: string) =>
     datasets?.find((entry) => entry.dataset_id === id)?.name
@@ -112,9 +115,10 @@ function PublishedDatasets({
     <aside className="dataset-sidebar" aria-label="已保存的测试集和评测结果">
       <section className="dataset-card">
         <h3>已保存的测试集</h3>
-        {listError && <p role="alert" className="dataset-error">{listError}</p>}
-        {!listError && datasets === null && <p>正在加载…</p>}
-        {datasets?.length === 0 && <p>审查并保存用例后，版本会出现在这里。</p>}
+        {listError ? <p role="alert" className="dataset-error">
+          无法加载已保存的测试集。{listError} <button type="button" className="console-link" onClick={retry}>重试</button>
+        </p> : datasets === null ? <p role="status">正在加载已保存的测试集…</p>
+          : datasets.length === 0 && <p>审查并保存用例后，版本会出现在这里。</p>}
         <ul className="dataset-runs">
           {datasets?.map((item) => (
             <li className="dataset-saved" key={item.dataset_id} ref={requestedDatasetId === item.dataset_id ? requestedDataset : undefined}>

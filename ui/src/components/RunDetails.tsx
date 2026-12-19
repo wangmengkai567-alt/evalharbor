@@ -8,9 +8,10 @@ interface Props {
   selected: RunRow | null;
   onView: (row: RunRow) => void;
   filtered: boolean;
+  onClearFilter?: () => void;
 }
 
-export function RunDetails({ rows, selected, onView, filtered }: Props) {
+export function RunDetails({ rows, selected, onView, filtered, onClearFilter }: Props) {
   const card = useRef<HTMLElement>(null);
   const active = useRef<HTMLTableRowElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -64,7 +65,10 @@ export function RunDetails({ rows, selected, onView, filtered }: Props) {
             </tbody>
           </table>
         </div>
-      ) : <p className="muted">没有符合筛选条件的运行。</p>}
+      ) : <p className="muted" role="status">
+        {onClearFilter ? "没有符合筛选条件的运行。" : "该实验尚无运行记录。"}
+        {onClearFilter && <button type="button" className="console-link" onClick={onClearFilter}>清除筛选</button>}
+      </p>}
     </section>
   );
 }

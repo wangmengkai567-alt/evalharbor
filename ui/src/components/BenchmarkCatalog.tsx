@@ -35,6 +35,8 @@ export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnabl
   const [query, setQuery] = useState("");
   const [timeline, setTimeline] = useState(false);
   const term = query.trim().toLocaleLowerCase();
+  const waitingForRunnable = filter === "runnable" && !runnable && !optionsError;
+  const filtered = filter !== "all" || Boolean(term);
   const entries = benchmarks.map((benchmark) => ({
     benchmark,
     id: benchKey(benchmark),
@@ -116,7 +118,15 @@ export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnabl
               ))}
             </ul>
           </div>
-          {!visible.length && <p className="console-empty">{filter === "runnable" && !runnable ? optionsError ? "可运行状态暂时不可用，可浏览全部基准。" : "正在加载可运行基准…" : "没有符合条件的基准。"}</p>}
+          {!visible.length && <p className="console-empty" role="status">
+            {waitingForRunnable ? "正在加载可运行基准…"
+              : filter === "runnable" && !runnable ? "可运行状态暂时不可用。"
+              : filtered ? "没有符合筛选条件的基准。" : "暂无基准。"}
+            {filtered && !waitingForRunnable && <button type="button" className="console-link" onClick={() => {
+              setFilter("all");
+              setQuery("");
+            }}>清除筛选</button>}
+          </p>}
         </div>
       )}
     </div>

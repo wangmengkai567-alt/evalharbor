@@ -54,7 +54,6 @@
   font-weight: var(--fw-semibold);
 }
 .settings-tab:disabled { color: var(--text-disabled); cursor: not-allowed; }
-.settings-tabs > .settings-create { margin-bottom: 4px; }
 
 @media (pointer: coarse) {
   .settings-tab { min-height: var(--touch-target); }

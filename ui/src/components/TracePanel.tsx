@@ -6,9 +6,10 @@ interface Props {
   rows: RunRow[];
   selected: RunRow | null;
   onSelect: (row: RunRow, replace?: boolean) => void;
+  onClearFilter?: () => void;
 }
 
-export function TracePanel({ rows, selected, onSelect }: Props) {
+export function TracePanel({ rows, selected, onSelect, onClearFilter }: Props) {
   const vpRef = useRef<HTMLDivElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
   const [openKey, setOpenKey] = useState(selected?.key);
@@ -77,7 +78,10 @@ export function TracePanel({ rows, selected, onSelect }: Props) {
           </div>
         </div>
       ) : (
-        <div className="pane-empty" id="trace-empty">没有符合筛选条件的运行。</div>
+        <div className="pane-empty" id="trace-empty" role="status">
+          {onClearFilter ? "没有符合筛选条件的运行。" : "该实验尚无运行记录。"}
+          {onClearFilter && <button type="button" className="console-link" onClick={onClearFilter}>清除筛选</button>}
+        </div>
       )}
     </article>
   );

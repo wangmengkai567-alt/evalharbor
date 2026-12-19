@@ -14,8 +14,13 @@ const capabilities = {
   judge: "需要函数调用，用于自由回答判分。裁判与生成模型须不同。",
 };
 
-const initial: ModelProfile = {
-  id: "", version: 0, name: "", purpose: "generator", provider: "", model: "",
+const addLabels: Record<Purpose, string> = {
+  generator: "添加生成模型",
+  judge: "添加裁判模型",
+};
+
+const initial: Omit<ModelProfile, "purpose"> = {
+  id: "", version: 0, name: "", provider: "", model: "",
   base_url: "", enabled: true, configured: false,
 };
 
@@ -48,6 +53,12 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
     }
   }
 
+  function openEditor(profile: ModelProfile) {
+    setEditing(profile);
+    setNotice("");
+    setFailure("");
+  }
+
   function save(operation: () => Promise<ModelProfile>) {
     void perform(async () => {
       const result = await operation();
@@ -76,8 +87,6 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
               setModels(index === 0); setEditing(undefined); setNotice(""); setFailure("");
             }}>{title}</button>
         ))}
-        {models && canEditModels && !editing && <button type="button" className="console-secondary settings-create" disabled={busy}
-          onClick={() => { setEditing(initial); setNotice(""); setFailure(""); }}><ConsoleIcon name="plus" size={16} />新建配置</button>}
       </div>
       {models && (error || failure) && <p role="alert" className="dataset-error">{error || failure} <button className="console-link" onClick={() => { setFailure(""); reload(); }}>刷新</button></p>}
       {models && (busy || notice) && <p role="status">{busy ? "正在处理…" : notice}</p>}
@@ -91,7 +100,7 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
           const key = String(new FormData(e.currentTarget).get("api_key") ?? "").trim();
           save(() => saveProfile(editing, key));
         }}>
-          <h2>{editing.id ? "编辑配置 · v" + editing.version : "新建配置"}</h2>
+          <h2>{editing.id ? "编辑配置 · v" + editing.version : addLabels[editing.purpose]}</h2>
           <fieldset className="dataset-columns" disabled={busy}>
             <label>配置名称<input required maxLength={120} value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></label>
             <label>用途<select value={editing.purpose} onChange={(e) => setEditing({ ...editing, purpose: e.target.value as Purpose })}>
@@ -114,7 +123,11 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
       {data && models && !editing && (Object.keys(purposes) as Purpose[]).map((purpose) => {
         const profiles = data.profiles.filter((p) => p.purpose === purpose);
         return <section key={purpose} className="dataset-card">
-          <h2>{purposes[purpose]}</h2>
+          <div className="settings-bar">
+            <h2>{purposes[purpose]}</h2>
+            {canEditModels && <button type="button" className="console-secondary settings-create" disabled={busy}
+              onClick={() => openEditor({ ...initial, purpose })}><ConsoleIcon name="plus" size={16} />{addLabels[purpose]}</button>}
+          </div>
           <p>{capabilities[purpose]}</p>
           {!profiles.length && <p>{admin ? "尚未添加配置。" : "暂无已启用的配置，请联系管理员。"}</p>}
           {profiles.map((p) => <div key={p.id} className="settings-row">
@@ -122,7 +135,7 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
             <span className={p.enabled && p.configured ? "settings-ready" : ""}>{!p.enabled ? "已停用" : p.configured ? "已启用" : "待填写 API Key"}</span>
             {canEditModels && <div className="settings-bar">
               <button disabled={busy || !p.configured} className="console-secondary" onClick={() => check(p)}>检查连接</button>
-              <button disabled={busy} className="console-secondary" onClick={() => { setEditing(p); setNotice(""); setFailure(""); }}>编辑</button>
+              <button disabled={busy} className="console-secondary" onClick={() => openEditor(p)}>编辑</button>
               <button disabled={busy || (!p.enabled && !p.configured)} className="console-link" onClick={() => save(() => setProfileStatus(p))}>{p.enabled ? "停用" : "启用"}</button>
             </div>}
           </div>)}

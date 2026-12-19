@@ -75,10 +75,7 @@ dependencies = [
 dynamic = ["version"]
 
 [project.scripts]
-a2e-server = "a2e.server.main:main"
-a2e = "a2e.server.main:main"
-phoenix = "a2e.server.main:phoenix_main"
-arize-phoenix = "a2e.server.main:phoenix_main"
+evalharbor = "a2e.server.main:main"
 
 [dependency-groups]
 dev = [

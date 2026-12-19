@@ -26,8 +26,10 @@ pip install smolagents a2e-server opentelemetry-sdk opentelemetry-exporter-otlp-
 Start A2E in the background as a collector, which listens on `http://localhost:6006` and default gRPC port 4317.
 Note that A2E does not send data over the internet. It only operates locally on your machine.
 
+From the EvalHarbor repository root, run:
+
 ```shell
-python -m a2e.server.main serve
+uv run --project server --frozen evalharbor serve
 ```
 
 Create an example like this:

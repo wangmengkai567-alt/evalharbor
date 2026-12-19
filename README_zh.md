@@ -20,11 +20,11 @@
 ### Windows PowerShell
 
 ```powershell
-uv sync --project server --frozen --all-packages
-uv sync --project task --frozen --all-packages
+uv sync --project server --frozen --all-packages --python 3.12
+uv sync --project task --frozen --all-packages --python 3.12
 pnpm.cmd --dir ui install --frozen-lockfile
 pnpm.cmd --dir ui build
-uv run --project server --frozen --no-sync a2e serve
+uv run --project server --frozen --no-sync evalharbor serve
 ```
 
 ### Linux 和 macOS
@@ -56,7 +56,7 @@ HTTP 和本地命令收到的数据包含 `instruction`（问题）、`task_id`�
 
 ### 运行第一场网页评测
 
-1. 运行内置基准前，在启动服务的环境中设置 `A2E_MODEL`、`OPENAI_API_BASE` 和 `OPENAI_API_KEY`。如果变量保存在 `.env` 中，可在 PowerShell 启动命令的 `a2e serve` 前加上 `--env-file .env`。Bash 脚本会自动加载已有的 `.env`。
+1. 运行内置基准前，在启动服务的环境中设置 `A2E_MODEL`、`OPENAI_API_BASE` 和 `OPENAI_API_KEY`。如果变量保存在 `.env` 中，可在 PowerShell 启动命令的 `evalharbor serve` 前加上 `--env-file .env`。Bash 脚本会自动加载已有的 `.env`。
 2. 在「评测任务」选择标记为可运行的基准，点击「运行测试」。选择受支持的框架，先用少量样本，核对参数后提交。
 3. 在「实验管理」打开完成的实验，选择样本和运行次数，查看评分及执行轨迹。
 4. 运行第二场实验后，在历史实验中勾选两场并打开「对比分析」。核对配置差异、筛选样本并导出报告。评分差值只使用所有选中实验均有有效评分且评分口径可比的配对样本。

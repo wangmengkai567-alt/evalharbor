@@ -20,11 +20,11 @@ Install [uv](https://docs.astral.sh/uv/), Node.js, and pnpm. Run these commands 
 ### Windows PowerShell
 
 ```powershell
-uv sync --project server --frozen --all-packages
-uv sync --project task --frozen --all-packages
+uv sync --project server --frozen --all-packages --python 3.12
+uv sync --project task --frozen --all-packages --python 3.12
 pnpm.cmd --dir ui install --frozen-lockfile
 pnpm.cmd --dir ui build
-uv run --project server --frozen --no-sync a2e serve
+uv run --project server --frozen --no-sync evalharbor serve
 ```
 
 ### Linux and macOS
@@ -56,7 +56,7 @@ For local Python and commands, set `A2E_LOCAL_AGENT_ROOT` to the absolute parent
 
 ### Run a built-in benchmark
 
-Configure `A2E_MODEL`, `OPENAI_API_BASE`, and `OPENAI_API_KEY` in the server's environment for the built-in runner. If you keep these variables in a local `.env` file, add `--env-file .env` before `a2e serve` in the PowerShell command. The Bash script loads an existing `.env` file automatically.
+Configure `A2E_MODEL`, `OPENAI_API_BASE`, and `OPENAI_API_KEY` in the server's environment for the built-in runner. If you keep these variables in a local `.env` file, add `--env-file .env` before `evalharbor serve` in the PowerShell command. The Bash script loads an existing `.env` file automatically.
 
 Under **评测任务** (Evaluation tasks), choose a runnable benchmark, then select a framework and sample count before submitting.
 

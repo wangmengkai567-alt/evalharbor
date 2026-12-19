@@ -18,7 +18,7 @@ cd eval && uv sync
 
 ```bash
 # Terminal 1 — start the server
-cd server && uv run a2e serve
+cd server && uv run evalharbor serve
 
 # Terminal 2 — follow the walkthrough
 cd task

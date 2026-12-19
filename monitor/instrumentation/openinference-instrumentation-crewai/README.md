@@ -24,8 +24,10 @@ pip install crewai crewai-tools  a2e-server opentelemetry-sdk opentelemetry-expo
 
 Start A2E in the background as a collector. By default, it listens on `http://localhost:6006`. You can visit the app via a browser at the same address. (A2E does not send data over the internet. It only operates locally on your machine.)
 
+From the EvalHarbor repository root, run:
+
 ```shell
-python -m a2e.server.main serve
+uv run --project server --frozen evalharbor serve
 ```
 
 Set up `CrewAIInstrumentor` to trace your crew and send the traces to A2E at the endpoint defined below.

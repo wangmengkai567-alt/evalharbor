@@ -8,7 +8,7 @@ pip install -r examples/requirements.txt
 
 Set `ANTHROPIC_API_KEY` for the example.
 
-You can view traces in **[A2E Cloud](https://example.com/docs/a2e/get-started/get-started-tracing)** (no local server) or run A2E locally (`python -m a2e.server.main serve`) and view at http://127.0.0.1:6006.
+You can view traces in **[A2E Cloud](https://example.com/docs/a2e/get-started/get-started-tracing)** (no local server) or run `uv run --project server --frozen evalharbor serve` from the EvalHarbor repository root and view at http://127.0.0.1:6006.
 
 | Example | Description |
 |--------|-------------|

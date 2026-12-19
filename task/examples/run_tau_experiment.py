@@ -11,8 +11,8 @@ What this script does
 
 Usage
 -----
-    # 1. start a2e in another shell
-    uv run a2e serve
+    # 1. start EvalHarbor in another shell
+    uv run evalharbor serve
 
     # 2. then:
     OPENAI_API_KEY=...  OPENAI_API_BASE=http://.../v1/  \

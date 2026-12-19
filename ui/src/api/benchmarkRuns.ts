@@ -154,7 +154,7 @@ export function isBenchmarkRunActive(run: BenchmarkRun): boolean {
 }
 
 export function getCapabilities(signal: AbortSignal): Promise<Capabilities> {
-  return fetchJSON("/v1/a2e/capabilities", { signal, cache: "no-store" });
+  return fetchJSON("/v1/capabilities", { signal, cache: "no-store" });
 }
 
 export interface GeneratedRequirements {
@@ -165,20 +165,20 @@ export interface GeneratedRequirements {
 
 export function getGeneratedRequirements(dataset: string, version: string, signal: AbortSignal) {
   const params = new URLSearchParams({ dataset, version });
-  return fetchJSON<GeneratedRequirements>(`/v1/a2e/generated-run-requirements?${params}`, { signal });
+  return fetchJSON<GeneratedRequirements>(`/v1/generated-run-requirements?${params}`, { signal });
 }
 
 export function listGeneratedAdapters(signal: AbortSignal): Promise<RunAgentOption[]> {
-  return fetchJSON("/v1/a2e/generated-adapters", { signal });
+  return fetchJSON("/v1/generated-adapters", { signal });
 }
 
 export async function listBenchmarkRuns(signal: AbortSignal): Promise<BenchmarkRun[]> {
-  const result = await fetchJSON<{ jobs: BenchmarkRun[] }>("/v1/a2e/jobs?limit=24", { signal });
+  const result = await fetchJSON<{ jobs: BenchmarkRun[] }>("/v1/jobs?limit=24", { signal });
   return result.jobs;
 }
 
 export function previewBenchmarkRun(request: BenchmarkRunRequest): Promise<RunPreview> {
-  return fetchJSON("/v1/a2e/run-preview", {
+  return fetchJSON("/v1/run-preview", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
@@ -186,7 +186,7 @@ export function previewBenchmarkRun(request: BenchmarkRunRequest): Promise<RunPr
 }
 
 export function startBenchmarkRun(request: BenchmarkRunRequest, preview: RunPreview): Promise<BenchmarkRun> {
-  return fetchJSON("/v1/a2e/run-experiment", {
+  return fetchJSON("/v1/run-experiment", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Idempotency-Key": preview.idempotency_key, "X-Run-Preview": preview.preview_id },
     body: JSON.stringify(request),

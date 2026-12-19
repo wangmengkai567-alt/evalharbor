@@ -29,7 +29,7 @@ async def prevent_access_in_read_only_mode(request: Request) -> None:
     """
     if request.app.state.read_only:
         raise HTTPException(
-            detail="The A2E REST API is disabled in read-only mode.",
+            detail="The REST API is disabled in read-only mode.",
             status_code=403,
         )
 
@@ -76,9 +76,9 @@ def create_v1_router(authentication_enabled: bool) -> APIRouter:
             ]
         ),
     )
-    from ..a2e import a2e_router
+    from ..a2e import router as evaluation_router
 
-    router.include_router(a2e_router)
+    router.include_router(evaluation_router)
     router.include_router(annotation_configs_router)
     router.include_router(annotations_router)
     router.include_router(datasets_router)

@@ -38,8 +38,10 @@ Start the A2E app in the background as a collector. By default, it listens on `h
 
 The A2E app does not send data over the internet. It only operates locally on your machine.
 
+From the EvalHarbor repository root, run:
+
 ```shell
-python -m a2e.server.main serve
+uv run --project server --frozen evalharbor serve
 ```
 
 The following Python code sets up the `LlamaIndexInstrumentor` to trace `llama-index` and send the traces to A2E at the endpoint shown below.

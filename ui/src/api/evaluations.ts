@@ -78,11 +78,11 @@ export interface EvaluationJob {
 }
 
 export function catalog(signal: AbortSignal) {
-  return fetchJSON<MetricCatalog>("/v1/a2e/metric-groups", { signal });
+  return fetchJSON<MetricCatalog>("/v1/metric-groups", { signal });
 }
 
 function path(id: string) {
-  return "/v1/a2e/experiments/" + encodeURIComponent(id) + "/evaluations";
+  return "/v1/experiments/" + encodeURIComponent(id) + "/evaluations";
 }
 
 export function latest(id: string, signal: AbortSignal) {

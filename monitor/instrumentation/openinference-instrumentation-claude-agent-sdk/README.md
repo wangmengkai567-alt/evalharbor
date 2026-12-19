@@ -26,8 +26,10 @@ pip install openinference-instrumentation-claude-agent-sdk claude-agent-sdk a2e-
 
 **Option B – Local A2E:** Start A2E, then run your script:
 
+From the EvalHarbor repository root, run:
+
 ```shell
-python -m a2e.server.main serve
+uv run --project server --frozen evalharbor serve
 ```
 
 Then in Python:

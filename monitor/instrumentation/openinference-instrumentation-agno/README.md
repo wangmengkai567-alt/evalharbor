@@ -25,8 +25,10 @@ pip install agno a2e-server opentelemetry-sdk opentelemetry-exporter-otlp-proto-
 
 Start the A2E app in the background as a collector:
 
+From the EvalHarbor repository root, run:
+
 ```shell
-a2e serve
+uv run --project server --frozen evalharbor serve
 ```
 
 By default, it listens on `http://localhost:6006`. You can visit the app via a browser at the same address.

@@ -377,7 +377,7 @@ def launch_app(
                 "PostgreSQL backend detected in your environment configuration. "
                 "This could be from A2E_SQL_DATABASE_URL or A2E_POSTGRES_* variables. "
                 "launch_app() is designed to work with SQLite for notebook environments. "
-                "To use PostgreSQL, please use 'a2e serve' from the command line instead. "
+                "To use PostgreSQL, please use 'evalharbor serve' from the command line instead. "
                 "Make sure you have the PostgreSQL extras installed: "
                 "pip install 'a2e-server[pg]'"
             )

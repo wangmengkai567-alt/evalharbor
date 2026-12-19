@@ -2,7 +2,7 @@
 # A2E examples — step-by-step walkthrough
 #
 # Requirements:
-#   Terminal 1:  cd task && set -a; . ../.env; set +a && uv run --frozen a2e serve
+#   Terminal 1:  cd task && set -a; . ../.env; set +a && uv run --frozen evalharbor serve
 #   Terminal 2:  cd task && set -a; . ../.env; set +a && bash ../example/run_examples.sh
 #
 # Each step runs a real experiment and pauses so you can browse results at
@@ -17,7 +17,7 @@ echo "=== 0. Pre-flight check ==="
 
 if ! curl -sf http://localhost:6006/healthz > /dev/null 2>&1; then
     echo "✗ A2E server not reachable at http://localhost:6006"
-    echo "  Start it first: cd task && set -a; . ../.env; set +a && uv run --frozen a2e serve"
+    echo "  Start it first: cd task && set -a; . ../.env; set +a && uv run --frozen evalharbor serve"
     exit 1
 fi
 echo "✓ server is up"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install deps, build UI, and start a2e serve.
+# Install deps, build UI, and start EvalHarbor.
 #
 # Prerequisites:
 #   - Python 3.10–3.14
@@ -35,4 +35,4 @@ mkdir -p "$A2E_RUNTIME_TMPDIR"
 export TMPDIR="$A2E_RUNTIME_TMPDIR"
 
 cd server
-exec uv run a2e serve
+exec uv run evalharbor serve

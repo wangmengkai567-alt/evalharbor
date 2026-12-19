@@ -37,7 +37,7 @@ export interface RetryPreview {
   grading?: EvaluationPreview;
 }
 
-const root = "/v1/a2e/jobs";
+const root = "/v1/jobs";
 export function listJobs(page: number, kind: string, status: string, signal: AbortSignal) {
   const query = new URLSearchParams({ page: String(page), limit: "6" });
   if (kind) query.set("kind", kind);

@@ -18,7 +18,7 @@ def main() -> None:
     initialize_settings()
     setup_logging()
 
-    parser = ArgumentParser(prog="a2e", add_help=False)
+    parser = ArgumentParser(prog="evalharbor", add_help=False)
     parser.add_argument("-h", "--help", action="help", help=SUPPRESS)
     subparsers = parser.add_subparsers(dest="command", required=True, help=SUPPRESS)
 
@@ -27,17 +27,6 @@ def main() -> None:
 
     args = parser.parse_args()
     args.func(args)
-
-
-def phoenix_main() -> None:
-    import warnings
-
-    warnings.warn(
-        "The 'phoenix' CLI is deprecated; use 'a2e' instead.",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    main()
 
 
 def initialize_settings() -> None:
@@ -49,7 +38,3 @@ def initialize_settings() -> None:
     Settings.disable_migrations = get_env_disable_migrations()
     Settings.fullstory_org = get_env_fullstory_org()
     Settings.scarf_sh_pixel_id = get_env_scarf_sh_pixel_id()
-
-
-if __name__ == "__main__":
-    main()

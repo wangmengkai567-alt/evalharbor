@@ -2,7 +2,7 @@
 """Offline V2 eval + SQLite writeback for exported official A2E DBs.
 
 Reads experiment_runs/spans from a local SQLite copy, runs AEP evaluators in-process,
-and upserts experiment_run_annotations directly (no a2e serve / HTTP API).
+and upserts experiment_run_annotations directly (without starting the EvalHarbor HTTP server).
 
 Typical layout:
   - Source (read-only): .../zhangmingxuan/gpt-5.6-sol/trajectories/*.db

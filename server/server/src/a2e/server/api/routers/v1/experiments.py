@@ -109,7 +109,7 @@ class WorkspaceSummary(V1RoutesBaseModel):
     experiments: list[Experiment]
 
 
-@router.get("/a2e/workspace", include_in_schema=False)
+@router.get("/workspace", include_in_schema=False)
 async def workspace_summary(request: Request) -> Response:
     """Read the console catalog without per-dataset requests or full run exports."""
     dataset = models.Dataset

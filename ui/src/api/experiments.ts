@@ -18,7 +18,7 @@ type ExperimentRow = Omit<ExperimentSummary, "dataset_name">;
 export async function listWorkspaceData(signal: AbortSignal, etag?: string) {
   const headers = new Headers({ Accept: "application/json" });
   if (etag) headers.set("If-None-Match", etag);
-  const response = await fetch(`${apiBase()}/v1/a2e/workspace`, { headers, signal, cache: "no-store" });
+  const response = await fetch(`${apiBase()}/v1/workspace`, { headers, signal, cache: "no-store" });
   if (response.status === 304) return null;
 
   const { datasets, experiments } = await readJSON<{

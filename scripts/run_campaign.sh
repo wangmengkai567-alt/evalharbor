@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Start an isolated A2E Server and run, resume, or regrade one Campaign.
+# Start an isolated EvalHarbor server and run, resume, or regrade one Campaign.
 
 set -Eeuo pipefail
 
 CALLER_DIR="$(pwd -P)"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TASK_PY="$ROOT/task/.venv/bin/python"
-A2E_BIN="$ROOT/server/.venv/bin/a2e"
+EVALHARBOR_BIN="$ROOT/server/.venv/bin/evalharbor"
 CAMPAIGN_RUNNER="$ROOT/task/examples/run_campaign.py"
 ENV_FILE="$ROOT/.env"
 
@@ -143,7 +143,7 @@ done
 
 [[ -n "$MODE" ]] || die "one of --config, --resume, or --regrade is required"
 [[ -x "$TASK_PY" ]] || die "missing task environment; run: cd task && uv sync --frozen --all-packages"
-[[ -x "$A2E_BIN" ]] || die "missing server environment; run: cd server && uv sync"
+[[ -x "$EVALHARBOR_BIN" ]] || die "missing server environment; run: cd server && uv sync"
 [[ -f "$CAMPAIGN_RUNNER" ]] || die "missing Campaign runner: $CAMPAIGN_RUNNER"
 [[ -f "$ENV_FILE" ]] || die "missing environment file: $ENV_FILE"
 is_port "$HTTP_PORT" || die "invalid HTTP port: $HTTP_PORT"
@@ -251,7 +251,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-"$A2E_BIN" serve >"$SERVER_LOG" 2>&1 &
+"$EVALHARBOR_BIN" serve >"$SERVER_LOG" 2>&1 &
 A2E_PID=$!
 
 READY=0
@@ -261,7 +261,7 @@ for ((attempt = 1; attempt <= START_TIMEOUT; attempt++)); do
     break
   fi
   if ! kill -0 "$A2E_PID" 2>/dev/null; then
-    echo "A2E Server exited before becoming ready; log: $SERVER_LOG" >&2
+    echo "EvalHarbor exited before becoming ready; log: $SERVER_LOG" >&2
     tail -100 "$SERVER_LOG" >&2 || true
     exit 1
   fi

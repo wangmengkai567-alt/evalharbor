@@ -127,7 +127,7 @@ class _JobRoute(APIRoute):
         return handle
 
 
-a2e_router = APIRouter(prefix="/a2e", tags=["A2E"], route_class=_JobRoute)
+router = APIRouter(tags=["evaluation"], route_class=_JobRoute)
 
 
 # ─── routes ─────────────────────────────────────────────────────────────
@@ -146,7 +146,7 @@ ProfileStorage = Annotated[EncryptionService, Depends(_require_profile_storage)]
 _profile_write = [Depends(is_not_locked)]
 
 
-@a2e_router.get("/model-profiles")
+@router.get("/model-profiles")
 async def get_profiles(request: Request) -> dict[str, Any]:
     admin = is_admin(request)
     if not can_access_managed_credentials(request):
@@ -175,7 +175,7 @@ async def get_profiles(request: Request) -> dict[str, Any]:
     }
 
 
-@a2e_router.post("/model-profiles", dependencies=_profile_write, status_code=201)
+@router.post("/model-profiles", dependencies=_profile_write, status_code=201)
 async def create_profile(
     request: Request, body: ProfileCreate, storage: ProfileStorage,
 ) -> dict[str, Any]:
@@ -189,7 +189,7 @@ async def create_profile(
         return profile_view(row, True, decrypt=storage.decrypt)
 
 
-@a2e_router.put("/model-profiles/{profile_id}", dependencies=_profile_write)
+@router.put("/model-profiles/{profile_id}", dependencies=_profile_write)
 async def edit_profile(
     request: Request, profile_id: str, body: ProfileEdit, storage: ProfileStorage,
 ) -> dict[str, Any]:
@@ -204,7 +204,7 @@ async def edit_profile(
     )
 
 
-@a2e_router.patch("/model-profiles/{profile_id}", dependencies=_profile_write)
+@router.patch("/model-profiles/{profile_id}", dependencies=_profile_write)
 async def set_profile_status(
     request: Request, profile_id: str, body: ProfileStatus, storage: ProfileStorage,
 ) -> dict[str, Any]:
@@ -241,7 +241,7 @@ async def _update_profile(
         return profile_view(row, True, decrypt=decrypt)
 
 
-@a2e_router.post("/model-profiles/{profile_id}/check")
+@router.post("/model-profiles/{profile_id}/check")
 async def check_profile(
     request: Request, profile_id: str, storage: ProfileStorage,
 ) -> dict[str, str]:
@@ -253,22 +253,22 @@ async def check_profile(
     return {"status": await check_connection(resolved)}
 
 
-@a2e_router.get("/registry")
+@router.get("/registry")
 def get_registry() -> JSONResponse:
     return JSONResponse(load_registry())
 
 
-@a2e_router.get("/capabilities")
+@router.get("/capabilities")
 async def get_capabilities() -> dict[str, Any]:
     return await capabilities()
 
 
-@a2e_router.get("/run-options")
+@router.get("/run-options")
 async def get_workspace_run_options() -> dict[str, list[str]]:
     return (await capabilities())["options"]
 
 
-@a2e_router.get("/generated-run-requirements")
+@router.get("/generated-run-requirements")
 async def generated_run_requirements(
     request: Request, dataset: str, version: str,
 ) -> dict[str, Any]:
@@ -338,14 +338,14 @@ async def _generated_dataset_command(
     return generated_command(selection, adapter, judge, requirements, settings)
 
 
-@a2e_router.get("/generated-adapters")
+@router.get("/generated-adapters")
 async def list_generated_adapters(request: Request) -> list[dict[str, Any]]:
     if not can_access_managed_credentials(request):
         return []
     return await list_adapters(request, management=False)
 
 
-@a2e_router.get("/adapter-settings")
+@router.get("/adapter-settings")
 async def get_adapter_settings(request: Request) -> dict[str, Any]:
     allowed = can_access_managed_credentials(request)
     admin = allowed and is_admin(request)
@@ -359,14 +359,14 @@ async def get_adapter_settings(request: Request) -> dict[str, Any]:
     }
 
 
-@a2e_router.post("/adapter-settings", dependencies=[Depends(is_not_locked)], status_code=201)
+@router.post("/adapter-settings", dependencies=[Depends(is_not_locked)], status_code=201)
 async def create_adapter_settings(
     request: Request, body: AdapterInput,
 ) -> dict[str, Any]:
     return await save_adapter(request, body)
 
 
-@a2e_router.put("/adapter-settings/{adapter_id}", dependencies=[Depends(is_not_locked)])
+@router.put("/adapter-settings/{adapter_id}", dependencies=[Depends(is_not_locked)])
 async def edit_adapter_settings(
     request: Request, adapter_id: AdapterId, body: AdapterEdit,
 ) -> dict[str, Any]:
@@ -375,7 +375,7 @@ async def edit_adapter_settings(
     )
 
 
-@a2e_router.put("/adapter-settings/{adapter_id}/dataset", dependencies=[Depends(is_not_locked)])
+@router.put("/adapter-settings/{adapter_id}/dataset", dependencies=[Depends(is_not_locked)])
 async def set_adapter_dataset(
     request: Request, adapter_id: AdapterId, body: DatasetAssignment,
 ) -> dict[str, Any]:
@@ -411,7 +411,7 @@ def _preview_id(command: ExperimentCommand) -> str:
     return sha256(json.dumps(command.snapshot, sort_keys=True).encode()).hexdigest()
 
 
-@a2e_router.post("/run-preview", dependencies=[Depends(is_not_locked)])
+@router.post("/run-preview", dependencies=[Depends(is_not_locked)])
 async def preview_experiment(
     request: Request, req: ExperimentRunRequest,
     idempotency_key: Annotated[UUID | None, Header()] = None,
@@ -424,7 +424,7 @@ async def preview_experiment(
     }
 
 
-@a2e_router.post("/run-experiment", dependencies=[Depends(is_not_locked)])
+@router.post("/run-experiment", dependencies=[Depends(is_not_locked)])
 async def run_experiment(
     request: Request,
     req: ExperimentRunRequest,
@@ -451,13 +451,13 @@ async def run_experiment(
     return JSONResponse(jsonable_encoder(payload))
 
 
-@a2e_router.get("/metric-groups")
+@router.get("/metric-groups")
 async def metric_groups() -> dict[str, Any]:
     return (await asyncio.to_thread(runtime)).catalog()
 
 
-@a2e_router.post("/experiments/{experiment_id}/evaluations/preview",
-                 dependencies=[Depends(is_not_locked)])
+@router.post("/experiments/{experiment_id}/evaluations/preview",
+             dependencies=[Depends(is_not_locked)])
 async def evaluation_preview(
     request: Request, experiment_id: str, body: EvaluationRequest,
 ) -> dict[str, Any]:
@@ -468,8 +468,8 @@ async def evaluation_preview(
     return plan.preview
 
 
-@a2e_router.post("/experiments/{experiment_id}/evaluations",
-                 dependencies=[Depends(is_not_locked)], status_code=202)
+@router.post("/experiments/{experiment_id}/evaluations",
+             dependencies=[Depends(is_not_locked)], status_code=202)
 async def evaluate(
     request: Request, experiment_id: str, body: EvaluationRequest,
 ) -> dict[str, Any]:
@@ -481,14 +481,14 @@ async def evaluate(
     )
 
 
-@a2e_router.get("/experiments/{experiment_id}/evaluations")
+@router.get("/experiments/{experiment_id}/evaluations")
 async def evaluation_progress(
     request: Request, experiment_id: str, job_id: str | None = None,
 ) -> dict[str, Any] | None:
     return await latest(request.app.state.db, experiment_key(experiment_id), job_id)
 
 
-@a2e_router.get("/experiments/{experiment_id}/outcome")
+@router.get("/experiments/{experiment_id}/outcome")
 async def get_experiment_outcome(request: Request, experiment_id: str) -> dict[str, Any]:
     try:
         row_id = from_global_id_with_expected_type(GlobalID.from_id(experiment_id), "Experiment")
@@ -500,12 +500,12 @@ async def get_experiment_outcome(request: Request, experiment_id: str) -> dict[s
     return result
 
 
-@a2e_router.get("/jobs/{job_id}")
+@router.get("/jobs/{job_id}")
 async def get_job(request: Request, job_id: str) -> JSONResponse:
     return JSONResponse(jsonable_encoder(await jobs.detail(request.app.state.db, job_id)))
 
 
-@a2e_router.get("/jobs")
+@router.get("/jobs")
 async def list_jobs(
     request: Request, limit: Annotated[int | None, Query(ge=1, le=100)] = None,
     page: Annotated[int | None, Query(ge=1)] = None,
@@ -518,24 +518,19 @@ async def list_jobs(
     return JSONResponse(jsonable_encoder({"jobs": [serialize_job(job) for job in recent]}))
 
 
-@a2e_router.get("/", include_in_schema=False)
-def aep_root() -> JSONResponse:
-    return JSONResponse({"name": "A2E", "ui": "/?view=tasks"})
-
-
-@a2e_router.post("/jobs/{job_id}/cancel", dependencies=[Depends(is_not_locked)])
+@router.post("/jobs/{job_id}/cancel", dependencies=[Depends(is_not_locked)])
 async def cancel_job(request: Request, job_id: str) -> dict[str, Any]:
     return await jobs.cancel(request, job_id)
 
 
-@a2e_router.post("/jobs/{job_id}/retry/preview", dependencies=[Depends(is_not_locked)])
+@router.post("/jobs/{job_id}/retry/preview", dependencies=[Depends(is_not_locked)])
 async def preview_retry(
     request: Request, job_id: str, body: RetryRequest,
 ) -> dict[str, Any]:
     return await _retry(request, job_id, body, submit=False)
 
 
-@a2e_router.post("/jobs/{job_id}/retry", dependencies=[Depends(is_not_locked)], status_code=202)
+@router.post("/jobs/{job_id}/retry", dependencies=[Depends(is_not_locked)], status_code=202)
 async def retry_job(request: Request, job_id: str, body: RetryRequest) -> dict[str, Any]:
     return await _retry(request, job_id, body, submit=True)
 

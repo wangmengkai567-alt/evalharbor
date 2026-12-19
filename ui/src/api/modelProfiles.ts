@@ -24,7 +24,7 @@ export interface ProfileList {
   profiles: ModelProfile[];
 }
 
-const path = "/v1/a2e/model-profiles";
+const path = "/v1/model-profiles";
 
 export function listProfiles(signal: AbortSignal) {
   return fetchJSON<ProfileList>(path, { signal });

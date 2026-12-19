@@ -28,8 +28,10 @@ pip install openinference-instrumentation-anthropic anthropic a2e-server opentel
 ```
 
 You can start A2E with the following terminal command:
+From the EvalHarbor repository root, run:
+
 ```shell
-python -m a2e.server.main serve
+uv run --project server --frozen evalharbor serve
 ````
 By default, A2E listens on `http://localhost:6006`. You can visit the app via a browser at the same address. (A2E does not send data over the internet. It only operates locally on your machine.)
 

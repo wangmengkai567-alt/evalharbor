@@ -4,15 +4,15 @@
 # After the restructure, `server` was pulled out of eval/ to become the hub that
 # ui/eval/task depend on. This task workspace is the integrated runtime: it
 # includes the A2E backend (../server/server) AND every dataset/agent/runner,
-# so `cd task && uv run a2e serve` reproduces the single-URL experience with
-# the /a2e launcher able to start experiments.
+# so `cd task && uv run evalharbor serve` reproduces the single-URL experience with
+# the Web console able to start experiments.
 #
 # Cross-layer members (monitor/, server/, eval/) are pulled in via ../ member
 # paths below and resolved as workspace members ({ workspace = true } sources).
 #
 # Day-to-day (run from task/):
 #   uv sync                       # install task + monitor/server/eval members editable
-#   uv run a2e serve          # single-URL integrated server (UI + API + /a2e)
+#   uv run evalharbor serve          # single-URL integrated server (UI and API)
 
 [project]
 name = "ageneval-a2e"

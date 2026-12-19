@@ -25,8 +25,10 @@ pip install openinference-instrumentation-openai "openai>=1.26" a2e-server opent
 Start the a2e server so that it is ready to collect traces.
 The A2E server runs entirely on your machine and does not send data over the internet.
 
+From the EvalHarbor repository root, run:
+
 ```shell
-python -m a2e.server.main serve
+uv run --project server --frozen evalharbor serve
 ```
 
 In a python file, setup the `OpenAIInstrumentor` and configure the tracer to send traces to A2E.

@@ -321,13 +321,14 @@ class Static(StaticFiles):
         try:
             response = await super().get_response(path, scope)
         except HTTPException as exc:
-            if exc.status_code != 404 or Path(path).parts[:1] == ("assets",):
+            if exc.status_code != 404 or Path(path).parts[:1] in (("assets",), ("v1",)):
                 raise
             # Render the SPA shell for client-side routes.
             request = Request(scope)
             response = templates.TemplateResponse(
                 request=request,
                 name="index.html",
+                headers={"Cache-Control": "no-cache"},
                 context={
                     "basename": get_root_path(scope),
                     "platform_version": a2e_version,

@@ -36,7 +36,7 @@ interface AdapterList {
   adapters: AdapterSettings[];
 }
 
-const path = "/v1/a2e/adapter-settings";
+const path = "/v1/adapter-settings";
 
 export function listAdapterSettings(signal: AbortSignal) {
   return fetchJSON<AdapterList>(path, { signal });

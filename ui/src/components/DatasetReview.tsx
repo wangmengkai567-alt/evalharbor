@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import type { AgentChoice } from "../api/adapterSettings";
 import {
   CASE_CATEGORIES, datasetVersionLabel, publishGeneratedDataset, type AgentProject, type DatasetDraft,
   type CaseCategory, type GeneratedCase, type PublishedDataset,
@@ -101,15 +102,16 @@ interface Props {
   draft: DatasetDraft;
   datasets?: PublishedDataset[];
   source?: PublishedDataset;
+  agent?: AgentChoice;
   backLabel?: string;
   onPublish: (dataset: PublishedDataset, count: number) => void;
   onBack: () => void;
 }
 
-export function DatasetReview({ project, draft, datasets = [], source, backLabel = "返回项目信息", onPublish, onBack }: Props) {
+export function DatasetReview({ project, draft, datasets = [], source, agent, backLabel = "返回项目信息", onPublish, onBack }: Props) {
   const [items, setItems] = useState(() => draft.cases.map((item, index) => editCase(item, index + 1)));
   const [targetId, setTargetId] = useState(source?.dataset_id ?? "");
-  const [targets] = useState(() => datasets.filter((item) => item.project_name === project.name));
+  const [targets] = useState(() => datasets.filter((item) => item.project_name === project.name && (!agent || item.agent_id === agent.id)));
   const target = targets.find((item) => item.dataset_id === targetId);
   const [datasetName, setDatasetName] = useState(`${project.name.slice(0, 112)}评测集`);
   const [busy, setBusy] = useState(false);
@@ -133,8 +135,8 @@ export function DatasetReview({ project, draft, datasets = [], source, backLabel
       const name = target ? target.name : datasetName.trim();
       const version = await publishGeneratedDataset(name, project, {
         cases, generator_model: draft.generator_model, generator_profile: draft.generator_profile,
-      }, target);
-      onPublish({ name, project_name: project.name, dataset_id: version.dataset_id, latest_version_id: version.version_id }, cases.length);
+      }, target, agent);
+      onPublish({ name, project_name: project.name, dataset_id: version.dataset_id, latest_version_id: version.version_id, agent_id: agent?.id ?? target?.agent_id }, cases.length);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {

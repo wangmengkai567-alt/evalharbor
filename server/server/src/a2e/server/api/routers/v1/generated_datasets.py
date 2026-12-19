@@ -22,10 +22,17 @@ from a2e.db.insertion.dataset import (
     bulk_insert_dataset_examples,
     insert_dataset_version,
 )
+from a2e.server.agent_projects import AgentProject, Name, StrictModel
 from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.authorization import is_not_locked
 from a2e.server.bearer_auth import A2EUser
 from a2e.server.dml_event import DatasetInsertEvent
+from a2e.server.generated_adapters import (
+    AdapterChoice,
+    bind_dataset,
+    require_adapter_admin,
+    require_current_adapter,
+)
 from a2e.server.model_profiles import ProfileChoice, profile_decrypt, resolve_profile, snapshot
 
 from .datasets import (
@@ -37,15 +44,12 @@ from .datasets import (
 )
 from .generated_cases import (
     MAX_CASES,
-    AgentProject,
     Category,
     DatasetFile,
     GeneratedCase,
     ImportPreview,
     ImportRequest,
-    Name,
     ReviewCase,
-    StrictModel,
     case_errors,
     preview_import,
 )
@@ -60,6 +64,7 @@ class DraftRequest(StrictModel):
     project: AgentProject
     categories: list[Category] = Field(min_length=1, max_length=3)
     count: int = Field(ge=1, le=MAX_CASES)
+    agent: AdapterChoice | None = None
 
 
 class Cases(StrictModel):
@@ -74,6 +79,7 @@ class DraftResponse(StrictModel):
 
 class ReviewedDraft(DatasetFile):
     generator_profile: ProfileChoice | None = None
+    agent: AdapterChoice | None = None
 
     async def generator_snapshot(self, request: Request) -> dict[str, Any]:
         if not self.generator_profile:
@@ -123,6 +129,15 @@ class PublishedDataset(UploadDatasetData):
     name: str
     project_name: str
     latest_version_id: str
+    agent_id: str | None = None
+
+
+async def _check_agent_project(
+    session: AsyncSession, agent: AdapterChoice, project: AgentProject,
+) -> None:
+    row = await require_current_adapter(session, agent)
+    if row.project != project.model_dump():
+        raise HTTPException(409, "请使用智能体当前保存的测试要求生成用例。")
 
 
 @router.get("")
@@ -142,6 +157,7 @@ async def list_generated_datasets(request: Request) -> list[PublishedDataset]:
             models.Dataset.id,
             models.Dataset.name,
             project_name,
+            models.Dataset.metadata_["agent_adapter_id"].as_string(),
             versions.c.first_id,
             versions.c.latest_id,
         )
@@ -153,6 +169,7 @@ async def list_generated_datasets(request: Request) -> list[PublishedDataset]:
         .order_by(models.Dataset.id.desc())
     )
     async with request.app.state.db() as session:
+        rows = await session.execute(statement)
         return [
             PublishedDataset(
                 name=name,
@@ -160,10 +177,9 @@ async def list_generated_datasets(request: Request) -> list[PublishedDataset]:
                 dataset_id=str(GlobalID(DATASET_NODE_NAME, str(dataset_id))),
                 version_id=str(GlobalID(DATASET_VERSION_NODE_NAME, str(first_id))),
                 latest_version_id=str(GlobalID(DATASET_VERSION_NODE_NAME, str(latest_id))),
+                agent_id=agent_id,
             )
-            for dataset_id, name, agent_name, first_id, latest_id in await session.execute(
-                statement
-            )
+            for dataset_id, name, agent_name, agent_id, first_id, latest_id in rows
         ]
 
 
@@ -226,6 +242,10 @@ async def _generate_cases(request: DraftRequest, model: str, base_url: str, api_
 
 @router.post("/draft")
 async def generate_draft(request: DraftRequest, http_request: Request) -> DraftResponse:
+    if request.agent:
+        require_adapter_admin(http_request)
+        async with http_request.app.state.db() as session:
+            await _check_agent_project(session, request.agent, request.project)
     categories = set(request.categories)
     if len(categories) != len(request.categories) or request.count < len(categories):
         raise HTTPException(422, "类别不能重复，生成数量至少等于所选类别数。")
@@ -304,11 +324,15 @@ def _user_id(request: Request) -> int | None:
 
 @router.post("", status_code=201)
 async def publish_dataset(body: PublishRequest, request: Request) -> UploadDatasetResponseBody:
+    if body.agent:
+        require_adapter_admin(request)
     examples = _examples(body)
     provenance = await body.generator_snapshot(request)
     existing_name = select(models.Dataset.id).where(models.Dataset.name == body.name)
     try:
         async with request.app.state.db() as session:
+            if body.agent:
+                await _check_agent_project(session, body.agent, body.project)
             if await session.scalar(existing_name) is not None:
                 raise HTTPException(409, "数据集名称已存在，请使用其他名称或选择发布新版本。")
             event = await add_dataset_examples(
@@ -320,10 +344,16 @@ async def publish_dataset(body: PublishRequest, request: Request) -> UploadDatas
                     "agent_project": body.project.model_dump(mode="json"),
                     "generator_model": body.generator_model,
                     **provenance,
+                    **({
+                        "agent_adapter_id": body.agent.id,
+                        "agent_adapter_version": body.agent.version,
+                    } if body.agent else {}),
                 },
                 examples=examples,
                 user_id=_user_id(request),
             )
+            if event and body.agent:
+                await bind_dataset(session, body.agent, event.dataset_version_id)
     except (IntegrityError, SQLiteIntegrityError) as exc:
         async with request.app.state.db() as session:
             exists = await session.scalar(existing_name)
@@ -454,11 +484,17 @@ async def publish_version(
     dataset_id: str,
     body: VersionRequest,
 ) -> UploadDatasetResponseBody:
+    if body.agent:
+        require_adapter_admin(request)
     examples = {example.metadata["task_id"]: example for example in _examples(body)}
     provenance = await body.generator_snapshot(request)
     expected = _node_id(body.latest_version_id, DATASET_VERSION_NODE_NAME)
     async with request.app.state.db() as session:
         dataset = await _dataset(session, dataset_id, lock=True)
+        if body.agent:
+            await _check_agent_project(session, body.agent, body.project)
+            if dataset.metadata_.get("agent_adapter_id") != body.agent.id:
+                raise HTTPException(422, "共享测试集可直接复用，请为此智能体发布自己的测试集。")
         if dataset.metadata_["agent_project"]["name"] != body.project.name:
             raise HTTPException(422, "项目名称与目标测试集不一致。")
         if dataset.metadata_.get("generator_model") != body.generator_model:
@@ -468,7 +504,11 @@ async def publish_version(
         version_id = await insert_dataset_version(
             session,
             dataset.id,
-            metadata={"agent_project": project, **provenance},
+            metadata={
+                "agent_project": project,
+                **provenance,
+                **({"agent_adapter_version": body.agent.version} if body.agent else {}),
+            },
             created_at=created_at,
             user_id=_user_id(request),
         )
@@ -524,6 +564,8 @@ async def publish_version(
             created_at=created_at,
         )
         saved_id = dataset.id
+        if body.agent:
+            await bind_dataset(session, body.agent, version_id)
     request.state.event_queue.put(DatasetInsertEvent((saved_id,)))
     return UploadDatasetResponseBody(
         data=UploadDatasetData(

@@ -38,6 +38,7 @@ interface Props {
   run: BenchmarkRun | undefined;
   versionError?: string;
   initialVersionId?: string;
+  pinnedAgentId?: string;
   onClose: () => void;
   onSubmitted: (run: BenchmarkRun) => void;
   onCreate: () => void;
@@ -45,7 +46,7 @@ interface Props {
 }
 
 export function BenchmarkRunDialog({
-  dataset, name, generated, agents, agentsError, capabilities, refreshCapabilities, experiments, run, versionError, initialVersionId, onClose, onSubmitted, onCreate, onViewResult,
+  dataset, name, generated, agents, agentsError, capabilities, refreshCapabilities, experiments, run, versionError, initialVersionId, pinnedAgentId, onClose, onSubmitted, onCreate, onViewResult,
 }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [confirmation, setConfirmation] = useState<{ request: BenchmarkRunRequest; preview: RunPreview }>();
@@ -53,7 +54,7 @@ export function BenchmarkRunDialog({
   const [cancelling, setCancelling] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const submittingRef = useRef(false);
-  const [agentId, setAgentId] = useState(run?.agent ?? "");
+  const [agentId, setAgentId] = useState(run?.agent ?? pinnedAgentId ?? "");
   const [versionId, setVersionId] = useState(run?.version_id ?? initialVersionId ?? "");
   const [versions, setVersions] = useState<SavedDatasetVersion[] | null>(null);
   const [versionsError, setVersionsError] = useState("");
@@ -125,6 +126,7 @@ export function BenchmarkRunDialog({
       if (generated && selectedVersion) {
         request = {
           dataset, agent: selectedAgent.id, n: "all", version_id: selectedVersion.version_id,
+          use_agent_dataset: pinnedAgentId ? true : undefined,
           judge_profile: requirements?.needs_judge ? judge : undefined,
         };
       } else if (!generated) {
@@ -249,7 +251,8 @@ export function BenchmarkRunDialog({
           {showRunForm ? (
             <fieldset className="bench-run-setup" disabled={busy || Boolean(confirmation)}>
               <legend>基本设置</legend>
-              {generated ? (
+              {generated && pinnedAgentId && versionId && <p>{datasetVersionLabel(versionId)} · {selectedAgent?.label ?? "智能体暂不可运行"}</p>}
+              {generated && !pinnedAgentId ? (
                 <label>可选版本
                   <select required value={selectedVersion?.version_id ?? ""} disabled={!versions?.length} onChange={(event) => { setRequirements(undefined); setVersionId(event.currentTarget.value); }}>
                     {!versions?.length ? <option value="">{versions === null && !versionsError ? "正在加载版本…" : "暂无可用版本"}</option> : null}
@@ -260,13 +263,13 @@ export function BenchmarkRunDialog({
                   </select>
                 </label>
               ) : null}
-              <label>{generated ? "智能体适配器" : "智能体框架"}
+              {!pinnedAgentId && <label>{generated ? "智能体" : "智能体框架"}
                 <select value={selectedAgent?.id ?? ""} disabled={!agents?.length} onChange={(event) => setAgentId(event.currentTarget.value)}>
                   {!agents?.length ? <option value="">{agents === null && !agentsError ? "正在加载适配器…" : "暂无可用选项"}</option> : null}
                   {agents?.length && !selectedAgent ? <option value="" disabled>原选项已停用，请重新选择</option> : null}
                   {agents?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                 </select>
-              </label>
+              </label>}
               {selectedVersion && !requirements && !requirementError && <small>正在核对评分要求…</small>}
               {requirementError && <span role="alert">{requirementError}</span>}
               {requirements?.needs_judge && <ProfileSelect state={profiles} purpose="judge" value={judge}

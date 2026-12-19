@@ -13,10 +13,10 @@ from a2e.client import AsyncClient
 from a2e.client.resources.experiments.types import Experiment
 from a2e.client.utils.config import get_base_url, get_env_client_headers
 from a2e.evals.llm import LLM
-from ageneval.task.core import TaskInput, TaskTrace, setup_instrumentation
+from ageneval.task.core import AgentRunner, TaskInput, TaskTrace, setup_instrumentation
 from ageneval.task.core.instrumentation import shutdown
+from configured_agent import AgentExecutionError, configured_agent
 from experiment_result import finish_experiment, record_creation, redact_credentials
-from kb_mywmk_agent import KnowledgeBaseAgent
 from openinference.instrumentation import suppress_tracing
 
 RUN_SETTINGS = {
@@ -157,7 +157,8 @@ def _correctness(output: dict[str, Any] | None) -> dict[str, Any]:
 
 
 async def _run(
-    args: argparse.Namespace, agent: KnowledgeBaseAgent, judge_input: dict[str, str] | None,
+    args: argparse.Namespace, agent: AgentRunner, access_token: str | None,
+    judge_input: dict[str, str] | None,
 ) -> None:
     a2e_url = args.base_url or str(get_base_url())
     client = AsyncClient(base_url=a2e_url)
@@ -178,7 +179,7 @@ async def _run(
     judge = None
     if any(example["output"]["answer_mode"] == "rubric" for example in dataset.examples):
         judge = _build_judge(dataset.metadata.get("generator_model"), judge_input)
-    credentials = (agent.access_token, judge_input["api_key"] if judge_input else None)
+    credentials = (access_token, judge_input["api_key"] if judge_input else None)
 
     async def run_case(input: dict, expected: dict, metadata: dict) -> dict:
         task = TaskInput(
@@ -190,6 +191,8 @@ async def _run(
             trace = await asyncio.wait_for(agent.run(task), timeout=_AGENT_SECONDS)
         except TimeoutError:
             return {"status": "timeout", "error": "Agent 执行超时。"}
+        except AgentExecutionError as exc:
+            return {"status": "error", "error": str(exc)}
         except Exception as exc:
             return {"status": "error", "error": f"Agent 执行失败 ({type(exc).__name__})"}
         grade_report = await _grade_report(task, trace, expected, judge)
@@ -290,11 +293,8 @@ def main() -> None:
     args = parser.parse_args()
     private = json.load(sys.stdin)
     settings = private["adapter"]
-    agent = KnowledgeBaseAgent(
-        knowledge_base_ids=tuple(settings["knowledge_base_ids"]),
-        access_token=settings["access_token"],
-    )
-    asyncio.run(_run(args, agent, private["judge"]))
+    agent = configured_agent(settings)
+    asyncio.run(_run(args, agent, settings["access_token"], private["judge"]))
 
 
 if __name__ == "__main__":

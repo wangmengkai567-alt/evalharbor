@@ -59,7 +59,9 @@ export function Deck({
     || defaultExperimentId(availableExperiments, benchmarks) || availableExperiments[0]?.id || experiments.find((exp) => !exp.versionError)?.id;
   const { capabilities, refreshCapabilities, options, optionsError, adapters, adaptersError, runs, runsError, track } = runState;
   const runnableBenchmarks = useMemo(() => options && new Set(Object.keys(options)), [options]);
-  const [runDialog, setRunDialog] = useState<{ dataset: string; jobId?: string; versionId?: string; generatedName?: string } | null>(null);
+  const [runDialog, setRunDialog] = useState<{
+    dataset: string; jobId?: string; versionId?: string; generatedName?: string; agentId?: string;
+  } | null>(null);
   const [autoOpenJobId, setAutoOpenJobId] = useState<string | null>(null);
   const [requestedResult, setRequestedResult] = useState<{ id: string; panel: 1 | 2 } | null>(null);
   const runBenchmark = benchmarks.find((benchmark) => benchKey(benchmark) === runDialog?.dataset);
@@ -113,7 +115,7 @@ export function Deck({
 
   function onNewRun(run: BenchmarkRun) {
     track(run);
-    setRunDialog({ dataset: run.version_id ? run.dataset : catalogId(run.dataset), jobId: run.id, generatedName: runDialog?.generatedName });
+    setRunDialog({ ...runDialog, dataset: run.version_id ? run.dataset : catalogId(run.dataset), jobId: run.id });
     setAutoOpenJobId(run.id);
   }
 
@@ -244,7 +246,7 @@ export function Deck({
 
       <section className="workspace-view" aria-labelledby="dataset-page-title" hidden={page !== "datasets"}>
         <div className="workspace-result-header console-page-heading">
-          <h1 id="dataset-page-title">测试集管理</h1>
+          <h1 id="dataset-page-title">智能体评测</h1>
         </div>
         <DatasetWorkshop
           active={page === "datasets"}
@@ -253,7 +255,8 @@ export function Deck({
           runs={runs.filter((run) => Boolean(run.version_id))}
           runsError={runsError}
           agentName={generatedAgentName}
-          onRun={(dataset, name, jobId, versionId) => setRunDialog({ dataset, generatedName: name, jobId, versionId })}
+          onRun={(dataset, name, jobId, versionId, agentId) => setRunDialog({ dataset, generatedName: name, jobId, versionId, agentId })}
+          onAgentsChanged={runState.refreshAdapters}
           onExperimentSelect={(id) => navigate("evaluation", id)}
         />
       </section>
@@ -265,6 +268,7 @@ export function Deck({
           name={runDialog.generatedName ?? benchmarkName(runDialog.dataset)}
           generated={generatedDialog}
           initialVersionId={runDialog.versionId}
+          pinnedAgentId={runDialog.agentId}
           agents={generatedDialog ? adapters : options && (options[runDialog.dataset] ?? []).map((id) => ({ id, label: `${agentDisplayName(id)}（${id}）` }))}
           capabilities={capabilities}
           refreshCapabilities={refreshCapabilities}
@@ -276,7 +280,7 @@ export function Deck({
           versionError={experiments.find((exp) => exp.id === selectedJob?.experiment_id)?.versionError}
           onClose={() => setRunDialog(null)}
           onSubmitted={onNewRun}
-          onCreate={() => setRunDialog({ dataset: runDialog.dataset, generatedName: runDialog.generatedName })}
+          onCreate={() => setRunDialog({ ...runDialog, jobId: undefined })}
           onViewResult={viewResult}
         />
       ) : null}

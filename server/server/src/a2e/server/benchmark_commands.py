@@ -78,6 +78,7 @@ class GeneratedRunRequest(BaseModel):
     extensions: ExtensionSelection | None = None
     judge_profile: ProfileChoice | None = None
     version_id: str = Field(min_length=1)
+    use_agent_dataset: bool = False
     n: Literal["all"] = "all"
 
 

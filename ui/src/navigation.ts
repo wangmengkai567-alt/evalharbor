@@ -58,7 +58,7 @@ export const PAGE_LABELS = {
   experiments: "实验管理",
   trace: "执行轨迹",
   evaluation: "评估分析",
-  datasets: "测试集管理",
+  datasets: "智能体评测",
   settings: "系统设置",
 } satisfies Record<ConsolePage, string>;
 

@@ -3,12 +3,13 @@ import type { BenchmarkRun } from "../api/benchmarkRuns";
 import { datasetVersionLabel, listGeneratedDatasets, type PublishedDataset } from "../api/generatedDatasets";
 import type { ExperimentSummary } from "../api/types";
 import "../styles/datasetWorkshop.css";
+import { AgentAdapterSettings } from "./AgentAdapterSettings";
 import { BenchmarkRunList } from "./BenchmarkRunList";
 import { DatasetGenerator } from "./DatasetGenerator";
 import { DatasetImport } from "./DatasetImport";
 import { DatasetVersions } from "./DatasetVersions";
 
-const modes = ["AI 生成", "导入文件", "历史版本"] as const;
+const modes = ["智能体", "AI 生成", "导入文件", "历史版本"] as const;
 
 interface Props {
   active: boolean;
@@ -17,14 +18,15 @@ interface Props {
   runs: BenchmarkRun[];
   runsError: string;
   agentName: (id: string) => string;
-  onRun: (dataset: string, name: string, jobId?: string, versionId?: string) => void;
+  onRun: (dataset: string, name: string, jobId?: string, versionId?: string, agentId?: string) => void;
+  onAgentsChanged: () => void;
   onExperimentSelect: (id: string) => void;
 }
 
 export function DatasetWorkshop(props: Props) {
   const { active } = props;
   const [datasets, setDatasets] = useState<PublishedDataset[] | null>(null);
-  const [mode, setMode] = useState<typeof modes[number]>("AI 生成");
+  const [mode, setMode] = useState<typeof modes[number]>("智能体");
   const [datasetId, setDatasetId] = useState("");
   const [publishedVersion, setPublishedVersion] = useState("");
   const [notice, setNotice] = useState("");
@@ -51,6 +53,10 @@ export function DatasetWorkshop(props: Props) {
     history(dataset.dataset_id);
     setPublishedVersion(dataset.latest_version_id);
     setNotice(`已发布 ${dataset.name} · ${datasetVersionLabel(dataset.latest_version_id)}，共 ${count} 条用例。`);
+    updateDatasets(dataset);
+  }
+
+  function updateDatasets(dataset: PublishedDataset) {
     setDatasets((items) => [dataset, ...(items ?? []).filter((item) => item.dataset_id !== dataset.dataset_id)]);
   }
 
@@ -58,7 +64,7 @@ export function DatasetWorkshop(props: Props) {
     <article className="panel dataset-workshop">
       <div className="dataset-layout">
         <section className="dataset-card" aria-labelledby="dataset-workshop-title">
-          <h2 id="dataset-workshop-title">测试集工作区</h2>
+          <h2 id="dataset-workshop-title">评测工作区</h2>
           <div className="dataset-actions" role="group" aria-label="测试集操作">
             {modes.map((name) => <button key={name} type="button" aria-pressed={mode === name}
               className={mode === name ? "dataset-primary" : "dataset-secondary"}
@@ -69,6 +75,9 @@ export function DatasetWorkshop(props: Props) {
               }}>{name}</button>)}
           </div>
           {notice && <p role="status">{notice}</p>}
+          {active && mode === "智能体" && <AgentAdapterSettings
+            onChanged={props.onAgentsChanged}
+            workflow={{ datasets: datasets ?? [], onPublish: updateDatasets, onRun: props.onRun }} />}
           {mode === "AI 生成" && <DatasetGenerator active={active} datasets={datasets ?? []} onPublish={published} />}
           {mode === "导入文件" && <DatasetImport datasets={datasets ?? []} onPublish={published} />}
           {mode === "历史版本" && <DatasetVersions key={datasetId + ":" + publishedVersion}

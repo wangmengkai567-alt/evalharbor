@@ -6,7 +6,7 @@ from time import time_ns
 from typing import Any
 
 import httpx
-from ageneval.task.core import TaskInput, TaskTrace, ToolCall
+from ageneval.task.core import AgentRunner, TaskInput, TaskTrace, ToolCall
 from experiment_result import redact_credentials
 from openinference.semconv.trace import (
     OpenInferenceMimeTypeValues,
@@ -65,7 +65,7 @@ async def _read_rag_result(
 
 
 @dataclass
-class KnowledgeBaseAgent:
+class KnowledgeBaseAgent(AgentRunner):
     knowledge_base_ids: tuple[int, ...]
     access_token: str = field(repr=False)
     name: str = "kb.mywmk.website"

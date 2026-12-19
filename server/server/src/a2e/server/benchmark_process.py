@@ -35,7 +35,7 @@ def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
     # The service already loaded its .env. Never pass the whole server environment.
     names = {
         "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR",
-        "USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA", "LANG", "UV_CACHE_DIR",
+        "USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA", "LANG", "UV", "UV_CACHE_DIR",
         "UV_PYTHON_INSTALL_DIR", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
         "HF_HOME", "HF_DATASETS_CACHE",
     }

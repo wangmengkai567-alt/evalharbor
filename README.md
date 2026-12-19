@@ -39,14 +39,20 @@ To save model API keys or external agent access tokens, set `A2E_SECRET` to a pe
 
 For remote deployments, explicitly configure `A2E_HOST`, enable `A2E_ENABLE_AUTH=true`, and serve the console over HTTPS. Set `A2E_DEFAULT_ADMIN_INITIAL_PASSWORD` before initializing a new database and sign in as an administrator to manage model and adapter configurations.
 
-### Evaluate an external agent
+### Evaluate your agent from the Web console
 
-EvalHarbor sends test cases to an external agent through its adapter and evaluates the returned results. Save a generator profile in **系统设置 → 模型配置** (Settings → Model configuration) before generating cases there. Fixed-answer datasets can be scored directly. Rubric-based cases require a saved judge profile.
+Add an agent in **智能体评测** (Agent evaluation). Save its capabilities, tools, rules, and connection settings. Configure a generator profile in **系统设置 → 模型配置** (Settings → Model configuration), then generate, review, and publish cases from the agent's page. Publishing assigns that exact test version to the agent. **运行评测** runs the assigned version, and **复用测试集** assigns a previously published version, including one used by a compatible agent. Fixed-answer cases are scored directly. Rubric-based cases require a saved judge profile. Results appear in **实验管理** (Experiments).
 
-1. Under **系统设置 → 智能体适配器** (Settings → Agent adapters), add a `kb.mywmk.website` configuration with a display name, comma-separated knowledge base IDs, and an access token. Save multiple configurations there to evaluate different knowledge bases. EvalHarbor stores the configurations and encrypted tokens in the database. Recreate any old environment-based registrations in this screen.
-2. Under **测试集管理 → 导入文件** (Datasets → Import file), import and publish your dataset. Open **历史版本** (Version history), choose a version, and select **运行此版本** (Run this version).
-3. Select the agent adapter and preview the run. A judge profile is required if that version contains answers graded against a rubric. Imported fixed-answer datasets can run without a generator or judge profile.
-4. Open the finished experiment under **实验管理** (Experiments) and review scores and any recorded traces. Select multiple experiments to compare results or export a report.
+| Connection | Contract |
+| --- | --- |
+| HTTP | Receives a JSON POST and returns a JSON object containing a text `answer`. Supports an optional Bearer token. |
+| Local Python | Runs in the agent project's existing uv environment. The selected synchronous or asynchronous function receives the question string and returns text or the answer object. |
+| Local command | Receives one JSON object on standard input and writes one answer object to standard output. Enter the executable followed by one argument per line. |
+| Knowledge base | Uses the `kb.mywmk.website` protocol with knowledge base IDs and an access token. |
+
+HTTP and commands receive `instruction` (text), `task_id` (text), and `initial_state` (object). The answer object can also include `final_state`, `tool_calls` (objects with `name`, optional `arguments` and `result`), `tool_calls_complete`, `turns`, and `total_token_usage`.
+
+For local Python and commands, set `A2E_LOCAL_AGENT_ROOT` to the absolute parent directory of the trusted agent projects, then restart EvalHarbor. Configure and run those agents through the browser on the same computer as the service. Local programs use the service account's OS permissions and load any required agent credentials through the agent project. EvalHarbor stores agent settings and encrypted connection tokens in the database.
 
 ### Run a built-in benchmark
 

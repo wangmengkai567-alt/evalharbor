@@ -127,7 +127,7 @@ export type BenchmarkRunRequest = { extensions?: ExtensionChoice } & (
       project_name?: string; sample_seed?: string; domain?: string;
       task_ids?: string[]; exclude_categories?: string[];
     })
-  | { dataset: string; agent: string; n: "all"; version_id: string; judge_profile?: ProfileChoice });
+  | { dataset: string; agent: string; n: "all"; version_id: string; judge_profile?: ProfileChoice; use_agent_dataset?: boolean });
 
 export interface RunAgentOption {
   id: string;

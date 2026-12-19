@@ -668,7 +668,15 @@ class AdapterSettings(Base):
     label: Mapped[str] = mapped_column(String)
     enabled: Mapped[bool] = mapped_column(Boolean)
     version: Mapped[int] = mapped_column(Integer, server_default="0")
-    knowledge_base_ids: Mapped[Optional[list[int]]] = mapped_column(JSON)
+    connection: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON(none_as_null=True))
+    project: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON(none_as_null=True))
+    dataset_version_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey(
+            "dataset_versions.id",
+            ondelete="SET NULL",
+            name="fk_adapter_settings_dataset_version_id",
+        ),
+    )
     encrypted_access_token: Mapped[Optional[bytes]] = mapped_column(LargeBinary)
 
 

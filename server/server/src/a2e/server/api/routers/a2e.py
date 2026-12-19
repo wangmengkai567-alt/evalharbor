@@ -48,12 +48,16 @@ from a2e.server.encryption import EncryptionService
 from a2e.server.extension_jobs import check_confirmation, experiment_key, latest
 from a2e.server.extension_plans import EvaluationRequest, automatic_preview, prepare, runtime
 from a2e.server.generated_adapters import (
-    AdapterCreate,
+    AdapterChoice,
     AdapterEdit,
-    create_adapter,
-    edit_adapter,
+    AdapterId,
+    AdapterInput,
+    DatasetAssignment,
+    assign_dataset,
     list_adapters,
+    local_agent_root,
     resolve_adapter,
+    save_adapter,
 )
 from a2e.server.job_replay import RetryRequest, bind_replay, original, scope_for
 from a2e.server.model_profiles import (
@@ -107,15 +111,16 @@ class _JobRoute(APIRoute):
                     raise HTTPException(422, "模型配置参数无效。") from None
                 if "/adapter-settings" in request.url.path:
                     messages = {
-                        "label": "请输入适配器名称。",
-                        "knowledge_base_ids": "请输入最多 100 个互不重复的正整数知识库 ID。",
+                        "label": "请输入智能体名称。",
+                        "project": "请填写智能体的能力说明、工具和规则。",
+                        "connection": "请核对智能体的接入方式和连接参数。",
                         "access_token": "请输入有效的访问令牌。",
                     }
                     for issue in exc.errors():
                         loc = issue["loc"]
                         if len(loc) > 1 and (message := messages.get(loc[1])):
                             raise HTTPException(422, message) from None
-                    raise HTTPException(422, "适配器配置参数无效。") from None
+                    raise HTTPException(422, "智能体配置参数无效。") from None
                 # Validation may echo credentials from the request body.
                 raise HTTPException(422, detail="评测请求参数无效。") from None
 
@@ -305,9 +310,13 @@ async def _generated_dataset_command(
     request: Request, selection: GeneratedRunRequest
 ) -> ExperimentCommand:
     db = request.app.state.db
-    if not can_access_managed_credentials(request):
-        raise HTTPException(403, "外部智能体评测仅允许本机直连或已认证的用户访问。")
-    adapter = await resolve_adapter(db, selection.agent, decrypt=profile_decrypt(request))
+    adapter = await resolve_adapter(request, selection.agent)
+    if selection.use_agent_dataset and (
+        adapter.dataset_version_id is None
+        or str(GlobalID(DATASET_VERSION_NODE_NAME, str(adapter.dataset_version_id)))
+        != selection.version_id
+    ):
+        raise HTTPException(409, "智能体的当前测试集已变更，请刷新后重新运行。")
     requirements = await generated_run_requirements(
         request, selection.dataset, selection.version_id
     )
@@ -331,46 +340,46 @@ async def _generated_dataset_command(
 
 @a2e_router.get("/generated-adapters")
 async def list_generated_adapters(request: Request) -> list[dict[str, Any]]:
-    if managed_credential_storage(request) is None:
-        return []
-    return await list_adapters(request.app.state.db, management=False)
-
-
-def _require_adapter_storage(request: Request) -> EncryptionService:
     if not can_access_managed_credentials(request):
-        raise HTTPException(403, "适配器配置仅允许本机直连或已认证的管理员访问。")
-    require_admin(request)
-    storage = managed_credential_storage(request)
-    if storage is None:
-        raise HTTPException(503, "请在服务端配置 A2E_SECRET 后重启，再保存适配器。")
-    return storage
-
-
-AdapterStorage = Annotated[EncryptionService, Depends(_require_adapter_storage)]
+        return []
+    return await list_adapters(request, management=False)
 
 
 @a2e_router.get("/adapter-settings")
 async def get_adapter_settings(request: Request) -> dict[str, Any]:
-    admin = can_access_managed_credentials(request) and is_admin(request)
+    allowed = can_access_managed_credentials(request)
+    admin = allowed and is_admin(request)
     return {
         "admin": admin,
         "key_storage_ready": admin and managed_credential_storage(request) is not None,
-        "adapters": await list_adapters(request.app.state.db, management=True) if admin else [],
+        "local_runner_ready": admin and local_agent_root(request) is not None,
+        "adapters": (
+            await list_adapters(request, management=admin, workspace=True) if allowed else []
+        ),
     }
 
 
 @a2e_router.post("/adapter-settings", dependencies=[Depends(is_not_locked)], status_code=201)
 async def create_adapter_settings(
-    request: Request, body: AdapterCreate, storage: AdapterStorage,
+    request: Request, body: AdapterInput,
 ) -> dict[str, Any]:
-    return await create_adapter(request.app.state.db, body, storage)
+    return await save_adapter(request, body)
 
 
 @a2e_router.put("/adapter-settings/{adapter_id}", dependencies=[Depends(is_not_locked)])
 async def edit_adapter_settings(
-    request: Request, adapter_id: str, body: AdapterEdit, storage: AdapterStorage,
+    request: Request, adapter_id: AdapterId, body: AdapterEdit,
 ) -> dict[str, Any]:
-    return await edit_adapter(request.app.state.db, adapter_id, body, storage)
+    return await save_adapter(
+        request, body, existing=AdapterChoice(id=adapter_id, version=body.version),
+    )
+
+
+@a2e_router.put("/adapter-settings/{adapter_id}/dataset", dependencies=[Depends(is_not_locked)])
+async def set_adapter_dataset(
+    request: Request, adapter_id: AdapterId, body: DatasetAssignment,
+) -> dict[str, Any]:
+    return await assign_dataset(request, adapter_id, body)
 
 
 async def _prepare_run(

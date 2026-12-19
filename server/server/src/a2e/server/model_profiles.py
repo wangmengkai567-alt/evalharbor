@@ -25,8 +25,10 @@ _FORWARDING_HEADERS = {"forwarded", "x-forwarded-for", "x-forwarded-host", "x-fo
 
 
 def can_access_managed_credentials(request: Request) -> bool:
-    if request.app.state.authentication_enabled:
-        return True
+    return request.app.state.authentication_enabled or is_direct_local_request(request)
+
+
+def is_direct_local_request(request: Request) -> bool:
     client = request.client
     origin = request.headers.get("origin")
     return (

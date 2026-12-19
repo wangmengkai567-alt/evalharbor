@@ -25,7 +25,7 @@ class TrialProcessError(RuntimeError):
     """The Trial subprocess violated its protocol or exited unexpectedly."""
 
 
-async def _terminate_process(
+async def terminate_process(
     process: asyncio.subprocess.Process,
     *,
     grace_seconds: float,
@@ -264,7 +264,7 @@ class TrialProcessRunner:
                     return await exchange()
                 return await asyncio.wait_for(exchange(), timeout=timeout_seconds)
             except BaseException:
-                killed = await _terminate_process(
+                killed = await terminate_process(
                     process, grace_seconds=self.cancellation_grace_seconds
                 )
                 raise
@@ -273,7 +273,7 @@ class TrialProcessRunner:
                     process.stdin.close()
                 if process.returncode is None:
                     killed = (
-                        await _terminate_process(
+                        await terminate_process(
                             process, grace_seconds=self.cancellation_grace_seconds
                         )
                         or killed

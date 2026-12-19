@@ -1,4 +1,5 @@
 import type { ProfileChoice } from "./modelProfiles";
+import type { AgentChoice } from "./adapterSettings";
 import { apiBase, fetchJSON } from "./client";
 
 export const CASE_CATEGORIES = {
@@ -47,6 +48,7 @@ export interface PublishedDataset {
   latest_version_id: string;
   name: string;
   project_name: string;
+  agent_id?: string | null;
 }
 
 const PATH = "/v1/generated-datasets";
@@ -85,11 +87,14 @@ export function datasetVersionLabel(id: string): string {
   return `版本 ${id}`;
 }
 
-export function generateDatasetDraft(project: AgentProject, categories: CaseCategory[], count: number, generator_profile: ProfileChoice) {
+export function generateDatasetDraft(
+  project: AgentProject, categories: CaseCategory[], count: number,
+  generator_profile: ProfileChoice, agent?: AgentChoice,
+) {
   return fetchJSON<DatasetDraft>(`${PATH}/draft`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ project, categories, count, generator_profile }),
+    body: JSON.stringify({ project, categories, count, generator_profile, agent }),
   });
 }
 
@@ -129,13 +134,16 @@ export async function previewDatasetFile(file: File) {
 }
 
 export async function publishGeneratedDataset(
-  name: string, project: AgentProject, draft: DatasetDraft, target?: PublishedDataset,
+  name: string, project: AgentProject, draft: DatasetDraft, target?: PublishedDataset, agent?: AgentChoice,
 ) {
   const url = target ? `${PATH}/${encodeURIComponent(target.dataset_id)}/versions` : PATH;
   const result = await fetchJSON<{ data: DatasetVersion }>(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(target ? { latest_version_id: target.latest_version_id, project, ...draft } : { name, project, ...draft }),
+    body: JSON.stringify({
+      ...(target ? { latest_version_id: target.latest_version_id } : { name }),
+      project, ...draft, agent,
+    }),
   });
   return result.data;
 }

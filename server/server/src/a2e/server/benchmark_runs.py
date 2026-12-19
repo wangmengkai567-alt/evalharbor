@@ -77,6 +77,8 @@ async def register_job(
         "timeout", "run_deadline", "max_turns", "max_tokens", "llm_timeout",
     }
     omitted = {key for key in optional if getattr(configuration, key, None) in (None, [])}
+    if isinstance(configuration, GeneratedRunRequest) and not configuration.use_agent_dataset:
+        omitted.add("use_agent_dataset")
     payload = configuration.model_dump_json(exclude=omitted)
     if parent_id or owner_id:
         payload = json.dumps([payload, owner_id, parent_id, snapshot if parent_id else None])

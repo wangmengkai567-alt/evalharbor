@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { WorkspaceData } from "../api/experiments";
+import { isBenchmarkRunActive, type BenchmarkRun } from "../api/benchmarkRuns";
+import { statusLabels } from "../api/jobs";
 import { datasetVersionLabel } from "../api/generatedDatasets";
 import type { ExperimentSummary } from "../api/types";
 import { benchmarkDisplayName, type Benchmark } from "../data/benchmarks";
@@ -57,6 +59,8 @@ interface Props {
   experiments: ExperimentSummary[];
   benchmarks: Benchmark[];
   runnableCount: number | null;
+  runs: BenchmarkRun[];
+  loading: boolean;
   navigate: Navigate;
 }
 
@@ -64,12 +68,6 @@ interface ScoredExperiment {
   experiment: ExperimentSummary;
   score: number;
 }
-
-const HERO_LINKS = [
-  { page: "trace", label: "过程追踪", icon: "trace" },
-  { page: "evaluation", label: "效果分析", icon: "evaluation" },
-  { page: "datasets", label: "测试集构建", icon: "datasets" },
-] satisfies { page: ConsolePage; label: string; icon: ConsoleIconName }[];
 
 const WORKFLOW: { page: ConsolePage; title: string; detail: string; icon: ConsoleIconName }[] = [
   { page: "tasks", title: "选择评测任务", detail: "挑选基准与框架", icon: "target" },
@@ -138,7 +136,7 @@ function ScoreTrend({ scores }: { scores: ScoredExperiment[] }) {
   );
 }
 
-export function Dashboard({ data, experiments, benchmarks, runnableCount, navigate }: Props) {
+export function Dashboard({ data, experiments, benchmarks, runnableCount, runs, loading, navigate }: Props) {
   const [selectedCohort, setSelectedCohort] = useState("");
   const scores: ScoredExperiment[] = experiments.slice(0, 12).flatMap((experiment) => {
     const score = experiment.result_summary.primary.sample_mean;
@@ -204,26 +202,52 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
     { label: "测试集", value: data ? datasetCount : "—", detail: `${generatedCount} 个为生成测试集`, icon: "tasks", page: "datasets" },
     { label: "已评测框架", value: data ? frameworks.size : "—", detail: "按实验记录统计", icon: "agent", page: "evaluation" },
   ];
-  const scoreMessage = data ? "最近 12 场有运行记录的实验中暂无有效主评分。" : "正在加载评分…";
+  const recent = data?.experiments.slice(0, 3) ?? [];
 
   return (
     <main className="dashboard" aria-label="首页">
-      <section className="dashboard-hero" aria-labelledby="dashboard-title">
-        <div className="dashboard-hero-copy">
-          <h1 id="dashboard-title">全面、专业、可复现的<br />智能体<span>评测与诊断平台</span></h1>
-          <p>从基准测试、实验轨迹到结果分析，在同一个工作台评测智能体并定位问题。</p>
-          <div className="dashboard-hero-actions">
-            <button type="button" className="console-primary" onClick={() => navigate("tasks")}><ConsoleIcon name="plus" size={18} />新建评测任务<ConsoleIcon name="arrow" size={17} /></button>
-            <button type="button" className="console-secondary" onClick={() => navigate("datasets")}><ConsoleIcon name="tasks" size={18} />生成评测测试集</button>
-          </div>
+      <div className="console-page-heading">
+        <h1>评测工作台</h1>
+        <button type="button" className="console-primary" onClick={() => navigate("tasks")}>
+          <ConsoleIcon name="plus" size={18} />新建评测任务
+        </button>
+      </div>
+
+      <section className="dashboard-card dashboard-module" aria-labelledby="recent-experiments-title">
+        <div className="dashboard-module-heading">
+          <h2 id="recent-experiments-title">最近实验</h2>
+          {recent.length > 0 && <button type="button" className="console-link" onClick={() => navigate("experiments")}>
+            查看全部 <ConsoleIcon name="arrow" size={15} />
+          </button>}
         </div>
-        <div className="dashboard-hero-visual">
-          <div className="dashboard-hero-links" role="group" aria-label="评测快捷入口">
-            {HERO_LINKS.map(({ page, label, icon }) => (
-              <button type="button" key={page} onClick={() => navigate(page)}><ConsoleIcon name={icon} />{label}</button>
-            ))}
-          </div>
-        </div>
+        {recent.length > 0 ? <ul className="dashboard-recent">
+          {recent.map((experiment) => {
+            const agent = dbAgentFromExperiment(experiment);
+            const s = experiment.result_summary;
+            const version = experiment.dataset_version_id;
+            const running = runs.find((run) => run.experiment_id === experiment.id && isBenchmarkRunActive(run));
+            return (
+              <li key={experiment.id}>
+                <button type="button" title={resultDescription(experiment)} onClick={() => navigate("evaluation", experiment.id)}>
+                  <span>
+                    <strong>{experimentTitle(experiment)} {version && <span className="dashboard-recent-version">{datasetVersionLabel(version)}</span>}</strong>
+                    <small>{agent && agentDisplayName(agent.label) + " · "}{runLabel(experiment)}</small>
+                  </span>
+                  <span className="dashboard-result-status" data-running={Boolean(running)}
+                    data-failed={!running && (s.failed > 0 || s.valid < s.planned)}>
+                    {running ? statusLabels[running.status] : `成功 ${coverage(s.succeeded, s.planned)}`}
+                    <small>主评分 {coverage(s.metric ? s.valid : null, s.planned)}</small>
+                  </span>
+                  <b>{formatScore(s.primary.sample_mean)}<small>样本均分</small></b>
+                </button>
+              </li>
+            );
+          })}
+        </ul> : loading ? <p className="console-empty" role="status">正在加载实验…</p> : data && (
+          <p className="console-empty">
+            暂无实验。 <button type="button" className="console-link" onClick={() => navigate("tasks")}>运行首次评测</button>
+          </p>
+        )}
       </section>
 
       <section className="dashboard-stats" aria-label="评测概览">
@@ -232,7 +256,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
         ))}
       </section>
 
-      <div className="dashboard-overview">
+      {recent.length > 0 && <div className="dashboard-overview">
         <section className="dashboard-card dashboard-module">
           <div className="dashboard-module-heading">
             <h2>评测趋势</h2>
@@ -240,7 +264,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
               {[...cohorts].map(([id, title]) => <option key={id} value={id}>{title}</option>)}
             </select>}
           </div>
-          {average === null ? <p className="console-empty">{scoreMessage}</p> : (
+          {average === null ? <p className="console-empty">最近 12 场有运行记录的实验中暂无有效主评分。</p> : (
             <>
               <dl className="dashboard-score-summary">
                 <div><ConsoleIcon name="target" /><dt>实验等权均分</dt><dd>{average.toFixed(2)}</dd></div>
@@ -253,37 +277,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
             </>
           )}
         </section>
-        <section className="dashboard-card dashboard-module">
-          <div className="dashboard-module-heading">
-            <h2>最近实验</h2>
-            <button type="button" className="console-link" onClick={() => navigate("experiments")}>查看全部 <ConsoleIcon name="arrow" size={15} /></button>
-          </div>
-          <ul className="dashboard-recent">
-            {data?.experiments.slice(0, 3).map((experiment) => {
-              const agent = dbAgentFromExperiment(experiment);
-              const s = experiment.result_summary;
-              const version = experiment.dataset_version_id;
-              return (
-                <li key={experiment.id}>
-                  <button type="button" title={resultDescription(experiment)} onClick={() => navigate("evaluation", experiment.id)}>
-                    <span className="dashboard-icon"><ConsoleIcon name="experiments" size={19} /></span>
-                    <span>
-                      <strong>{experimentTitle(experiment)} {version && datasetVersionLabel(version)}</strong>
-                      <small>{agent && agentDisplayName(agent.label) + " · "}{runLabel(experiment)}</small>
-                    </span>
-                    <span className="dashboard-result-status" data-failed={s.failed > 0 || s.valid < s.planned}>
-                      主评分 {coverage(s.metric ? s.valid : null, s.planned)}
-                      <small>成功 {coverage(s.succeeded, s.planned)}</small>
-                    </span>
-                    <b>{formatScore(s.primary.sample_mean)}<small>样本均分</small></b>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          {!data?.experiments.length && <p className="console-empty">{data ? "暂无实验。" : "正在加载实验…"}</p>}
-        </section>
-        <section className="dashboard-card dashboard-module">
+        {scores.length > 0 && <section className="dashboard-card dashboard-module">
           <div className="dashboard-module-heading"><h2>框架表现</h2></div>
           {activeCohort && <p className="dashboard-module-caption">{cohorts.get(activeCohort)} · 最近 12 场有运行记录的实验中，同组各框架最新有效样本均分与主评分覆盖率</p>}
           <ol className="dashboard-ranking">
@@ -297,9 +291,9 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, naviga
               </li>
             ))}
           </ol>
-          {!ranked.length && <p className="console-empty">{scores.length ? "暂无可比较的框架记录。" : scoreMessage}</p>}
-        </section>
-      </div>
+          {!ranked.length && <p className="console-empty">暂无可比较的框架记录。</p>}
+        </section>}
+      </div>}
 
       <div className="dashboard-bottom">
         <section className="dashboard-card dashboard-module">

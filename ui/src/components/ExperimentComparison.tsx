@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getComparisonData, type ComparisonData } from "../api/experiments";
-import type { ExperimentSummary } from "../api/types";
+import type { ExperimentRecord, ExperimentSummary } from "../api/types";
 import { COMPARISON_FILTERS, type ComparisonQuery, type Navigate } from "../navigation";
 import {
   columnTitle, compareExperiments, comparisonTables, deltaText, method, rowIssues, scoreText,
@@ -88,17 +88,57 @@ function matches(row: ComparisonRow, filter: ComparisonQuery["filter"]) {
   }
 }
 
+function ScoreTriplet({ baseline, candidate, delta }: {
+  baseline: number | null;
+  candidate: number | null;
+  delta: number | null;
+}) {
+  return <dl className="compare-score-triplet">
+    <div><dt>基准分</dt><dd>{scoreText(baseline)}</dd></div>
+    <div><dt>对照分</dt><dd>{scoreText(candidate)}</dd></div>
+    <div><dt>差值</dt><dd className="compare-score-difference">{deltaText(delta)}</dd></div>
+  </dl>;
+}
+
+function SampleTraceLinks({ cell, label, onView }: {
+  cell: NonNullable<ComparisonRow["cells"][number]>;
+  label: string;
+  onView: (record: ExperimentRecord) => void;
+}) {
+  if (!cell.runs.length) return null;
+  return <div className="compare-traces">
+    {cell.runs.map(({ record, score, missingTrace, key }) => (
+      <button key={key} type="button" className="console-link" disabled={missingTrace}
+        aria-label={`${label} 第 ${record.repetition_number} 次${missingTrace ? "无轨迹" : "查看轨迹"}`}
+        onClick={() => onView(record)}>
+        第 {record.repetition_number} 次 · {scoreText(score)} {missingTrace ? "无轨迹" : "查看轨迹"}
+      </button>
+    ))}
+  </div>;
+}
+
 const PAGE_SIZE = 20;
 
 function ComparisonDetails({ result, query, navigate }: Pick<Props, "query" | "navigate"> & { result: Comparison }) {
   const { columns, rows, common, paired, reasons } = result;
+  const [baseline, ...candidates] = columns;
   const tables = comparisonTables(result);
   const focusedRow = useRef<HTMLTableRowElement>(null);
+  const focusedSample = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (!query.focus) return;
-    const frame = requestAnimationFrame(() => focusedRow.current?.scrollIntoView({ block: "center" }));
+    const frame = requestAnimationFrame(() => {
+      const element = focusedRow.current?.getClientRects().length ? focusedRow.current : focusedSample.current;
+      element?.scrollIntoView({ block: "center" });
+    });
     return () => cancelAnimationFrame(frame);
   }, [query.focus]);
+  const isFocused = (row: ComparisonRow) => Boolean(query.focus && row.cells.some((cell) => cell?.sample.example_id === query.focus));
+  function viewTrace(record: ExperimentRecord) {
+    const comparison = { ...query, focus: record.example_id };
+    navigate("experiments", undefined, { comparison, replace: true });
+    navigate("trace", record.experiment_id, { comparison, target: runTarget(record) });
+  }
   const update = (changes: Partial<ComparisonQuery>) =>
     navigate("experiments", undefined, { comparison: { ...query, page: 1, focus: undefined, ...changes }, replace: true });
   const visible = rows.filter((row) => matches(row, query.filter)).sort((a, b) =>
@@ -108,7 +148,7 @@ function ComparisonDetails({ result, query, navigate }: Pick<Props, "query" | "n
   const pageRows = visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   return <>
     <section className="dashboard-card compare-card">
-      <header><h2>配置与样本范围</h2>
+      <header><h2>配对样本均分</h2>
         <label>基准实验
           <select value={query.ids[0]} onChange={(e) => update({
             ids: [e.target.value, ...query.ids.filter((id) => id !== e.target.value)],
@@ -117,21 +157,32 @@ function ComparisonDetails({ result, query, navigate }: Pick<Props, "query" | "n
           </select>
         </label>
       </header>
-      <Matrix result={result} rows={tables.config} name="配置项" />
-      <p>带色标的行表示配置有差异。— 表示未记录。{result.crossVersion && "跨版本需核对稳定 ID、用例内容和判分规则。"}</p>
-      {reasons.length > 0 && <p className="console-alert" role="alert">{reasons.join("、")}。仅展示原始统计，不计算差值或排名。</p>}
-    </section>
-    <section className="dashboard-card compare-card">
-      <header><h2>评分与资源用量</h2></header>
+      <ul className="compare-score-list">
+        {candidates.map(({ exp, pairedMean, delta }, index) => (
+          <li key={exp.id}>
+            <h3>{columnTitle(index + 1)} · {runLabel(exp)}</h3>
+            <ScoreTriplet baseline={baseline.pairedMean} candidate={pairedMean} delta={delta} />
+          </li>
+        ))}
+      </ul>
       <div className="compare-counts">
         <span>样本并集 <strong>{rows.length}</strong></span>
         <span>共有样本 <strong>{common}</strong></span>
         <span>部分实验缺失 <strong>{rows.length - common}</strong></span>
         <span>有效配对 <strong>{paired}</strong></span>
       </div>
+      {reasons.length > 0 && <p className="console-alert" role="alert">{reasons.join("、")}。仅展示原始统计，不计算差值或排名。</p>}
+      <p>差值为对照分减基准分，仅统计有效配对。</p>
+    </section>
+    <details className="dashboard-card compare-card compare-extra">
+      <summary>配置与资源用量</summary>
+      <h3>配置与样本范围</h3>
+      <Matrix result={result} rows={tables.config} name="配置项" />
+      <p>带色标的行表示配置有差异。— 表示未记录。{result.crossVersion && "跨版本需核对稳定 ID、用例内容和判分规则。"}</p>
+      <h3>评分与资源用量</h3>
       <Matrix result={result} rows={tables.stats} name="指标" />
       <p>{method} 资源用量仅合计已知值，括号内为计划运行覆盖率。</p>
-    </section>
+    </details>
     <section className="dashboard-card compare-card">
       <header><h2>样本明细 · {visible.length} 条</h2>
         <div className="comparison-actions">
@@ -144,33 +195,52 @@ function ComparisonDetails({ result, query, navigate }: Pick<Props, "query" | "n
           </select></label>
         </div>
       </header>
-      <div className="compare-scroll">
+      <div className="compare-scroll compare-sample-table">
         <table aria-label="样本明细">
           <thead><tr><th>样本 ID</th>{columns.map(({ exp }, i) =>
             <th key={exp.id}>{columnTitle(i)} · {runLabel(exp)}</th>)}<th>配对及异常</th></tr></thead>
           <tbody>{pageRows.map((row) => <tr key={row.id}
-            ref={query.focus && row.cells.some((c) => c?.sample.example_id === query.focus) ? focusedRow : undefined}>
+            ref={isFocused(row) ? focusedRow : undefined}>
             <th scope="row">{row.label}</th>
             {row.cells.map((cell, i) => <td key={i}>
               {!cell ? "缺失样本" : <>
                 <strong>{scoreText(cell.score)}</strong>
                 {i > 0 && !row.exclusion && <span className="compare-delta">差 {deltaText(row.deltas[i])}</span>}
-                <div className="compare-traces">{cell.runs.map(({ record, score, missingTrace, key }) =>
-                  <button key={key} className="console-link" disabled={missingTrace}
-                    aria-label={`${row.label} ${columnTitle(i)} 第 ${record.repetition_number} 次${missingTrace ? "无轨迹" : "查看轨迹"}`}
-                    onClick={() => {
-                      const comparison = { ...query, focus: record.example_id };
-                      navigate("experiments", undefined, { comparison, replace: true });
-                      navigate("trace", record.experiment_id, { comparison, target: runTarget(record) });
-                    }}>
-                    第 {record.repetition_number} 次 · {scoreText(score)} {missingTrace ? "无轨迹" : "轨迹 ↗"}
-                  </button>)}</div>
+                <SampleTraceLinks cell={cell} label={`${row.label} ${columnTitle(i)}`} onView={viewTrace} />
               </>}
             </td>)}
             <td>{!row.exclusion && <strong>有效配对</strong>}<small>{rowIssues(row)}</small></td>
           </tr>)}</tbody>
         </table>
       </div>
+      {pageRows.length > 0 && <ul className="compare-sample-list" aria-label="样本明细">
+        {pageRows.map((row) => {
+          const issues = rowIssues(row);
+          return (
+            <li key={row.id} ref={isFocused(row) ? focusedSample : undefined}>
+              <h3>{row.label}</h3>
+              {candidates.map(({ exp }, index) => {
+                const i = index + 1;
+                return <div className="compare-sample-scores" key={exp.id}>
+                  {candidates.length > 1 && <h4>{columnTitle(i)}</h4>}
+                  <ScoreTriplet baseline={row.cells[0]?.score ?? null} candidate={row.cells[i]?.score ?? null} delta={row.deltas[i]} />
+                </div>;
+              })}
+              {row.exclusion && <p>{row.exclusion}</p>}
+              {(issues !== row.exclusion || row.cells.some((cell) => cell?.runs.length)) && <details className="compare-sample-evidence">
+                <summary>{issues ? "查看轨迹与异常" : "查看运行轨迹"}</summary>
+                {issues && issues !== row.exclusion && <p>{issues}</p>}
+                {row.cells.map((cell, i) => cell && cell.runs.length > 0 && (
+                  <div className="compare-sample-traces" key={columns[i].exp.id}>
+                    <strong>{columnTitle(i)}</strong>
+                    <SampleTraceLinks cell={cell} label={`${row.label} ${columnTitle(i)}`} onView={viewTrace} />
+                  </div>
+                ))}
+              </details>}
+            </li>
+          );
+        })}
+      </ul>}
       {!visible.length && <p className="console-empty" role="status">
         {query.filter === "all" ? "所选实验暂无样本。" : "没有符合筛选条件的样本。"}
         {query.filter !== "all" && <button type="button" className="console-link" onClick={() => update({ filter: "all" })}>显示全部样本</button>}

@@ -47,6 +47,12 @@ function infoItem(label: string, value: string) {
   );
 }
 
+function statRow(label: string, value: string | number, attention = false) {
+  return <div key={label} data-attention={attention || undefined}>
+    <dt>{label}</dt><dd>{value}</dd>
+  </div>;
+}
+
 function profileText(value: unknown) {
   if (!value || typeof value !== "object") return "未知";
   const profile = value as Record<string, unknown>;
@@ -131,12 +137,7 @@ export function EvalPanel({
                 主评分 · 样本均分
                 <MetricTooltip text={primaryDescription} />
               </div>
-              <div className="summary-sub">
-                有效样本 {coverage(summary.primary.scored_examples, summary.example_count)}
-              </div>
-              <div className="summary-sub">
-                运行均分 {formatScore(summary.primary.run_mean)} · 有效运行 {summary.valid}
-              </div>
+              <div className="summary-sub">运行均分 {formatScore(summary.primary.run_mean)}</div>
               <p className="muted">{graderLabel(summary)}</p>
             </div>
             <div className="summary-token has-metric-tooltip">
@@ -145,23 +146,41 @@ export function EvalPanel({
               <MetricTooltip text={totalTokenDescription} />
             </div>
           </div>
-          <div className="eval-info-card compact embedded">
-            <div className="info-grid">
-              {infoItem("运行记录覆盖率", coverage(summary.recorded, summary.planned))}
-              {infoItem("执行成功率", coverage(summary.succeeded, summary.planned))}
-              {infoItem("主评分覆盖率", coverage(summary.metric ? summary.valid : null, summary.planned))}
-              {infoItem("成功后的评分覆盖率", coverage(summary.metric ? summary.succeeded_valid : null, summary.succeeded))}
-            </div>
+          <div className="result-stat-groups">
+            <section className="result-stat-group">
+              <h3>运行完整性</h3>
+              <dl className="result-stats">
+                {statRow("运行记录覆盖率", coverage(summary.recorded, summary.planned))}
+                {statRow("失败运行", summary.failed, summary.failed > 0)}
+                {statRow("缺失运行", summary.missing, summary.missing > 0)}
+                {statRow("执行成功率", coverage(summary.succeeded, summary.planned))}
+                {statRow("计划规模", `${summary.example_count} 个样本 × ${repetitions} 次`)}
+                {statRow("状态未知", summary.unknown, summary.unknown > 0)}
+                {statRow("重复运行", summary.duplicates, summary.duplicates > 0)}
+                {statRow("计划外运行", summary.unexpected, summary.unexpected > 0)}
+              </dl>
+            </section>
+            <section className="result-stat-group">
+              <h3>主评分覆盖与异常</h3>
+              <dl className="result-stats">
+                {statRow("主评分覆盖率", coverage(summary.metric ? summary.valid : null, summary.planned))}
+                {statRow("有效样本覆盖率", coverage(summary.primary.scored_examples, summary.example_count))}
+                {statRow("成功后的评分覆盖率", coverage(summary.metric ? summary.succeeded_valid : null, summary.succeeded))}
+                {statRow("主评分错误", summary.primary.errors, summary.primary.errors > 0)}
+                {statRow("其中版本不符或缺失", summary.version_mismatches, summary.version_mismatches > 0)}
+              </dl>
+            </section>
           </div>
-          <div className="result-breakdown">
-            <p>计划 {summary.example_count} 个样本 × {repetitions} 次 · 缺失 {summary.missing} · 失败 {summary.failed}
-              {" · "}状态未知 {summary.unknown} · 重复 {summary.duplicates} · 计划外 {summary.unexpected}</p>
-            <p>已保存主评分 {summary.persisted} · 有效 {summary.valid} · 错误 {summary.primary.errors}
-              {summary.version_mismatches > 0 && `（含版本不符或缺失 ${summary.version_mismatches}）`}
-              {" · "}记录版本 {summary.recorded_versions.join("、") || "—"}</p>
-            <p>内嵌 grade_report 均分 {formatScore(summary.embedded.run_mean)}（有效 {summary.embedded.valid}）
-              {" · "}扩展 correctness 均分 {formatScore(correctness?.run_mean)}（有效 {correctness?.valid ?? 0}）</p>
-          </div>
+          <details className="summary-config">
+            <summary>主评分记录</summary>
+            <dl className="result-stats">
+              {statRow("已保存主评分", summary.persisted)}
+              {statRow("有效主评分", summary.valid)}
+              {statRow("记录版本", summary.recorded_versions.join("、") || "—")}
+              {statRow("内嵌 grade_report 均分", `${formatScore(summary.embedded.run_mean)}（有效 ${summary.embedded.valid}）`)}
+              {statRow("扩展 correctness 均分", `${formatScore(correctness?.run_mean)}（有效 ${correctness?.valid ?? 0}）`)}
+            </dl>
+          </details>
           {summary.conflicts > 0 && (
             <details className="summary-config result-breakdown">
               <summary>存在 {summary.conflicts} 次评分差异 · 查看各来源原始分数</summary>

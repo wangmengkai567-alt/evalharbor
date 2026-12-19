@@ -60,7 +60,7 @@ function ToolTimeline({ tools }: { tools: unknown[] }) {
 
 function OriginalContent({ label, text }: { label: string; text: string }) {
   return (
-    <details className="card sample-brief-card">
+    <details className="sample-original">
       <summary>{label}</summary>
       <p className="sample-copy">{text}</p>
     </details>
@@ -102,9 +102,8 @@ export const SampleCard = memo(function SampleCard({
       >
         <span className="sc-twist">▸</span>
         <div className="sc-head-text" title={[rec.experiment_id, rec.example_id, rec.repetition_number].join(" / ")}>
-          <div className="sc-title">
-            运行 {index + 1} / {total} · {row.label} · 第 {rec.repetition_number} 次
-          </div>
+          <div className="sc-title">{row.label}</div>
+          <div className="sc-meta">第 {rec.repetition_number} 次 · 运行 {index + 1} / {total}</div>
         </div>
         <span className="run-score">主评分 {mainScore?.toFixed(2) ?? "—"}</span>
         {statusPill(status)}
@@ -119,7 +118,7 @@ function SampleDetails({ row, metricGroup, setMetricGroup }: {
   metricGroup: string;
   setMetricGroup: (group: string) => void;
 }) {
-  const { record: rec, status } = row;
+  const { record: rec } = row;
   const out = (rec.output ?? {}) as Record<string, unknown>;
   const input = (rec.input ?? {}) as Record<string, unknown>;
   const instruction = String(input.instruction ?? input.question ?? pretty(input));
@@ -151,11 +150,15 @@ function SampleDetails({ row, metricGroup, setMetricGroup }: {
 
   return (
     <div className="sc-body">
-      <div className="card run-overview">
-        <div className="run-title">
-          <div className="run-title-main">评估指标</div>
-          {statusPill(status)}
-        </div>
+      <section className="sample-section" aria-label="执行轨迹">
+        <RunTrace key={JSON.stringify([rec.trace_id, rec.trace_project_name])}
+          traceId={rec.trace_id} project={rec.trace_project_name} />
+        {tools.calls && (
+          <details className="sample-original"><summary>运行输出中的工具调用</summary><ToolTimeline tools={tools.calls} /></details>
+        )}
+      </section>
+      <section className="sample-section">
+        <h3>评估指标</h3>
         <div className="run-stats">
           {mainScore != null ? (
             <div className="run-stat">
@@ -256,8 +259,9 @@ function SampleDetails({ row, metricGroup, setMetricGroup }: {
             )}
           </div>
         </div>
-      </div>
-      <div className="sample-brief">
+      </section>
+      <section className="sample-section">
+        <h3>原始记录</h3>
         <OriginalContent label="任务原文" text={instruction} />
         <OriginalContent label="回答原文" text={String(out.final_answer ?? "—")} />
         {gradingDetails && <OriginalContent label="判分依据" text={gradingDetails} />}
@@ -268,17 +272,7 @@ function SampleDetails({ row, metricGroup, setMetricGroup }: {
         {Array.isArray(out.tool_call_records) && out.tool_call_records.length > 0 && (
           <OriginalContent label="工具调用记录" text={pretty(out.tool_call_records)} />
         )}
-      </div>
-      <div className="card trace-card">
-        <div className="run-title section-title">
-          <div className="run-title-main">执行轨迹</div>
-        </div>
-        <RunTrace key={JSON.stringify([rec.trace_id, rec.trace_project_name])}
-          traceId={rec.trace_id} project={rec.trace_project_name} />
-        {tools.calls && (
-          <details><summary>运行输出中的工具调用</summary><ToolTimeline tools={tools.calls} /></details>
-        )}
-      </div>
+      </section>
     </div>
   );
 }

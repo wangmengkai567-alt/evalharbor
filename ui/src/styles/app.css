@@ -530,37 +530,35 @@ samp {
   font-size: var(--fs-card);
   font-weight: var(--fw-semibold);
   letter-spacing: var(--ls-tight);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+.sc-meta {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
 }
 .sc-body {
-  padding: 0 18px 18px;
+  padding: 0 20px 18px;
   display: flex;
   flex-direction: column;
   gap: 12px;
   animation: rise 0.4s var(--ease-spring) both;
 }
 
-.run-overview {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  overflow: visible;
-  border-left: 4px solid var(--accent);
+.sample-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
 }
-.run-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.run-title-main {
-  min-width: 0;
-  font-size: var(--fs-heading);
+.sample-section > h3 {
+  margin: 0;
+  font-size: var(--fs-card);
   font-weight: var(--fw-semibold);
-  letter-spacing: var(--ls-tight);
 }
-.section-title {
-  margin-bottom: 2px;
+.sample-section > p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .run-stats {
   display: grid;
@@ -571,9 +569,7 @@ samp {
 .run-stat {
   min-width: 0;
   overflow: visible;
-  padding: 10px;
-  border-radius: var(--radius);
-  background: var(--card-2);
+  padding-block: 6px;
 }
 .run-stat-v {
   margin-top: 4px;
@@ -684,25 +680,19 @@ samp {
   grid-column: 1 / -1;
   margin: 6px 0 0;
 }
-.sample-brief {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  align-items: stretch;
-}
-.sample-brief-card {
+.sample-original {
   min-width: 0;
-  box-shadow: none;
-  border: 1px solid var(--hair);
+  padding-block: 6px;
 }
-.sample-brief-card summary {
+.sample-original + .sample-original { border-top: 1px solid var(--hair); }
+.sample-original summary {
   color: var(--text);
   font-size: var(--fs-body);
   font-weight: var(--fw-semibold);
   cursor: pointer;
 }
-.sample-brief-card[open] summary {
-  margin-bottom: 12px;
+.sample-original[open] summary {
+  margin-bottom: 8px;
 }
 .sample-copy {
   margin: 0;
@@ -712,15 +702,7 @@ samp {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.trace-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 @media (max-width: 980px) {
-  .sample-brief {
-    grid-template-columns: 1fr;
-  }
   .run-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -740,6 +722,7 @@ samp {
   gap: 20px;
 }
 .summary-ring {
+  flex: 0 0 auto;
   width: 104px;
   height: 104px;
   font-size: 24px;
@@ -786,6 +769,43 @@ samp {
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
 }
+.result-stat-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  gap: 16px 24px;
+}
+.result-stat-group {
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
+}
+.result-stat-group h3 {
+  margin: 0 0 6px;
+  font-size: var(--fs-body);
+}
+.result-stats {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.result-stats > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  gap: 12px;
+  padding: 6px 0;
+  align-items: baseline;
+  border-bottom: 1px solid var(--hair);
+  overflow-wrap: anywhere;
+}
+.result-stats dt { color: var(--text-2); }
+.result-stats dd {
+  margin: 0;
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.result-stats [data-attention] dd { color: var(--red); }
+.result-stats [data-attention] dt { color: var(--text); font-weight: var(--fw-medium); }
+
 .eval-info-card {
   display: flex;
   flex-direction: column;
@@ -1698,14 +1718,16 @@ samp {
     padding-top: 12px;
   }
   .sc-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 6px 8px;
     padding: 12px 14px;
   }
-  .sc-body {
-    padding-inline: 10px;
-  }
-  .eval-summary-main {
-    align-items: flex-start;
-  }
+  .sc-head-text { grid-column: 2 / -1; }
+  .sc-head .run-score { grid-column: 2; justify-self: start; }
+  .sc-body { padding-inline: 14px; }
+  .eval-summary-main { gap: 12px; }
+  .eval-summary-card { padding: 16px; }
   .summary-ring {
     width: 86px;
     height: 86px;
@@ -2116,6 +2138,8 @@ samp {
 }
 
 @media (max-width: 760px) {
+  .trace-flow-head { flex-direction: column; gap: 4px; }
+  .trace-flow-sub { white-space: normal; text-align: left; }
   .trace-node {
     grid-template-columns: 22px minmax(0, 1fr) 24px;
   }

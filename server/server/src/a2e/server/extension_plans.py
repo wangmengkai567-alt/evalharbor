@@ -44,7 +44,7 @@ class EvaluationRequest(ExtensionSelection):
 
 
 async def selection_info(
-    db: DbSessionFactory, choice: ExtensionSelection, benchmark: str, *, decrypt: Decrypt,
+    db: DbSessionFactory, choice: ExtensionSelection, benchmark: str, *, decrypt: Decrypt | None,
 ) -> tuple[dict[str, Any], ResolvedProfile | None]:
     engine = await asyncio.to_thread(runtime)
     try:
@@ -63,7 +63,7 @@ async def selection_info(
 
 async def automatic_preview(
     db: DbSessionFactory, choice: ExtensionSelection, benchmark: str, count: int,
-    primary: str | None, *, decrypt: Decrypt,
+    primary: str | None, *, decrypt: Decrypt | None,
 ) -> dict[str, Any]:
     info, judge = await selection_info(db, choice, benchmark, decrypt=decrypt)
     for metric in info["metrics"]:
@@ -210,7 +210,7 @@ def _plan(
 
 
 async def prepare(
-    db: DbSessionFactory, eid: int, choice: EvaluationRequest, *, decrypt: Decrypt,
+    db: DbSessionFactory, eid: int, choice: EvaluationRequest, *, decrypt: Decrypt | None,
 ) -> Plan:
     data = await _load(db, eid, choice)
     info, judge = await selection_info(db, choice, data["benchmark"], decrypt=decrypt)

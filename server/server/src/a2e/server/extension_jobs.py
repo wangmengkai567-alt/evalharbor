@@ -144,7 +144,7 @@ async def _save(
 
 
 class EvaluationTasks:
-    def __init__(self, db: DbSessionFactory, decrypt: Decrypt) -> None:
+    def __init__(self, db: DbSessionFactory, decrypt: Decrypt | None) -> None:
         self.db = db
         self.decrypt = decrypt
         self.tasks: set[asyncio.Task[None]] = set()

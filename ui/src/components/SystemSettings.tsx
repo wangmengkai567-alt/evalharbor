@@ -32,19 +32,21 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const admin = data?.admin;
+  const adapterAdmin = data?.adapter_admin;
+  const canEditModels = admin && data?.key_storage_ready;
   const savedAddress = data?.profiles.find((profile) => profile.id === editing?.id)?.base_url;
   const needsKey = !editing?.configured || editing.base_url?.trim().replace(/\/+$/, "") !== savedAddress;
 
   useEffect(() => {
-    if (models || admin === undefined) return;
+    if (models || adapterAdmin === undefined) return;
     const controller = new AbortController();
     setLoading(true);
-    listGeneratedAdapters(controller.signal, admin).then(
+    listGeneratedAdapters(controller.signal, adapterAdmin).then(
       (items) => { if (!controller.signal.aborted) setAdapters(items); },
       (reason: Error) => { if (!controller.signal.aborted) setFailure(reason.message); },
     ).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [models, admin]);
+  }, [models, adapterAdmin]);
 
   async function perform(operation: () => Promise<string>) {
     setBusy(true);
@@ -100,13 +102,16 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
               setModels(index === 0); setEditing(undefined); setNotice(""); setFailure("");
             }}>{title}</button>
         ))}
-        {models && admin && !editing && <button type="button" className="console-secondary settings-create" disabled={busy}
+        {models && canEditModels && !editing && <button type="button" className="console-secondary settings-create" disabled={busy}
           onClick={() => { setEditing(initial); setNotice(""); setFailure(""); }}><ConsoleIcon name="plus" size={16} />新建配置</button>}
       </div>
       {(error || failure) && <p role="alert" className="dataset-error">{error || failure} <button className="console-link" onClick={() => { setFailure(""); reload(); }}>刷新</button></p>}
       {(busy || notice) && <p role="status">{busy ? "正在处理…" : notice}</p>}
       {!data && !error && <p>正在加载模型配置…</p>}
-      {data && models && admin && editing && (
+      {models && admin && !data?.key_storage_ready && (
+        <p role="status">请在服务端配置 <code>A2E_SECRET</code> 并重启，再维护模型配置。</p>
+      )}
+      {data && models && canEditModels && editing && (
         <form className="dataset-card dataset-fields" onSubmit={(e) => {
           e.preventDefault();
           const key = String(new FormData(e.currentTarget).get("api_key") ?? "").trim();
@@ -141,7 +146,7 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
           {profiles.map((p) => <div key={p.id} className="settings-row">
             <div><strong>{p.name} · v{p.version}</strong><p>{p.provider} / {p.model}</p></div>
             <span className={p.enabled && p.configured ? "settings-ready" : ""}>{!p.enabled ? "已停用" : p.configured ? "已启用" : "待填写 API Key"}</span>
-            {admin && <div className="settings-bar">
+            {canEditModels && <div className="settings-bar">
               <button disabled={busy || !p.configured} className="console-secondary" onClick={() => check(p)}>检查连接</button>
               <button disabled={busy} className="console-secondary" onClick={() => { setEditing(p); setNotice(""); setFailure(""); }}>编辑</button>
               <button disabled={busy || (!p.enabled && !p.configured)} className="console-link" onClick={() => save(() => setProfileStatus(p))}>{p.enabled ? "停用" : "启用"}</button>
@@ -167,7 +172,7 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
           {!loading && adapters.map((item) => (
             <form className="settings-row" key={item.id} onSubmit={(e) => updateAdapter(e, item)}>
               <strong>{item.id}</strong>
-              {admin ? <>
+              {adapterAdmin ? <>
                 <label>显示名称<input required name="label" maxLength={120} defaultValue={item.label} /></label>
                 <div className="settings-bar">
                   <label><input name="enabled" type="checkbox" defaultChecked={item.enabled} />启用</label>

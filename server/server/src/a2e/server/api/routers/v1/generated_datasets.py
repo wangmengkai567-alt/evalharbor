@@ -27,7 +27,7 @@ from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.authorization import is_not_locked
 from a2e.server.bearer_auth import A2EUser
 from a2e.server.dml_event import DatasetInsertEvent
-from a2e.server.model_profiles import ProfileChoice, resolve_profile, snapshot
+from a2e.server.model_profiles import ProfileChoice, profile_decrypt, resolve_profile, snapshot
 
 from .datasets import (
     DATASET_NODE_NAME,
@@ -81,7 +81,7 @@ class ReviewedDraft(DatasetFile):
             return {}
         generator = await resolve_profile(
             request.app.state.db, self.generator_profile, "generator",
-            decrypt=request.app.state.decrypt,
+            decrypt=profile_decrypt(request),
         )
         if not generator or generator.profile.model != self.generator_model:
             raise HTTPException(422, "生成模型与所选配置不一致。")
@@ -234,7 +234,7 @@ async def generate_draft(request: DraftRequest, http_request: Request) -> DraftR
         raise HTTPException(422, "生成工具故障用例前，请填写工具定义。")
     resolved = await resolve_profile(
         http_request.app.state.db, request.generator_profile, "generator",
-        decrypt=http_request.app.state.decrypt,
+        decrypt=profile_decrypt(http_request),
     )
     if resolved:
         model, key, base_url = resolved.profile.model, resolved.key, resolved.profile.base_url

@@ -2683,7 +2683,7 @@ def get_env_oauth2_auto_login(idp_name: str) -> bool:
 A2E_DIR = Path(__file__).resolve().parent
 # Server config
 SERVER_DIR = A2E_DIR / "server"
-HOST = "0.0.0.0"
+HOST = "127.0.0.1"
 """The host the server will run on after launch_app is called."""
 PORT = 6006
 """The port the server will run on after launch_app is called."""

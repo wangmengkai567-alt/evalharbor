@@ -33,7 +33,11 @@ uv run --project server --frozen --no-sync a2e serve
 bash scripts/start.sh
 ```
 
-Open [http://localhost:6006](http://localhost:6006). The Web console starts without a `.env` file.
+Open [http://localhost:6006](http://localhost:6006). The Web console starts without a `.env` file, and the HTTP listener defaults to `127.0.0.1`.
+
+To save model API keys, set `A2E_SECRET` to a persistent, randomly generated secret in the server environment. For example, generate one with `uv run --project server --frozen --no-sync python -c "import secrets; print(secrets.token_hex(32))"`. Load the same secret on each restart. Rotate API keys saved before configuring `A2E_SECRET` and enter the replacements in model settings.
+
+For remote deployments, explicitly configure `A2E_HOST`, enable `A2E_ENABLE_AUTH=true`, and serve the console over HTTPS. Set `A2E_DEFAULT_ADMIN_INITIAL_PASSWORD` before initializing a new database and sign in as an administrator to manage model configurations.
 
 ### Evaluate an external agent
 

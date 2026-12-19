@@ -20,6 +20,8 @@ export interface ModelProfile extends ProfileSnapshot {
 }
 export interface ProfileList {
   admin: boolean;
+  adapter_admin: boolean;
+  key_storage_ready: boolean;
   profiles: ModelProfile[];
 }
 

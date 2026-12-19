@@ -163,7 +163,7 @@ async def _update_active(db: DbSessionFactory, job_id: str, **values: Any) -> bo
 
 
 class BenchmarkRunTasks:
-    def __init__(self, db: DbSessionFactory, decrypt: Decrypt) -> None:
+    def __init__(self, db: DbSessionFactory, decrypt: Decrypt | None) -> None:
         self._db = db
         self.evaluations = EvaluationTasks(db, decrypt)
         self._slots = asyncio.Semaphore(_MAX_CONCURRENT_JOBS)
@@ -218,7 +218,7 @@ class BenchmarkRunTasks:
 
 @asynccontextmanager
 async def benchmark_run_tasks(
-    db: DbSessionFactory, decrypt: Decrypt,
+    db: DbSessionFactory, decrypt: Decrypt | None,
 ) -> AsyncIterator[BenchmarkRunTasks]:
     runs = BenchmarkRunTasks(db, decrypt)
     try:

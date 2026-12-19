@@ -30,7 +30,7 @@ def _saved_report(run: dict[str, Any], version: str) -> dict[str, Any] | None:
 
 
 async def primary_plan(
-    db: DbSessionFactory, job: BenchmarkRunJob, eid: int, *, decrypt: Decrypt,
+    db: DbSessionFactory, job: BenchmarkRunJob, eid: int, *, decrypt: Decrypt | None,
 ) -> Plan:
     data = await _load(db, eid, EvaluationRequest())
     stats, runs = data["stats"], data["runs"]

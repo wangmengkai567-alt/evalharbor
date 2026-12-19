@@ -8,17 +8,42 @@ from typing import Annotated, Any, Literal, get_args
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import select
 
 from a2e.db.models import WebModelProfile
+from a2e.server.encryption import EncryptionService
 from a2e.server.types import DbSessionFactory
 
 Purpose = Literal["generator", "judge"]
 PROFILE_PURPOSES = get_args(Purpose)
 Name = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[^\x00-\x1f]+$")]
 Decrypt = Callable[[bytes], bytes]
+
+_LOOPBACK_ADDRESSES = {"127.0.0.1", "::1"}
+_FORWARDING_HEADERS = {"forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"}
+
+
+def can_access_model_profiles(request: Request) -> bool:
+    if request.app.state.authentication_enabled:
+        return True
+    client = request.client
+    origin = request.headers.get("origin")
+    return (
+        client is not None
+        and client.host in _LOOPBACK_ADDRESSES
+        and request.url.hostname in _LOOPBACK_ADDRESSES | {"localhost"}
+        and _FORWARDING_HEADERS.isdisjoint(request.headers)
+        and (origin is None or origin == f"{request.url.scheme}://{request.url.netloc}")
+    )
+
+
+def profile_decrypt(request: Request) -> Decrypt | None:
+    if not can_access_model_profiles(request):
+        return None
+    encryption: EncryptionService | None = request.app.state.model_profile_encryption
+    return encryption.decrypt if encryption is not None else None
 
 
 def _validate_api_key(secret: SecretStr) -> SecretStr:
@@ -89,11 +114,22 @@ def snapshot(row: WebModelProfile) -> dict[str, Any]:
     }
 
 
-def profile_view(row: WebModelProfile, admin: bool) -> dict[str, Any]:
+def _read_api_key(row: WebModelProfile, decrypt: Decrypt | None) -> str | None:
+    if decrypt is None or row.encrypted_api_key is None:
+        return None
+    try:
+        return decrypt(row.encrypted_api_key).decode("utf-8")
+    except ValueError:
+        return None
+
+
+def profile_view(
+    row: WebModelProfile, admin: bool, *, decrypt: Decrypt | None,
+) -> dict[str, Any]:
     return {
         **snapshot(row),
         "enabled": row.enabled,
-        "configured": row.encrypted_api_key is not None,
+        "configured": bool(_read_api_key(row, decrypt)),
         **({"base_url": row.base_url} if admin else {}),
     }
 
@@ -112,8 +148,11 @@ class ResolvedProfile:
 
 
 async def resolve_profile(
-    db: DbSessionFactory, choice: ProfileChoice | None, purpose: Purpose, *, decrypt: Decrypt,
+    db: DbSessionFactory, choice: ProfileChoice | None, purpose: Purpose, *,
+    decrypt: Decrypt | None,
 ) -> ResolvedProfile | None:
+    if choice is not None and decrypt is None:
+        raise HTTPException(503, "受管模型不可用。请配置 A2E_SECRET，并从本机直连或使用身份验证。")
     async with db() as session:
         if choice is None:
             # Existing environment-only API deployments have no managed rows for this role.
@@ -128,13 +167,11 @@ async def resolve_profile(
         return resolve_connection(row, decrypt)
 
 
-def resolve_connection(row: WebModelProfile, decrypt: Decrypt) -> ResolvedProfile:
+def resolve_connection(row: WebModelProfile, decrypt: Decrypt | None) -> ResolvedProfile:
     if row.encrypted_api_key is None:
         raise HTTPException(422, "请为此模型配置填写 API Key。")
-    try:
-        key = decrypt(row.encrypted_api_key).decode("utf-8")
-    except ValueError:
-        raise HTTPException(422, "无法读取已保存的 API Key，请重新填写。") from None
+    if not (key := _read_api_key(row, decrypt)):
+        raise HTTPException(422, "无法读取已保存的 API Key，请重新填写。")
     return ResolvedProfile(row, key)
 
 

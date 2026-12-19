@@ -599,7 +599,7 @@ class CapacityInterceptor(AsyncServerInterceptor):
 def _lifespan(
     *,
     db: DbSessionFactory,
-    decrypt: Callable[[bytes], bytes],
+    profile_decrypt: Callable[[bytes], bytes] | None,
     bulk_inserter: BulkInserter,
     dml_event_handler: DmlEventHandler,
     trace_data_sweeper: Optional[TraceDataSweeper],
@@ -661,7 +661,9 @@ def _lifespan(
             await stack.enter_async_context(generative_model_store)
             await stack.enter_async_context(db_disk_usage_monitor)
             await stack.enter_async_context(experiment_runner)
-            benchmark_tasks = await stack.enter_async_context(benchmark_run_tasks(db, decrypt))
+            benchmark_tasks = await stack.enter_async_context(
+                benchmark_run_tasks(db, profile_decrypt)
+            )
             if scaffolder_config:
                 scaffolder = Scaffolder(
                     config=scaffolder_config,
@@ -1120,6 +1122,8 @@ def create_app(
 
         graphql_schema_extensions.append(_OpenTelemetryExtension)
     encryption_service = EncryptionService(secret=secret)
+    # Managed model keys require a deployment secret.
+    model_profile_encryption = encryption_service if secret else None
     experiment_runner = ExperimentRunner(
         db,
         decrypt=encryption_service.decrypt,
@@ -1152,7 +1156,7 @@ def create_app(
         version=REST_API_VERSION,
         lifespan=_lifespan(
             db=db,
-            decrypt=encryption_service.decrypt,
+            profile_decrypt=model_profile_encryption.decrypt if model_profile_encryption else None,
             read_only=read_only,
             grpc_port=grpc_port,
             initial_annotation_precursors=startup_annotation_precursors,
@@ -1270,6 +1274,7 @@ def create_app(
     app.state.span_cost_calculator = span_cost_calculator
     app.state.encrypt = encryption_service.encrypt
     app.state.decrypt = encryption_service.decrypt
+    app.state.model_profile_encryption = model_profile_encryption
     app.state.span_queue_is_full = lambda: bulk_inserter.is_full
     app = _add_get_secret_method(app=app, secret=secret)
     app = _add_get_token_store_method(app=app, token_store=token_store)

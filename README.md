@@ -39,6 +39,12 @@ To save model API keys or external agent access tokens, set `A2E_SECRET` to a pe
 
 For remote deployments, explicitly configure `A2E_HOST`, enable `A2E_ENABLE_AUTH=true`, and serve the console over HTTPS. Set `A2E_DEFAULT_ADMIN_INITIAL_PASSWORD` before initializing a new database and sign in as an administrator to manage model and adapter configurations.
 
+If you set `A2E_SECRET` in the repository's `.env` file, start the server from the repository root with this command.
+
+```powershell
+uv run --project server --frozen --no-sync --env-file .env evalharbor serve
+```
+
 ### Evaluate your agent from the Web console
 
 Add an agent in **智能体评测** (Agent evaluation). Save its capabilities, tools, rules, and connection settings. Configure a generator profile in **系统设置 → 模型配置** (Settings → Model configuration), then generate, review, and publish cases from the agent's page. Publishing assigns that exact test version to the agent. **运行评测** runs the assigned version, and **复用测试集** assigns a previously published version, including one used by a compatible agent. Fixed-answer cases are scored directly. Rubric-based cases require a saved judge profile. Results appear in **实验管理** (Experiments).

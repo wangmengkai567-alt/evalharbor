@@ -144,7 +144,8 @@ def _test_contents(path: Path, rel: str) -> tuple[bytes, bool]:
     contents = path.read_bytes()
     if rel != "test.sh":
         return contents, False
-    text = contents.decode("utf-8")
+    # The launcher runs in Linux even when the checkout uses CRLF.
+    text = contents.decode("utf-8").replace("\r\n", "\n")
     rewritten, count = _UV_INSTALL_RE.subn(_UV_LOCAL_CHECK, text)
     if "https://astral.sh/uv/0.9.5/install.sh" in text and count != 1:
         raise ValueError(f"could not safely rewrite uv bootstrap in {path}")

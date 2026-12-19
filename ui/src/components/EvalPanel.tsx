@@ -1,3 +1,4 @@
+import { ProgressRing } from "./ProgressRing";
 import { datasetVersionLabel } from "../api/generatedDatasets";
 import type { AgentInfo, ExperimentRecord, ResultSummary } from "../api/types";
 import { benchmarkDisplayName, benchKey, CATS, normKey, type Benchmark } from "../data/benchmarks";
@@ -122,12 +123,9 @@ export function EvalPanel({
         <div className="card eval-summary-card">
           <p className="card-label">结果概览 · 全部计划内运行</p>
           <div className="eval-summary-main">
-            <div
-              className="ring summary-ring"
-              style={{ ["--p" as string]: pct }}
-            >
+            <ProgressRing className="ring summary-ring" percent={pct}>
               {primaryScore?.toFixed(2) ?? "—"}
-            </div>
+            </ProgressRing>
             <div className="summary-copy">
               <div className="summary-title has-metric-tooltip">
                 主评分 · 样本均分

@@ -91,7 +91,7 @@ export function AgentEvaluation({
     setNotice("已更新当前测试集。");
   }
 
-  return <section className="dataset-card dataset-fields">
+  return <section className="dataset-agent dataset-fields">
     <div className="settings-bar">
       <button type="button" className="console-link" onClick={onBack}>返回智能体列表</button>
       {admin && <button type="button" className="console-secondary settings-create" onClick={onEdit}>编辑智能体</button>}

@@ -38,9 +38,9 @@ export function ExperimentHistory({ selection, onSelect, runs, experiments, benc
             <span role="columnheader" className="compare-check">对比</span>
             <span role="columnheader">实验</span>
             <span role="columnheader">智能体框架</span>
-            <span role="columnheader">执行成功</span>
-            <span role="columnheader">主评分覆盖</span>
-            <span role="columnheader">样本均分</span>
+            <span role="columnheader" className="catalog-head-number">执行成功</span>
+            <span role="columnheader" className="catalog-head-number">主评分覆盖</span>
+            <span role="columnheader" className="catalog-head-number">样本均分</span>
             <span role="columnheader" className="catalog-head-actions">操作</span>
           </div>
           <ul className="catalog-items" role="rowgroup">

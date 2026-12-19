@@ -5,10 +5,10 @@ import { Fragment, useState, useMemo } from "react";
 const YEARS = ["2020", "2021", "2022", "2023", "2024", "2025", "2026"];
 
 const DIFF_LABEL: Record<string, [string, string]> = {
-  found: ["基础", "#8e8e93"],
-  med: ["中等", "#2bc0a8"],
-  hard: ["困难", "#ff9f0a"],
-  front: ["前沿", "#ff375f"],
+  found: ["基础", "color-mix(in srgb, var(--control-border) 10%, var(--card))"],
+  med: ["中等", "color-mix(in srgb, var(--control-border) 18%, var(--card))"],
+  hard: ["困难", "color-mix(in srgb, var(--control-border) 26%, var(--card))"],
+  front: ["前沿", "color-mix(in srgb, var(--control-border) 34%, var(--card))"],
 };
 
 const TREE_FACES = [

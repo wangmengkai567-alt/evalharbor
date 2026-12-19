@@ -86,32 +86,26 @@ export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnabl
           </div>
           <div className="catalog-table" role="table" aria-label="基准列表">
             <div className="catalog-head" role="row">
-              <span aria-hidden="true" className="dashboard-icon" />
               <span role="columnheader">基准</span>
-              <span role="columnheader">分类</span>
-              <span role="columnheader">难度</span>
-              <span role="columnheader">年份</span>
               <span role="columnheader">运行能力</span>
-              <span role="columnheader">实验</span>
               <span role="columnheader" className="catalog-head-actions">操作</span>
             </div>
             <ul className="catalog-items" role="rowgroup">
               {visible.map(({ id, name, benchmark, capability, runnable: canRun, history }) => (
                 <li key={id} role="row">
-                  <span className="dashboard-icon dashboard-icon--target" aria-hidden="true"><ConsoleIcon name="target" size={21} /></span>
                   <div className="catalog-item-name" role="cell">
                     <button type="button" aria-label={`查看${name}的基准详情`} onClick={() => onOpen(id)}>{name}</button>
-                    <small>{benchmark.name === name ? benchmark.key ?? id : benchmark.name}</small>
+                    <small className={benchmark.name === name ? "numeric" : undefined}>{benchmark.name === name ? benchmark.key ?? id : benchmark.name}</small>
+                    <div className="catalog-benchmark-meta">
+                      {benchmark.cat !== undefined && <span>{CATS[benchmark.cat]}</span>}
+                      <span className={`catalog-diff d-${benchmark.diff}`}>{DIFF_LABELS[benchmark.diff]}</span>
+                      <span className="numeric">{benchmark.year} 年</span>
+                      <span className="numeric">{history.length} 场实验</span>
+                    </div>
                   </div>
-                  <span className="catalog-cell" role="cell">{benchmark.cat === undefined ? "—" : CATS[benchmark.cat]}</span>
-                  <span className="catalog-cell" role="cell">
-                    <span className={`catalog-diff d-${benchmark.diff}`}>{DIFF_LABELS[benchmark.diff]}</span>
-                  </span>
-                  <span className="catalog-cell catalog-num" role="cell">{benchmark.year}</span>
-                  <div className="catalog-status" role="cell">
+                  <div role="cell">
                     <span className={`catalog-pill${canRun ? " can-run" : ""}`}>{benchmarkStatus(capability)}</span>
                   </div>
-                  <span className="catalog-cell catalog-num" role="cell">{history.length ? `${history.length} 场` : "—"}</span>
                   <div className="catalog-actions" role="cell">
                     {history[0] && <button type="button" className="console-secondary" onClick={() => onView(history[0].id)}>查看结果</button>}
                     {canRun

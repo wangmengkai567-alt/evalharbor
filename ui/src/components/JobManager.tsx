@@ -203,9 +203,11 @@ export function JobManager(props: Props & { jobId: string | null; select: (id?: 
   const [page, setPage] = useState(1);
   const [data, setData] = useState<JobPage>();
   const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     let timer: number;
+    setError("");
     async function load() {
       try {
         const value = await listJobs(page, kind, status, controller.signal);
@@ -214,14 +216,16 @@ export function JobManager(props: Props & { jobId: string | null; select: (id?: 
         setData(value);
         setError("");
       } catch (e) {
-        if (!controller.signal.aborted) setError((e as Error).message);
+        if (controller.signal.aborted) return;
+        setData(undefined);
+        setError((e as Error).message);
       } finally {
         if (!controller.signal.aborted) timer = window.setTimeout(load, 3000);
       }
     }
     void load();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [page, kind, status, props.jobId]);
+  }, [page, kind, status, props.jobId, refresh]);
 
   return <section className="panel benchmark-run-list job-manager">
     <header>
@@ -234,8 +238,9 @@ export function JobManager(props: Props & { jobId: string | null; select: (id?: 
         {Object.entries(statusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
     </header>
-    {error && <p role="alert">{error}</p>}
-    {!data ? <p>读取任务中…</p> : <>
+    {error ? <p className="console-alert" role="alert">
+      {error} <button type="button" className="console-link" onClick={() => setRefresh((value) => value + 1)}>重试</button>
+    </p> : !data ? <p role="status">读取任务中…</p> : <>
       {!data.jobs.length && <p>没有符合条件的任务</p>}
       {data.jobs.map((job) => <button key={job.id} className="job-row" onClick={() => props.select(job.id)}>
         <span>{title(job)}</span>

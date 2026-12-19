@@ -2,18 +2,18 @@ import type { SpanNode } from "../api/types";
 import { pretty } from "./format";
 
 const KIND: Record<string, { c: string; label: string }> = {
-  MODEL_ACTIVITY: { c: "#7051ac", label: "聚合模型活动" },
-  LLM: { c: "#7c5cff", label: "模型调用" },
-  PROMPT: { c: "#9b5de5", label: "提示词" },
-  CHAIN: { c: "#1f7ae0", label: "执行步骤" },
-  AGENT: { c: "#e83e8c", label: "智能体" },
-  TOOL: { c: "#c98f00", label: "工具" },
-  RETRIEVER: { c: "#0f9fbc", label: "检索" },
-  EMBEDDING: { c: "#7b61ff", label: "向量嵌入" },
-  RERANKER: { c: "#45a834", label: "重排序" },
-  EVALUATOR: { c: "#7b61ff", label: "评分器" },
-  GUARDRAIL: { c: "#e63946", label: "安全检查" },
-  UNKNOWN: { c: "#7c8794", label: "未知类型" },
+  MODEL_ACTIVITY: { c: "var(--accent)", label: "聚合模型活动" },
+  LLM: { c: "var(--accent)", label: "模型调用" },
+  PROMPT: { c: "var(--text-3)", label: "提示词" },
+  CHAIN: { c: "var(--text-3)", label: "执行步骤" },
+  AGENT: { c: "var(--text-3)", label: "智能体" },
+  TOOL: { c: "var(--text-3)", label: "工具" },
+  RETRIEVER: { c: "var(--text-3)", label: "检索" },
+  EMBEDDING: { c: "var(--text-3)", label: "向量嵌入" },
+  RERANKER: { c: "var(--text-3)", label: "重排序" },
+  EVALUATOR: { c: "var(--text-3)", label: "评分器" },
+  GUARDRAIL: { c: "var(--text-3)", label: "安全检查" },
+  UNKNOWN: { c: "var(--text-3)", label: "未知类型" },
 };
 
 const MESSAGE_ROLES: Record<string, string> = {

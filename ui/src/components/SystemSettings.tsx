@@ -69,9 +69,9 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
   return (
     <section className="workspace-view settings-view">
       <div className="workspace-result-header console-page-heading"><h1>系统设置</h1></div>
-      <div className="settings-bar">
+      <div className="settings-bar settings-tabs" role="group" aria-label="设置分类">
         {["模型配置", "智能体适配器"].map((title, index) => (
-          <button key={title} type="button" className={models === (index === 0) ? "console-primary" : "console-secondary"}
+          <button key={title} type="button" className="settings-tab"
             disabled={busy} aria-pressed={models === (index === 0)} onClick={() => {
               setModels(index === 0); setEditing(undefined); setNotice(""); setFailure("");
             }}>{title}</button>
@@ -118,7 +118,7 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
           <p>{capabilities[purpose]}</p>
           {!profiles.length && <p>{admin ? "尚未添加配置。" : "暂无已启用的配置，请联系管理员。"}</p>}
           {profiles.map((p) => <div key={p.id} className="settings-row">
-            <div><strong>{p.name} · v{p.version}</strong><p>{p.provider} / {p.model}</p></div>
+            <div><strong>{p.name} · <span className="numeric">v{p.version}</span></strong><p>{p.provider} / {p.model}</p></div>
             <span className={p.enabled && p.configured ? "settings-ready" : ""}>{!p.enabled ? "已停用" : p.configured ? "已启用" : "待填写 API Key"}</span>
             {canEditModels && <div className="settings-bar">
               <button disabled={busy || !p.configured} className="console-secondary" onClick={() => check(p)}>检查连接</button>

@@ -22,7 +22,7 @@
 .experiment-dialog input, .experiment-dialog select { min-width: 0; box-sizing: border-box; }
 .experiment-advanced {
   border: 1px solid var(--hair);
-  border-radius: 10px;
+  border-radius: var(--radius);
   padding: 12px;
 }
 .experiment-advanced summary { font-size: var(--fs-sm); }

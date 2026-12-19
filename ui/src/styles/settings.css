@@ -1,11 +1,13 @@
 .console-shell .settings-view {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   max-width: 1100px;
   margin-inline: auto;
+  padding: 8px var(--console-gutter) 16px;
   align-content: start;
 }
-.settings-view .dataset-card { gap: 10px; padding: 20px 24px; }
+.console-shell .settings-view > .console-page-heading { margin-inline: 0; padding-block: 0 4px; }
+.settings-view .dataset-card { gap: 8px; padding: 16px; }
 .settings-view > p { margin: 0; font-size: var(--fs-sm); }
 .settings-bar, .settings-row, .settings-view .settings-bar label {
   display: flex;
@@ -22,11 +24,38 @@
 }
 .settings-row > div:first-child { flex: 1 1 240px; min-width: 0; }
 .settings-row > span { margin-right: 12px; color: var(--text-2); }
-.settings-row > .settings-ready { color: #13735c; }
+.settings-row > .settings-ready { color: var(--green); }
 .settings-create { margin-left: auto; }
 .settings-row strong { font-size: var(--fs-body); }
 .settings-row p { margin-top: 4px; }
 .settings-view .dataset-columns { margin-block: 8px; }
 @media (max-width: 760px) {
   .settings-view .dataset-columns { grid-template-columns: 1fr; }
+}
+
+.settings-tabs {
+  gap: 6px;
+  border-bottom: 1px solid var(--hair);
+}
+.settings-tab {
+  min-height: var(--control-height);
+  padding: 4px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.settings-tab:hover { background: var(--card-2); }
+.settings-tab[aria-pressed="true"] {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: var(--fw-semibold);
+}
+.settings-tab:disabled { color: var(--text-disabled); cursor: not-allowed; }
+.settings-tabs > .settings-create { margin-bottom: 4px; }
+
+@media (pointer: coarse) {
+  .settings-tab { min-height: var(--touch-target); }
 }

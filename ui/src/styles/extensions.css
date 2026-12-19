@@ -7,7 +7,7 @@
 .extension-heading { display: flex; align-items: center; justify-content: space-between; }
 .extension-picker { display: grid; gap: 8px; min-width: 0; padding-block: 10px; }
 .extension-group { display: flex; gap: 10px; align-items: baseline; padding: 9px 12px;
-  border: 1px solid var(--hair); border-radius: 9px; }
+  border: 1px solid var(--hair); border-radius: var(--radius); }
 .extension-group details { flex: 1; min-width: 0; }
 .extension-group summary span { float: right; color: var(--text-2); font-weight: normal; }
 .extension-group details > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-top: 10px; }
@@ -18,7 +18,7 @@
 .extension-picker > label { display: grid; gap: 4px; }
 .extension-scope { margin: 10px 0; overflow-wrap: anywhere; }
 .extension-scope table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; }
-.extension-scope th, .extension-scope td { padding: 7px 5px; border-bottom: 1px solid var(--hair);
+.extension-scope th, .extension-scope td { height: var(--row-height); padding: 6px; border-bottom: 1px solid var(--hair);
   font-size: var(--fs-sm); vertical-align: top; white-space: normal; }
 .extension-scope th:first-child { width: 36%; }
 .extension-scope th:last-child { width: 38%; }
@@ -28,7 +28,7 @@
 .extension-receipt > summary { color: var(--accent); }
 .extension-receipt > div { position: absolute; right: 0; top: calc(100% + 10px); z-index: 25;
   width: min(545px, 80vw); max-height: 55vh; overflow: auto; background: var(--card); text-align: left;
-  padding: 18px; border: 1px solid var(--hair); border-radius: 12px; box-shadow: 0 12px 38px #172c5026;
+  padding: 18px; border: 1px solid var(--hair); border-radius: var(--radius);
   font-weight: normal; white-space: normal; }
 .extension-receipt p { margin: 6px 0; }
 .extension-results { grid-column: 1 / -1; }

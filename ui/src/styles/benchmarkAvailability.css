@@ -1,4 +1,3 @@
-.benchmark-catalog .catalog-head .dashboard-icon { height: 0; }
 .bench-run-dialog:has(.bench-availability) {
   width: min(540px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);

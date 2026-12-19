@@ -130,7 +130,7 @@ export function AgentAdapterSettings({ onChanged, workflow }: {
   );
   const canSave = !localKind(kind) || Boolean(data?.local_runner_ready);
   return (
-    <section className="dataset-card dataset-fields">
+    <section className={workflow ? "dataset-agent dataset-fields" : "dataset-card dataset-fields"}>
       <div className="settings-bar">
         <h2>智能体</h2>
         {data?.admin && !editing && <button type="button" className="console-secondary settings-create" disabled={busy}

@@ -209,7 +209,20 @@ function SampleDetails({ row, metricGroup, setMetricGroup }: {
           </p>
         ))}
         <div className="run-metric-browser">
-          <div className="run-metric-options" role="tablist" aria-label="指标分类">
+          <div className="run-metric-options" role="tablist" aria-label="指标分类" onKeyDown={(event) => {
+            const tabs = Array.from(event.currentTarget.querySelectorAll("button"));
+            const index = tabs.findIndex((tab) => tab === event.target);
+            if (index < 0) return;
+            const next = {
+              ArrowLeft: (index + tabs.length - 1) % tabs.length,
+              ArrowRight: (index + 1) % tabs.length,
+              Home: 0,
+              End: tabs.length - 1,
+            }[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            tabs[next].focus();
+          }}>
             {TRACE_METRIC_GROUPS.map((group) => {
               const count = group.metrics.filter((name) => scoreForMetric(rec, name) != null).length;
               const active = group.id === selectedMetricGroup.id;
@@ -219,6 +232,7 @@ function SampleDetails({ row, metricGroup, setMetricGroup }: {
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  tabIndex={active ? 0 : -1}
                   className={`run-metric-option ${active ? "active" : ""}`}
                   onClick={() => setMetricGroup(group.id)}
                 >

@@ -163,6 +163,10 @@ def bind_replay(
 ) -> ExperimentCommand:
     saved = job.snapshot or {}
     config = command.snapshot
+    if command.adapter is not None and config["agent_adapter_version"] != saved.get(
+        "agent_adapter_version"
+    ):
+        raise HTTPException(422, "原适配器配置已变更，请按当前配置新建实验。")
     changes = {
         key: [saved.get(key), config[key]]
         for key in body.changes.model_dump(exclude_none=True)

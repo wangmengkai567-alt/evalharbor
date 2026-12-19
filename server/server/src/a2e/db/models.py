@@ -667,6 +667,9 @@ class AdapterSettings(Base):
     id: Mapped[str] = mapped_column(String(80), primary_key=True)
     label: Mapped[str] = mapped_column(String)
     enabled: Mapped[bool] = mapped_column(Boolean)
+    version: Mapped[int] = mapped_column(Integer, server_default="0")
+    knowledge_base_ids: Mapped[Optional[list[int]]] = mapped_column(JSON)
+    encrypted_access_token: Mapped[Optional[bytes]] = mapped_column(LargeBinary)
 
 
 class BenchmarkRunJob(Base):

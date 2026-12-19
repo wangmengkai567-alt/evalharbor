@@ -7,7 +7,7 @@ import json
 from a2e.client import AsyncClient
 from ageneval.task.core import TaskInput, TaskTrace, ToolCall, platform_evaluator
 from ageneval.task.runners import grader_for_dataset
-from run_generated_experiment import GRADE_VERSION, _build_judge, _correctness, _grade_report
+from run_generated_experiment import _correctness, _grade_report
 
 
 async def grade_generated_output(
@@ -44,16 +44,10 @@ async def regrade(experiment_id: str, base_url: str | None) -> None:
         raise ValueError("实验未记录主评分指标。无法自动补评。")
 
     async def generated(output: dict, input: dict, expected: dict, metadata: dict) -> dict:
-        # Reuse the original decision after a write failure. Only retry a failed judge.
         report = _correctness(output)
-        if not report.get("error") or expected["answer_mode"] != "rubric":
-            return report
-        if config.get("grading_version") != GRADE_VERSION:
-            raise ValueError("历史实验须使用原判分协议重试。")
-        judge = _build_judge(config["generator_model"])
-        if judge.model != config["judge_model"]:
-            raise ValueError("请使用实验原有的判分模型。")
-        return await grade_generated_output(output, input, expected, metadata, config["agent"], judge)
+        if report.get("error") and expected["answer_mode"] == "rubric":
+            raise ValueError("请在网页实验管理中使用原裁判配置补主评分。")
+        return report
 
     if config.get("dataset_source") == "generated":
         evaluator = generated

@@ -21,7 +21,9 @@ async def main() -> None:
 
         if (PRIMARY_METRIC, GRADE_VERSION) != (data["metric"], data["version"]):
             raise ValueError("Generated grader version mismatch")
-        judge = _build_judge(data["generator"]) if expected["answer_mode"] == "rubric" else None
+        judge = None
+        if expected["answer_mode"] == "rubric":
+            judge = _build_judge(data["generator"], data.get("judge"))
         result = await grade_generated_output(
             output, example["input"], expected, example["metadata"], data["agent"], judge,
         )

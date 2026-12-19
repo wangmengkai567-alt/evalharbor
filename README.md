@@ -35,15 +35,15 @@ bash scripts/start.sh
 
 Open [http://localhost:6006](http://localhost:6006). The Web console starts without a `.env` file, and the HTTP listener defaults to `127.0.0.1`.
 
-To save model API keys, set `A2E_SECRET` to a persistent, randomly generated secret in the server environment. For example, generate one with `uv run --project server --frozen --no-sync python -c "import secrets; print(secrets.token_hex(32))"`. Load the same secret on each restart. Rotate API keys saved before configuring `A2E_SECRET` and enter the replacements in model settings.
+To save model API keys or external agent access tokens, set `A2E_SECRET` to a persistent, randomly generated secret in the server environment. For example, generate one with `uv run --project server --frozen --no-sync python -c "import secrets; print(secrets.token_hex(32))"`. Load the same secret on each restart. Rotate API keys saved before configuring `A2E_SECRET` and enter the replacements in model settings.
 
-For remote deployments, explicitly configure `A2E_HOST`, enable `A2E_ENABLE_AUTH=true`, and serve the console over HTTPS. Set `A2E_DEFAULT_ADMIN_INITIAL_PASSWORD` before initializing a new database and sign in as an administrator to manage model configurations.
+For remote deployments, explicitly configure `A2E_HOST`, enable `A2E_ENABLE_AUTH=true`, and serve the console over HTTPS. Set `A2E_DEFAULT_ADMIN_INITIAL_PASSWORD` before initializing a new database and sign in as an administrator to manage model and adapter configurations.
 
 ### Evaluate an external agent
 
-EvalHarbor sends test cases to an external agent through its adapter and evaluates the returned results. Fixed-answer datasets can be scored directly. Rubric-based cases can use a judge model.
+EvalHarbor sends test cases to an external agent through its adapter and evaluates the returned results. Save a generator profile in **系统设置 → 模型配置** (Settings → Model configuration) before generating cases there. Fixed-answer datasets can be scored directly. Rubric-based cases require a saved judge profile.
 
-1. Install the adapter in the task environment and register its Python `module:factory` in the server's `A2E_GENERATED_DATASET_ADAPTERS` setting. Check that the adapter is available under **系统设置 → 智能体适配器** (Settings → Agent adapters). Remove `accepts_model` from any existing adapter registrations.
+1. Under **系统设置 → 智能体适配器** (Settings → Agent adapters), add a `kb.mywmk.website` configuration with a display name, comma-separated knowledge base IDs, and an access token. Save multiple configurations there to evaluate different knowledge bases. EvalHarbor stores the configurations and encrypted tokens in the database. Recreate any old environment-based registrations in this screen.
 2. Under **测试集管理 → 导入文件** (Datasets → Import file), import and publish your dataset. Open **历史版本** (Version history), choose a version, and select **运行此版本** (Run this version).
 3. Select the agent adapter and preview the run. A judge profile is required if that version contains answers graded against a rubric. Imported fixed-answer datasets can run without a generator or judge profile.
 4. Open the finished experiment under **实验管理** (Experiments) and review scores and any recorded traces. Select multiple experiments to compare results or export a report.

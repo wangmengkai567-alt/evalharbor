@@ -1122,8 +1122,8 @@ def create_app(
 
         graphql_schema_extensions.append(_OpenTelemetryExtension)
     encryption_service = EncryptionService(secret=secret)
-    # Managed model keys require a deployment secret.
-    model_profile_encryption = encryption_service if secret else None
+    # Web-managed credentials require a deployment secret.
+    managed_credential_encryption = encryption_service if secret else None
     experiment_runner = ExperimentRunner(
         db,
         decrypt=encryption_service.decrypt,
@@ -1156,7 +1156,9 @@ def create_app(
         version=REST_API_VERSION,
         lifespan=_lifespan(
             db=db,
-            profile_decrypt=model_profile_encryption.decrypt if model_profile_encryption else None,
+            profile_decrypt=(
+                managed_credential_encryption.decrypt if managed_credential_encryption else None
+            ),
             read_only=read_only,
             grpc_port=grpc_port,
             initial_annotation_precursors=startup_annotation_precursors,
@@ -1274,7 +1276,7 @@ def create_app(
     app.state.span_cost_calculator = span_cost_calculator
     app.state.encrypt = encryption_service.encrypt
     app.state.decrypt = encryption_service.decrypt
-    app.state.model_profile_encryption = model_profile_encryption
+    app.state.managed_credential_encryption = managed_credential_encryption
     app.state.span_queue_is_full = lambda: bulk_inserter.is_full
     app = _add_get_secret_method(app=app, secret=secret)
     app = _add_get_token_store_method(app=app, token_store=token_store)

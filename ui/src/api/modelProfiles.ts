@@ -20,7 +20,6 @@ export interface ModelProfile extends ProfileSnapshot {
 }
 export interface ProfileList {
   admin: boolean;
-  adapter_admin: boolean;
   key_storage_ready: boolean;
   profiles: ModelProfile[];
 }
@@ -60,8 +59,4 @@ export const checkLabels = {
 
 export function checkProfile(id: string) {
   return write<{ status: keyof typeof checkLabels }>(path + "/" + id + "/check", "POST", {});
-}
-
-export function saveAdapter(id: string, label: string, enabled: boolean) {
-  return write("/v1/a2e/generated-adapters/" + encodeURIComponent(id), "PUT", { label, enabled });
 }

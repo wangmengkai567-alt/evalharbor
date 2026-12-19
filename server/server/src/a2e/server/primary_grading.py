@@ -96,9 +96,6 @@ async def grade(plan: Plan, run: dict[str, Any]) -> dict[str, Any]:
         if report is not None:
             return report
     command, root = _task_command("grade_saved_run.py", ())
-    env = _task_env()
-    if plan.judge:
-        env.update(plan.judge.judge_environment())
     data = dict(
         output=run["output"],
         example=run["example"],
@@ -108,11 +105,12 @@ async def grade(plan: Plan, run: dict[str, Any]) -> dict[str, Any]:
         version=plan.preview["version"],
         generated=plan.preview["generated"],
         generator=plan.preview.get("generator"),
+        judge=plan.judge.judge_input() if plan.judge else None,
     )
     process = await asyncio.create_subprocess_exec(
         *command,
         cwd=root,
-        env=env,
+        env=_task_env(),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,

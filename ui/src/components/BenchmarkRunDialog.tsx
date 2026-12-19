@@ -298,7 +298,7 @@ export function BenchmarkRunDialog({
             </div>
           ) : <p className="muted">暂无历史实验</p>}
           {generated && agents?.length === 0 && !agentsError ? (
-            <p className="muted">请先在服务端配置 A2E_GENERATED_DATASET_ADAPTERS。</p>
+            <p className="muted">请在「系统设置 → 智能体适配器」添加并启用适配器。</p>
           ) : null}
         </div>
         {submitError || (!run && !confirmation && (agentsError || versionsError)) ? (

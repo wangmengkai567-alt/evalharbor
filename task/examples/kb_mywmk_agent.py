@@ -1,13 +1,13 @@
 """AgentRunner for the AI knowledge base at kb.mywmk.website."""
 
 import json
-import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import time_ns
 from typing import Any
 
 import httpx
-from ageneval.task.core import AgentRunner, TaskInput, TaskTrace, ToolCall
+from ageneval.task.core import TaskInput, TaskTrace, ToolCall
+from experiment_result import redact_credentials
 from openinference.semconv.trace import (
     OpenInferenceMimeTypeValues,
     OpenInferenceSpanKindValues,
@@ -26,7 +26,7 @@ class _RagStreamError(ValueError):
 
 
 async def _read_rag_result(
-    response: httpx.Response, events: list[tuple[int, dict[str, Any]]],
+    response: httpx.Response, events: list[tuple[int, dict[str, Any]]], access_token: str,
 ) -> tuple[dict[str, Any], int]:
     data: list[str] = []
     result = None
@@ -52,9 +52,11 @@ async def _read_rag_result(
                     "kind": message["kind"],
                     "elapsed_ms": message["elapsed_ms"],
                 }
-                for key in ("final", "tool", "status"):
-                    if isinstance(value := message["data"].get(key), (str, bool)):
-                        event[key] = value
+                details = {
+                    key: value for key in ("final", "tool", "status")
+                    if isinstance(value := message["data"].get(key), (str, bool))
+                }
+                event.update(redact_credentials(details, access_token))
                 events.append((time_ns(), event))
             if message["type"] == "result":
                 result_received_at = time_ns()
@@ -63,9 +65,9 @@ async def _read_rag_result(
 
 
 @dataclass
-class KnowledgeBaseAgent(AgentRunner):
+class KnowledgeBaseAgent:
     knowledge_base_ids: tuple[int, ...]
-    access_token: str
+    access_token: str = field(repr=False)
     name: str = "kb.mywmk.website"
 
     async def run(self, task: TaskInput) -> TaskTrace:
@@ -81,7 +83,8 @@ class KnowledgeBaseAgent(AgentRunner):
         first_base = self.knowledge_base_ids[0]
         url = f"{API_BASE}/v1/knowledge/bases/{first_base}/rag/query/stream"
         headers = {"Accept": "text/event-stream", "Authorization": f"Bearer {self.access_token}"}
-        arguments = json.dumps(payload, ensure_ascii=False)
+        recorded_payload = redact_credentials(payload, self.access_token)
+        arguments = json.dumps(recorded_payload, ensure_ascii=False)
         events: list[tuple[int, dict[str, Any]]] = []
         observation = {"scope": "outer", "complete": False, "source": "rag_sse"}
         with _tracer.start_as_current_span(
@@ -103,7 +106,9 @@ class KnowledgeBaseAgent(AgentRunner):
                         raise PermissionError("知识库令牌无效或账号没有该知识库的访问权限。")
                     response.raise_for_status()
                     try:
-                        result, result_received_at = await _read_rag_result(response, events)
+                        result, result_received_at = await _read_rag_result(
+                            response, events, self.access_token,
+                        )
                     except (_RagStreamError, httpx.ReadError, httpx.RemoteProtocolError) as exc:
                         reason = str(exc) if isinstance(exc, _RagStreamError) else _STREAM_INTERRUPTED
                         starts = sum(event["kind"] == "model_started" for _, event in events)
@@ -114,7 +119,9 @@ class KnowledgeBaseAgent(AgentRunner):
                             status="error",
                             error=reason,
                             turns=starts,
-                            tool_calls=(ToolCall(name="rag_query", arguments=payload, error=reason),),
+                            tool_calls=(
+                                ToolCall(name="rag_query", arguments=recorded_payload, error=reason),
+                            ),
                             raw={
                                 "tool_observation": observation,
                                 "execution_events": [event for _, event in events],
@@ -126,6 +133,7 @@ class KnowledgeBaseAgent(AgentRunner):
                             },
                         )
 
+            reported = redact_credentials(result, self.access_token)
             usage = result.get("usage")
             actual_tokens = usage.get("actual_total_tokens") if isinstance(usage, dict) else None
             if type(actual_tokens) is not int or actual_tokens < 0:
@@ -145,9 +153,9 @@ class KnowledgeBaseAgent(AgentRunner):
                     start_time=model_starts[0][0],
                     attributes={
                         SpanAttributes.OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKindValues.CHAIN.value,
-                        SpanAttributes.LLM_MODEL_NAME: result["model"],
+                        SpanAttributes.LLM_MODEL_NAME: reported["model"],
                         **{f"a2e.model_activity.{key}": value for key, value in activity.items()},
-                        SpanAttributes.OUTPUT_VALUE: result["answer"],
+                        SpanAttributes.OUTPUT_VALUE: reported["answer"],
                     },
                 )
                 try:
@@ -161,10 +169,10 @@ class KnowledgeBaseAgent(AgentRunner):
             succeeded = result["status"] == "completed"
             sources = [
                 {"citation_id": source["citation_id"], "document": source["document_filename"]}
-                for source in result["sources"]
+                for source in reported["sources"]
                 if source["source_type"] == "knowledge_base"
             ]
-            tool_result = {"run_id": result["run_id"], "sources": sources}
+            tool_result = {"run_id": reported["run_id"], "sources": sources}
             span.set_attribute(SpanAttributes.OUTPUT_VALUE, json.dumps(tool_result, ensure_ascii=False))
             span.set_attribute(SpanAttributes.OUTPUT_MIME_TYPE, OpenInferenceMimeTypeValues.JSON.value)
             span.set_status(StatusCode.OK if succeeded else StatusCode.ERROR)
@@ -177,13 +185,13 @@ class KnowledgeBaseAgent(AgentRunner):
             tool_calls=(
                 ToolCall(
                     name="rag_query",
-                    arguments=payload,
+                    arguments=recorded_payload,
                     result=tool_result,
                 ),
             ),
             raw={
                 "final_state": {"rerank": False},
-                "agent_model": result["model"],
+                "agent_model": reported["model"],
                 "evidence": sources,
                 "tool_observation": observation,
                 "model_activity": activity,
@@ -191,19 +199,3 @@ class KnowledgeBaseAgent(AgentRunner):
                 **({"total_token_usage": actual_tokens} if actual_tokens is not None else {}),
             },
         )
-
-
-def build_agent() -> AgentRunner:
-    id_values = os.getenv("A2E_KB_IDS", "").split(",")
-    try:
-        knowledge_base_ids = tuple(int(item.strip()) for item in id_values if item.strip())
-    except ValueError as exc:
-        raise ValueError("A2E_KB_IDS 必须为逗号分隔的数字 ID。") from exc
-    access_token = os.getenv("A2E_KB_ACCESS_TOKEN", "").strip()
-    if not (knowledge_base_ids and access_token):
-        raise ValueError("访问测试知识库需要设置 A2E_KB_IDS 和 A2E_KB_ACCESS_TOKEN。")
-    if any(value < 1 for value in knowledge_base_ids):
-        raise ValueError("A2E_KB_IDS 必须为正整数。")
-    if len(set(knowledge_base_ids)) != len(knowledge_base_ids):
-        raise ValueError("A2E_KB_IDS 中的知识库 ID 不能重复。")
-    return KnowledgeBaseAgent(knowledge_base_ids=knowledge_base_ids, access_token=access_token)

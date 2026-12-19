@@ -1,4 +1,4 @@
-"""Run a published generated dataset against a locally installed AgentRunner."""
+"""Run a published generated dataset against a configured external agent."""
 
 import argparse
 import asyncio
@@ -13,11 +13,16 @@ from a2e.client import AsyncClient
 from a2e.client.resources.experiments.types import Experiment
 from a2e.client.utils.config import get_base_url, get_env_client_headers
 from a2e.evals.llm import LLM
-from ageneval.task.core import AgentRunner, TaskInput, TaskTrace, setup_instrumentation
+from ageneval.task.core import TaskInput, TaskTrace, setup_instrumentation
 from ageneval.task.core.instrumentation import shutdown
 from experiment_result import finish_experiment, record_creation, redact_credentials
-from generated_factory import RUN_SETTINGS, load_factory
+from kb_mywmk_agent import KnowledgeBaseAgent
 from openinference.instrumentation import suppress_tracing
+
+RUN_SETTINGS = {
+    "concurrency": 1, "timeout": 120, "judge_timeout": 60,
+    "primary_metric": "generated_correctness", "grading_version": "2",
+}
 
 _AGENT_SECONDS = RUN_SETTINGS["timeout"]
 _JUDGE_SECONDS = RUN_SETTINGS["judge_timeout"]
@@ -102,17 +107,16 @@ async def _grade(
     return {"score": int(label == "pass"), "label": label, "explanation": decision["explanation"]}
 
 
-def _build_judge(generator_model: str) -> LLM:
-    judge_model = os.getenv("A2E_DATASET_JUDGE_MODEL", "").strip()
-    prefix = "A2E_JUDGE" if "A2E_JUDGE_API_BASE" in os.environ else "OPENAI"
-    base_url = os.getenv(f"{prefix}_API_BASE", "").strip()
-    api_key = os.getenv(f"{prefix}_API_KEY", "").strip()
+def _build_judge(generator_model: str | None, credentials: dict[str, str] | None) -> LLM:
+    if credentials is None:
+        raise ValueError("自由回答用例需要网页配置的裁判模型。")
+    judge_model, base_url, api_key = (
+        credentials.get("model"), credentials.get("base_url"), credentials.get("api_key"),
+    )
     if not (judge_model and base_url and api_key):
-        raise ValueError(
-            "Rubric grading requires A2E_DATASET_JUDGE_MODEL, OPENAI_API_BASE and OPENAI_API_KEY"
-        )
+        raise ValueError("裁判模型连接配置不完整。")
     if judge_model == generator_model:
-        raise ValueError("A2E_DATASET_JUDGE_MODEL must differ from the dataset generator model")
+        raise ValueError("裁判模型不能与生成模型相同。")
     return LLM(
         provider="openai",
         model=judge_model,
@@ -152,8 +156,9 @@ def _correctness(output: dict[str, Any] | None) -> dict[str, Any]:
     return output.get("grade_report", {"label": "ungraded", "explanation": "缺少评分报告。"})
 
 
-async def _run(args: argparse.Namespace) -> None:
-    factory = load_factory(args.agent)
+async def _run(
+    args: argparse.Namespace, agent: KnowledgeBaseAgent, judge_input: dict[str, str] | None,
+) -> None:
     a2e_url = args.base_url or str(get_base_url())
     client = AsyncClient(base_url=a2e_url)
     if not args.version_id.strip():
@@ -172,7 +177,8 @@ async def _run(args: argparse.Namespace) -> None:
         dataset = replay_selection(dataset, scope, snapshot)
     judge = None
     if any(example["output"]["answer_mode"] == "rubric" for example in dataset.examples):
-        judge = _build_judge(dataset.metadata["generator_model"])
+        judge = _build_judge(dataset.metadata.get("generator_model"), judge_input)
+    credentials = (agent.access_token, judge_input["api_key"] if judge_input else None)
 
     async def run_case(input: dict, expected: dict, metadata: dict) -> dict:
         task = TaskInput(
@@ -181,9 +187,6 @@ async def _run(args: argparse.Namespace) -> None:
             initial_state=input["initial_state"],
         )
         try:
-            agent = factory()
-            if not isinstance(agent, AgentRunner):
-                raise TypeError("The factory must return an AgentRunner")
             trace = await asyncio.wait_for(agent.run(task), timeout=_AGENT_SECONDS)
         except TimeoutError:
             return {"status": "timeout", "error": "Agent 执行超时。"}
@@ -214,7 +217,7 @@ async def _run(args: argparse.Namespace) -> None:
                 for field in ("execution_events", "total_token_usage", "model_activity")
                 if field in trace.raw
             },
-        })
+        }, *credentials)
 
     experiment_name = args.name or f"{dataset.name} · {project_name}"
     with ExitStack() as tracing:
@@ -260,9 +263,7 @@ async def _run(args: argparse.Namespace) -> None:
                 "primary_metric": PRIMARY_METRIC,
                 "generator_model": dataset.metadata.get("generator_model"),
                 "experiment_label": experiment_name,
-                "agent": args.adapter_label or project_name,
-                **({"agent_adapter_id": args.adapter_id} if args.adapter_id else {}),
-            }),
+            }, *credentials),
             concurrency=RUN_SETTINGS["concurrency"],
             timeout=_AGENT_SECONDS + _JUDGE_SECONDS + _CLEANUP_SECONDS,
             retries=0,
@@ -277,17 +278,23 @@ async def _run(args: argparse.Namespace) -> None:
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
+    if sys.argv[1:] == ["--settings"]:
+        print(json.dumps(RUN_SETTINGS))
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-id", required=True)
     parser.add_argument("--version-id", required=True)
-    parser.add_argument("--agent", required=True, help="Local Python module:factory")
     parser.add_argument("--name", help="Experiment name for this run")
-    parser.add_argument("--adapter-id", help="Registered server adapter identifier")
-    parser.add_argument("--adapter-label", help="Registered server adapter display name")
     parser.add_argument("--result-file", type=Path, help="write the experiment result as JSON")
     parser.add_argument("--base-url", help="A2E server URL")
     args = parser.parse_args()
-    asyncio.run(_run(args))
+    private = json.load(sys.stdin)
+    settings = private["adapter"]
+    agent = KnowledgeBaseAgent(
+        knowledge_base_ids=tuple(settings["knowledge_base_ids"]),
+        access_token=settings["access_token"],
+    )
+    asyncio.run(_run(args, agent, private["judge"]))
 
 
 if __name__ == "__main__":

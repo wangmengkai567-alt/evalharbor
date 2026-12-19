@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { listGeneratedAdapters, type Capabilities, type RunAgentOption } from "../api/benchmarkRuns";
+import { useState } from "react";
+import type { Capabilities } from "../api/benchmarkRuns";
 import {
-  checkLabels, checkProfile, purposes, saveAdapter, saveProfile, setProfileStatus, type ModelProfile, type Purpose,
+  checkLabels, checkProfile, purposes, saveProfile, setProfileStatus, type ModelProfile, type Purpose,
 } from "../api/modelProfiles";
 import { agentDisplayName } from "../utils/dbIdentity";
+import { AgentAdapterSettings } from "./AgentAdapterSettings";
 import { ConsoleIcon } from "./ConsoleIcon";
 import { useProfiles } from "./ProfileSelect";
 import "../styles/settings.css";
@@ -26,27 +27,13 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
   const { data, error, reload } = useProfiles();
   const [models, setModels] = useState(true);
   const [editing, setEditing] = useState<ModelProfile>();
-  const [adapters, setAdapters] = useState<RunAgentOption[]>([]);
-  const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const admin = data?.admin;
-  const adapterAdmin = data?.adapter_admin;
   const canEditModels = admin && data?.key_storage_ready;
   const savedAddress = data?.profiles.find((profile) => profile.id === editing?.id)?.base_url;
   const needsKey = !editing?.configured || editing.base_url?.trim().replace(/\/+$/, "") !== savedAddress;
-
-  useEffect(() => {
-    if (models || adapterAdmin === undefined) return;
-    const controller = new AbortController();
-    setLoading(true);
-    listGeneratedAdapters(controller.signal, adapterAdmin).then(
-      (items) => { if (!controller.signal.aborted) setAdapters(items); },
-      (reason: Error) => { if (!controller.signal.aborted) setFailure(reason.message); },
-    ).finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [models, adapterAdmin]);
 
   async function perform(operation: () => Promise<string>) {
     setBusy(true);
@@ -79,19 +66,6 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
     });
   }
 
-  function updateAdapter(event: FormEvent<HTMLFormElement>, item: RunAgentOption) {
-    event.preventDefault();
-    const values = new FormData(event.currentTarget);
-    const label = String(values.get("label")).trim();
-    const enabled = values.has("enabled");
-    void perform(async () => {
-      await saveAdapter(item.id, label, enabled);
-      setAdapters((items) => items.map((row) => row.id === item.id ? { ...item, label, enabled } : row));
-      onAdaptersChanged();
-      return `已保存 ${label}，${enabled ? "已启用" : "已停用"}。`;
-    });
-  }
-
   return (
     <section className="workspace-view settings-view">
       <div className="workspace-result-header console-page-heading"><h1>系统设置</h1></div>
@@ -105,9 +79,9 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
         {models && canEditModels && !editing && <button type="button" className="console-secondary settings-create" disabled={busy}
           onClick={() => { setEditing(initial); setNotice(""); setFailure(""); }}><ConsoleIcon name="plus" size={16} />新建配置</button>}
       </div>
-      {(error || failure) && <p role="alert" className="dataset-error">{error || failure} <button className="console-link" onClick={() => { setFailure(""); reload(); }}>刷新</button></p>}
-      {(busy || notice) && <p role="status">{busy ? "正在处理…" : notice}</p>}
-      {!data && !error && <p>正在加载模型配置…</p>}
+      {models && (error || failure) && <p role="alert" className="dataset-error">{error || failure} <button className="console-link" onClick={() => { setFailure(""); reload(); }}>刷新</button></p>}
+      {models && (busy || notice) && <p role="status">{busy ? "正在处理…" : notice}</p>}
+      {models && !data && !error && <p>正在加载模型配置…</p>}
       {models && admin && !data?.key_storage_ready && (
         <p role="status">请在服务端配置 <code>A2E_SECRET</code> 并重启，再维护模型配置。</p>
       )}
@@ -154,7 +128,7 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
           </div>)}
         </section>;
       })}
-      {data && !models && <>
+      {!models && <>
         <section className="dataset-card">
           <h2>内置框架</h2>
           {!registry && <p>尚未取得框架列表。</p>}
@@ -165,23 +139,7 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
             </div>;
           })}
         </section>
-        <section className="dataset-card dataset-fields">
-          <h2>自定义适配器</h2>
-          <p>仅显示已安装且获服务端批准的工厂。每条用例单独创建智能体实例。</p>
-          {loading ? <p>正在检查安装状态…</p> : !adapters.length && !failure && <p>暂无可用适配器。</p>}
-          {!loading && adapters.map((item) => (
-            <form className="settings-row" key={item.id} onSubmit={(e) => updateAdapter(e, item)}>
-              <strong>{item.id}</strong>
-              {adapterAdmin ? <>
-                <label>显示名称<input required name="label" maxLength={120} defaultValue={item.label} /></label>
-                <div className="settings-bar">
-                  <label><input name="enabled" type="checkbox" defaultChecked={item.enabled} />启用</label>
-                  <button className="console-secondary" disabled={busy}>保存</button>
-                </div>
-              </> : <span>{item.label}</span>}
-            </form>
-          ))}
-        </section>
+        <AgentAdapterSettings onChanged={onAdaptersChanged} />
       </>}
     </section>
   );

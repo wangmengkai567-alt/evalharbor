@@ -10,7 +10,6 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import HTTPException, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, field_validator
-from sqlalchemy import select
 
 from a2e.db.models import WebModelProfile
 from a2e.server.encryption import EncryptionService
@@ -25,7 +24,7 @@ _LOOPBACK_ADDRESSES = {"127.0.0.1", "::1"}
 _FORWARDING_HEADERS = {"forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"}
 
 
-def can_access_model_profiles(request: Request) -> bool:
+def can_access_managed_credentials(request: Request) -> bool:
     if request.app.state.authentication_enabled:
         return True
     client = request.client
@@ -40,20 +39,27 @@ def can_access_model_profiles(request: Request) -> bool:
 
 
 def profile_decrypt(request: Request) -> Decrypt | None:
-    if not can_access_model_profiles(request):
-        return None
-    encryption: EncryptionService | None = request.app.state.model_profile_encryption
+    encryption = managed_credential_storage(request)
     return encryption.decrypt if encryption is not None else None
 
 
-def _validate_api_key(secret: SecretStr) -> SecretStr:
+def managed_credential_storage(request: Request) -> EncryptionService | None:
+    if not can_access_managed_credentials(request):
+        return None
+    storage: EncryptionService | None = request.app.state.managed_credential_encryption
+    return storage
+
+
+def _validate_http_credential(secret: SecretStr) -> SecretStr:
     value = secret.get_secret_value().strip()
     if not value or any(not "!" <= char <= "~" for char in value):
-        raise ValueError("请输入有效的 API Key。")
+        raise ValueError("凭据应由可打印的 ASCII 字符组成。")
     return SecretStr(value)
 
 
-ApiKey = Annotated[SecretStr, Field(max_length=4096), AfterValidator(_validate_api_key)]
+HttpCredential = Annotated[
+    SecretStr, Field(max_length=4096), AfterValidator(_validate_http_credential),
+]
 
 
 class ProfileInput(BaseModel):
@@ -87,12 +93,12 @@ class ProfileInput(BaseModel):
 
 
 class ProfileCreate(ProfileInput):
-    api_key: ApiKey
+    api_key: HttpCredential
 
 
 class ProfileEdit(ProfileInput):
     version: int = Field(gt=0)
-    api_key: ApiKey | None = None
+    api_key: HttpCredential | None = None
 
 
 class ProfileStatus(BaseModel):
@@ -139,28 +145,17 @@ class ResolvedProfile:
     profile: WebModelProfile
     key: str = field(repr=False)
 
-    def judge_environment(self) -> dict[str, str]:
-        return {
-            "A2E_DATASET_JUDGE_MODEL": self.profile.model,
-            "A2E_JUDGE_API_BASE": self.profile.base_url,
-            "A2E_JUDGE_API_KEY": self.key,
-        }
+    def judge_input(self) -> dict[str, str]:
+        return {"model": self.profile.model, "base_url": self.profile.base_url, "api_key": self.key}
 
 
 async def resolve_profile(
-    db: DbSessionFactory, choice: ProfileChoice | None, purpose: Purpose, *,
+    db: DbSessionFactory, choice: ProfileChoice, purpose: Purpose, *,
     decrypt: Decrypt | None,
-) -> ResolvedProfile | None:
-    if choice is not None and decrypt is None:
+) -> ResolvedProfile:
+    if decrypt is None:
         raise HTTPException(503, "受管模型不可用。请配置 A2E_SECRET，并从本机直连或使用身份验证。")
     async with db() as session:
-        if choice is None:
-            # Existing environment-only API deployments have no managed rows for this role.
-            if await session.scalar(
-                select(WebModelProfile.id).where(WebModelProfile.purpose == purpose).limit(1)
-            ):
-                raise HTTPException(422, "请为该用途选择有效的模型配置。")
-            return None
         row = await session.get(WebModelProfile, choice.id)
         if not row or not row.enabled or row.purpose != purpose or row.version != choice.version:
             raise HTTPException(409, "模型配置已停用、变更或用途不符，请重新选择。")

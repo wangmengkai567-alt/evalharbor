@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from a2e.server.generated_adapters import AdapterId, GeneratedAdapter
+from a2e.server.generated_adapters import AdapterId, ResolvedAdapter
 from a2e.server.model_profiles import ProfileChoice, ResolvedProfile, snapshot
 
 MODEL_BUDGETS = ("max_turns", "max_tokens", "llm_timeout", "run_deadline")
@@ -92,6 +92,8 @@ class ExperimentCommand:
     version_id: str | None = None
     snapshot: dict[str, Any] = field(default_factory=dict)
     replay: dict[str, Any] | None = None
+    judge: ResolvedProfile | None = field(default=None, repr=False)
+    adapter: ResolvedAdapter | None = field(default=None, repr=False)
 
 
 def benchmark_command(
@@ -145,30 +147,26 @@ def benchmark_command(
 
 
 def generated_command(
-    request: GeneratedRunRequest, adapter: GeneratedAdapter,
+    request: GeneratedRunRequest, adapter: ResolvedAdapter,
     judge: ResolvedProfile | None,
     requirements: dict[str, Any], settings: dict[str, Any],
 ) -> ExperimentCommand:
     metadata: dict[str, Any] = {
         "agent": adapter.label, "agent_adapter_id": request.agent,
+        "agent_adapter_version": adapter.version,
         "dataset": request.dataset, "requested_dataset_version_id": request.version_id,
         "project_name": requirements["project_name"], "project_source": "dataset",
         "sampling_strategy": "all", "selected_n": requirements["samples"],
         "available_n": requirements["samples"], **settings,
         "budget_sources": {"concurrency": "runner", "timeout": "runner"},
     }
-    overrides = {}
     if judge:
-        overrides.update(judge.judge_environment())
         metadata["judge_profile"] = snapshot(judge.profile)
     return ExperimentCommand(
         "run_generated_experiment.py",
         (
             f"--dataset-id={request.dataset}",
             f"--version-id={request.version_id}",
-            f"--agent={adapter.entrypoint}",
-            f"--adapter-id={request.agent}",
-            f"--adapter-label={adapter.label}",
         ),
-        overrides=overrides, version_id=request.version_id, snapshot=metadata,
+        version_id=request.version_id, snapshot=metadata, judge=judge, adapter=adapter,
     )

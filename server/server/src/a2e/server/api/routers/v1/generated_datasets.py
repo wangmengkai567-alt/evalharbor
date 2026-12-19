@@ -1,7 +1,6 @@
 """Generate and publish reviewed Agent evaluation datasets."""
 
 import json
-import os
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -57,7 +56,7 @@ router = APIRouter(
 
 
 class DraftRequest(StrictModel):
-    generator_profile: ProfileChoice | None = None
+    generator_profile: ProfileChoice
     project: AgentProject
     categories: list[Category] = Field(min_length=1, max_length=3)
     count: int = Field(ge=1, le=MAX_CASES)
@@ -70,7 +69,7 @@ class Cases(StrictModel):
 class DraftResponse(StrictModel):
     cases: list[ReviewCase]
     generator_model: Name
-    generator_profile: ProfileChoice | None = None
+    generator_profile: ProfileChoice
 
 
 class ReviewedDraft(DatasetFile):
@@ -83,7 +82,7 @@ class ReviewedDraft(DatasetFile):
             request.app.state.db, self.generator_profile, "generator",
             decrypt=profile_decrypt(request),
         )
-        if not generator or generator.profile.model != self.generator_model:
+        if generator.profile.model != self.generator_model:
             raise HTTPException(422, "生成模型与所选配置不一致。")
         return {"generator_profile": snapshot(generator.profile)}
 
@@ -236,20 +235,7 @@ async def generate_draft(request: DraftRequest, http_request: Request) -> DraftR
         http_request.app.state.db, request.generator_profile, "generator",
         decrypt=profile_decrypt(http_request),
     )
-    if resolved:
-        model, key, base_url = resolved.profile.model, resolved.key, resolved.profile.base_url
-    else:
-        model = os.getenv("A2E_DATASET_GENERATOR_MODEL", "").strip()
-        key = os.getenv("OPENAI_API_KEY", "").strip()
-        base_url = os.getenv("OPENAI_API_BASE", "").strip()
-    try:
-        url = httpx.URL(base_url)
-    except httpx.InvalidURL:
-        url = httpx.URL("")
-    if not (model and key and len(model) <= 120 and url.scheme in ("http", "https") and url.host):
-        raise HTTPException(
-            503, "请在服务端配置 A2E_DATASET_GENERATOR_MODEL、OPENAI_API_BASE 和 OPENAI_API_KEY。"
-        )
+    model, key, base_url = resolved.profile.model, resolved.key, resolved.profile.base_url
     try:
         draft = await _generate_cases(request, model, base_url, key)
         if key in draft.model_dump_json():

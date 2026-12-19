@@ -43,15 +43,13 @@ def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
         names.update({
             "A2E_API_KEY", "A2E_CLIENT_HEADERS", "A2E_HOST", "A2E_PORT", "A2E_HOST_ROOT_PATH",
             "A2E_COLLECTOR_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT",
-            "OPENAI_API_KEY", "OPENAI_API_BASE", *BUDGET_ENV,
             "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
         })
-        if spec.version_id is not None:
-            names.update({"A2E_DATASET_JUDGE_MODEL", "A2E_KB_IDS", "A2E_KB_ACCESS_TOKEN"})
-        else:
+        if spec.version_id is None:
             names.update({
                 "HF_ENDPOINT", "HF_HUB_OFFLINE", "HF_TOKEN", "A2E_MODEL",
                 "A2E_LEGACY_RUN_ROOT", "A2E_SANDBOX_CLEANUP", "DOCKER_HOST",
+                "OPENAI_API_KEY", "OPENAI_API_BASE", *BUDGET_ENV,
             })
     env = {key: os.environ[key] for key in names if key in os.environ}
     if spec:
@@ -78,17 +76,17 @@ def _task_command(script_name: str, args: tuple[str, ...]) -> tuple[list[str], P
     return [*command, "python", str(script), *args], root
 
 
-def installed_factories(entries: tuple[str, ...]) -> tuple[set[int], dict[str, Any]]:
-    command, root = _task_command("generated_factory.py", entries)
+def generated_run_settings() -> dict[str, Any]:
+    command, root = _task_command("run_generated_experiment.py", ("--settings",))
     try:
         result = subprocess.run(
             command, cwd=root, env=_task_env(), capture_output=True, timeout=30, check=True,
         )
-    except (OSError, subprocess.SubprocessError):
-        raise RunnerError("无法检查 task 环境中的适配器。") from None
-    *lines, settings = result.stdout.splitlines()
-    installed = {i for i in range(len(entries)) if f"available {i}".encode() in lines}
-    return installed, json.loads(settings)
+        return json.loads(result.stdout)
+    except subprocess.CalledProcessError as exc:
+        raise RunnerError(_runner_error(exc.stderr.decode("utf-8", errors="replace"))) from None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        raise RunnerError("无法读取自建测试集的运行设置。") from None
 
 
 def read_registry(selection: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -125,10 +123,12 @@ def _runner_error(output: str) -> str:
         return "评测环境中没有注册所选的基准测试或智能体框架。"
     if "requested" in diagnostic and "contains only" in diagnostic:
         return "样本数超过了这项基准可用的题目数。"
-    if "a2e_dataset_judge_model must differ" in diagnostic:
-        return "判分模型须与测试集生成模型不同。请修改 A2E_DATASET_JUDGE_MODEL。"
-    if "rubric grading requires a2e_dataset_judge_model" in diagnostic:
-        return "此版本包含自由回答用例，请在服务端配置独立的判分模型。"
+    if "裁判模型不能与生成模型相同" in diagnostic:
+        return "裁判模型不能与生成模型相同。"
+    if "自由回答用例需要网页配置的裁判模型" in diagnostic:
+        return "自由回答用例需要网页配置的裁判模型。"
+    if "裁判模型连接配置不完整" in diagnostic:
+        return "裁判模型连接配置不完整，请在系统设置中检查。"
     if "huggingface" in diagnostic:
         return "无法加载基准数据，请检查 Hugging Face 的连接或本地数据缓存。"
     auth_errors = (
@@ -189,10 +189,17 @@ async def run_process(job_id: str, spec: ExperimentCommand, result_file: Path) -
         replay = result_file.with_name("replay.json")
         replay.write_text(json.dumps(spec.replay), encoding="utf-8")
         env["A2E_REPLAY_FILE"] = str(replay)
+    private_input = None
+    if spec.adapter is not None:
+        private_input = json.dumps({
+            "adapter": spec.adapter.run_input(),
+            "judge": spec.judge.judge_input() if spec.judge else None,
+        }).encode()
     launch = asyncio.create_task(asyncio.create_subprocess_exec(
         *command,
         cwd=root,
         env=env,
+        stdin=asyncio.subprocess.PIPE if private_input is not None else None,
         stdout=subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=os.name == "posix",
@@ -203,7 +210,7 @@ async def run_process(job_id: str, spec: ExperimentCommand, result_file: Path) -
         await _stop_process(await launch)
         raise
     try:
-        _, stderr = await process.communicate()
+        _, stderr = await process.communicate(private_input)
         if process.returncode:
             logger.warning("Experiment job %s exited with code %s", job_id, process.returncode)
             raise RunnerError(_runner_error(stderr.decode("utf-8", errors="replace")))

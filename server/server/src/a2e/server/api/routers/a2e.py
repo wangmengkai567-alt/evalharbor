@@ -17,9 +17,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy import select, update
 from strawberry.relay import GlobalID
 
-from a2e.db.insertion.helpers import insert_on_conflict
 from a2e.db.models import (
-    AdapterSettings,
     BenchmarkRunJob,
     Dataset,
     DatasetVersion,
@@ -40,6 +38,7 @@ from a2e.server.benchmark_commands import (
     invalid,
 )
 from a2e.server.benchmark_outcomes import experiment_outcome
+from a2e.server.benchmark_process import RunnerError, generated_run_settings
 from a2e.server.benchmark_runs import (
     read_jobs,
     register_job,
@@ -48,7 +47,14 @@ from a2e.server.benchmark_runs import (
 from a2e.server.encryption import EncryptionService
 from a2e.server.extension_jobs import check_confirmation, experiment_key, latest
 from a2e.server.extension_plans import EvaluationRequest, automatic_preview, prepare, runtime
-from a2e.server.generated_adapters import AdapterEdit, approved_adapters
+from a2e.server.generated_adapters import (
+    AdapterCreate,
+    AdapterEdit,
+    create_adapter,
+    edit_adapter,
+    list_adapters,
+    resolve_adapter,
+)
 from a2e.server.job_replay import RetryRequest, bind_replay, original, scope_for
 from a2e.server.model_profiles import (
     PROFILE_PURPOSES,
@@ -56,8 +62,9 @@ from a2e.server.model_profiles import (
     ProfileCreate,
     ProfileEdit,
     ProfileStatus,
-    can_access_model_profiles,
+    can_access_managed_credentials,
     check_connection,
+    managed_credential_storage,
     profile_decrypt,
     profile_view,
     resolve_connection,
@@ -98,7 +105,18 @@ class _JobRoute(APIRoute):
                         if field in messages:
                             raise HTTPException(422, messages[field]) from None
                     raise HTTPException(422, "模型配置参数无效。") from None
-                # Union validation may echo the entire payload, including api_key.
+                if "/adapter-settings" in request.url.path:
+                    messages = {
+                        "label": "请输入适配器名称。",
+                        "knowledge_base_ids": "请输入最多 100 个互不重复的正整数知识库 ID。",
+                        "access_token": "请输入有效的访问令牌。",
+                    }
+                    for issue in exc.errors():
+                        loc = issue["loc"]
+                        if len(loc) > 1 and (message := messages.get(loc[1])):
+                            raise HTTPException(422, message) from None
+                    raise HTTPException(422, "适配器配置参数无效。") from None
+                # Validation may echo credentials from the request body.
                 raise HTTPException(422, detail="评测请求参数无效。") from None
 
         return handle
@@ -109,14 +127,11 @@ a2e_router = APIRouter(prefix="/a2e", tags=["A2E"], route_class=_JobRoute)
 
 # ─── routes ─────────────────────────────────────────────────────────────
 
-_admin_write = [Depends(require_admin), Depends(is_not_locked)]
-
-
 def _require_profile_storage(request: Request) -> EncryptionService:
-    if not can_access_model_profiles(request):
+    if not can_access_managed_credentials(request):
         raise HTTPException(403, "模型配置仅允许本机直连或已认证的管理员访问。")
     require_admin(request)
-    encryption: EncryptionService | None = request.app.state.model_profile_encryption
+    encryption = managed_credential_storage(request)
     if encryption is None:
         raise HTTPException(503, "请在服务端配置 A2E_SECRET 后重启，再保存或检查模型配置。")
     return encryption
@@ -128,11 +143,10 @@ _profile_write = [Depends(is_not_locked)]
 
 @a2e_router.get("/model-profiles")
 async def get_profiles(request: Request) -> dict[str, Any]:
-    adapter_admin = is_admin(request)
-    if not can_access_model_profiles(request):
+    admin = is_admin(request)
+    if not can_access_managed_credentials(request):
         return {
             "admin": False,
-            "adapter_admin": adapter_admin,
             "key_storage_ready": False,
             "profiles": [],
         }
@@ -142,16 +156,15 @@ async def get_profiles(request: Request) -> dict[str, Any]:
         .where(WebModelProfile.purpose.in_(PROFILE_PURPOSES))
         .order_by(WebModelProfile.name, WebModelProfile.id)
     )
-    if not adapter_admin:
+    if not admin:
         query = query.where(WebModelProfile.enabled.is_(True))
     async with request.app.state.db() as session:
         profiles = [
-            profile_view(row, adapter_admin, decrypt=decrypt)
+            profile_view(row, admin, decrypt=decrypt)
             for row in await session.scalars(query)
         ]
     return {
-        "admin": adapter_admin,
-        "adapter_admin": adapter_admin,
+        "admin": admin,
         "key_storage_ready": decrypt is not None,
         "profiles": profiles,
     }
@@ -292,49 +305,72 @@ async def _generated_dataset_command(
     request: Request, selection: GeneratedRunRequest
 ) -> ExperimentCommand:
     db = request.app.state.db
-    entry = (await approved_adapters(db)).get(selection.agent)
-    if not entry or not entry[1]:
-        raise HTTPException(422, "所选适配器未安装、未获批准或已停用。")
-    adapter = entry[0]
+    if not can_access_managed_credentials(request):
+        raise HTTPException(403, "外部智能体评测仅允许本机直连或已认证的用户访问。")
+    adapter = await resolve_adapter(db, selection.agent, decrypt=profile_decrypt(request))
     requirements = await generated_run_requirements(
         request, selection.dataset, selection.version_id
     )
     judge = None
     if requirements["needs_judge"]:
+        if selection.judge_profile is None:
+            raise invalid("judge_profile", "自由回答用例需要选择网页中已保存的裁判模型配置。")
         judge = await resolve_profile(
             db, selection.judge_profile, "judge", decrypt=profile_decrypt(request),
         )
-        if judge and judge.profile.model == requirements["generator_model"]:
+        if judge.profile.model == requirements["generator_model"]:
             raise HTTPException(422, "裁判模型不能与生成模型相同。")
     elif selection.judge_profile:
         raise HTTPException(422, "该版本仅含固定答案用例，无需指定裁判模型。")
-    return generated_command(selection, adapter, judge, requirements, entry[2])
+    try:
+        settings = await asyncio.to_thread(generated_run_settings)
+    except RunnerError as exc:
+        raise HTTPException(503, str(exc)) from None
+    return generated_command(selection, adapter, judge, requirements, settings)
 
 
 @a2e_router.get("/generated-adapters")
-async def list_generated_adapters(
-    request: Request, include_disabled: bool = False,
-) -> list[dict[str, Any]]:
-    if include_disabled:
-        require_admin(request)
-    return [
-        {"id": key, "label": adapter.label, "enabled": enabled}
-        for key, (adapter, enabled, _) in (await approved_adapters(request.app.state.db)).items()
-        if enabled or include_disabled
-    ]
+async def list_generated_adapters(request: Request) -> list[dict[str, Any]]:
+    if managed_credential_storage(request) is None:
+        return []
+    return await list_adapters(request.app.state.db, management=False)
 
 
-@a2e_router.put("/generated-adapters/{adapter_id}", dependencies=_admin_write)
-async def edit_adapter(request: Request, adapter_id: str, body: AdapterEdit) -> dict[str, Any]:
-    db = request.app.state.db
-    if adapter_id not in await approved_adapters(db):
-        raise HTTPException(404, "只能维护已安装、已批准的适配器。")
-    async with db() as session:
-        await session.execute(insert_on_conflict(
-            {"id": adapter_id, **body.model_dump()}, table=AdapterSettings, dialect=db.dialect,
-            unique_by=("id",), constraint_name="pk_adapter_settings", set_=body.model_dump(),
-        ))
-    return {"id": adapter_id, **body.model_dump()}
+def _require_adapter_storage(request: Request) -> EncryptionService:
+    if not can_access_managed_credentials(request):
+        raise HTTPException(403, "适配器配置仅允许本机直连或已认证的管理员访问。")
+    require_admin(request)
+    storage = managed_credential_storage(request)
+    if storage is None:
+        raise HTTPException(503, "请在服务端配置 A2E_SECRET 后重启，再保存适配器。")
+    return storage
+
+
+AdapterStorage = Annotated[EncryptionService, Depends(_require_adapter_storage)]
+
+
+@a2e_router.get("/adapter-settings")
+async def get_adapter_settings(request: Request) -> dict[str, Any]:
+    admin = can_access_managed_credentials(request) and is_admin(request)
+    return {
+        "admin": admin,
+        "key_storage_ready": admin and managed_credential_storage(request) is not None,
+        "adapters": await list_adapters(request.app.state.db, management=True) if admin else [],
+    }
+
+
+@a2e_router.post("/adapter-settings", dependencies=[Depends(is_not_locked)], status_code=201)
+async def create_adapter_settings(
+    request: Request, body: AdapterCreate, storage: AdapterStorage,
+) -> dict[str, Any]:
+    return await create_adapter(request.app.state.db, body, storage)
+
+
+@a2e_router.put("/adapter-settings/{adapter_id}", dependencies=[Depends(is_not_locked)])
+async def edit_adapter_settings(
+    request: Request, adapter_id: str, body: AdapterEdit, storage: AdapterStorage,
+) -> dict[str, Any]:
+    return await edit_adapter(request.app.state.db, adapter_id, body, storage)
 
 
 async def _prepare_run(

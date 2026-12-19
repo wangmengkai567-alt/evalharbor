@@ -168,8 +168,8 @@ export function getGeneratedRequirements(dataset: string, version: string, signa
   return fetchJSON<GeneratedRequirements>(`/v1/a2e/generated-run-requirements?${params}`, { signal });
 }
 
-export function listGeneratedAdapters(signal: AbortSignal, includeDisabled = false): Promise<RunAgentOption[]> {
-  return fetchJSON("/v1/a2e/generated-adapters" + (includeDisabled ? "?include_disabled=true" : ""), { signal });
+export function listGeneratedAdapters(signal: AbortSignal): Promise<RunAgentOption[]> {
+  return fetchJSON("/v1/a2e/generated-adapters", { signal });
 }
 
 export async function listBenchmarkRuns(signal: AbortSignal): Promise<BenchmarkRun[]> {

@@ -8,7 +8,6 @@ import os
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from functools import cached_property
 from pathlib import Path
 from types import MethodType
 from typing import (
@@ -302,10 +301,9 @@ class Static(StaticFiles):
         self._app_config = app_config
         super().__init__(**kwargs)
 
-    @cached_property
-    def _web_manifest(self) -> dict[str, Any]:
-        with open(self._app_config.web_manifest_path, "r") as f:
-            return cast(dict[str, Any], json.load(f))
+    def _read_web_manifest(self) -> dict[str, Any]:
+        with self._app_config.web_manifest_path.open(encoding="utf-8") as manifest:
+            return cast(dict[str, Any], json.load(manifest))
 
     async def get_response(self, path: str, scope: Scope) -> Response:
         # Redirect to the oauth2 login page if basic auth is disabled and auto_login is enabled
@@ -322,10 +320,10 @@ class Static(StaticFiles):
             return RedirectResponse(url=url)
         try:
             response = await super().get_response(path, scope)
-        except HTTPException as e:
-            if e.status_code != 404:
-                raise e
-            # Fallback to the index.html
+        except HTTPException as exc:
+            if exc.status_code != 404 or Path(path).parts[:1] == ("assets",):
+                raise
+            # Render the SPA shell for client-side routes.
             request = Request(scope)
             response = templates.TemplateResponse(
                 request=request,
@@ -333,7 +331,7 @@ class Static(StaticFiles):
                 context={
                     "basename": get_root_path(scope),
                     "platform_version": a2e_version,
-                    "manifest": None if self._app_config.vite_base else self._web_manifest,
+                    "manifest": None if self._app_config.vite_base else self._read_web_manifest(),
                     "vite_base": self._app_config.vite_base,
                     "authentication_enabled": self._app_config.authentication_enabled,
                     "oauth2_idps": self._app_config.oauth2_idps,
@@ -349,8 +347,6 @@ class Static(StaticFiles):
                     "auth_error_messages": self._app_config.auth_error_messages,
                 },
             )
-        except Exception as e:
-            raise e
         return response
 
 

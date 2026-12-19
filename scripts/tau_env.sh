@@ -42,7 +42,6 @@ ${A2E_ROOT}/task/agents/openai_agents/src:\
 ${A2E_ROOT}/task/agents/llama_index/src:\
 ${A2E_ROOT}/task/agents/crewai/src:\
 ${A2E_ROOT}/task/agents/google_adk/src:\
-${A2E_ROOT}/task/agents/claude_sdk/src:\
 ${A2E_ROOT}/task/agents/autogen_agentchat/src:\
 ${A2E_ROOT}/task/runners/src:\
 ${A2E_ROOT}/server/server/src:\

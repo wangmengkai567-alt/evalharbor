@@ -26,7 +26,6 @@ dependencies = [
   "ageneval-task-gdpval>=0.1.0",
   "ageneval-task-terminal-bench-2>=0.1.0",
   "ageneval-task-terminal-bench-2-1>=0.1.0",
-  "ageneval-task-claude-sdk-agent>=0.1.0",
   "ageneval-task-langgraph-agent>=0.1.0",
   "ageneval-task-agent-smolagents>=0.1.0",
   "ageneval-task-agent-openai-agents>=0.1.0",

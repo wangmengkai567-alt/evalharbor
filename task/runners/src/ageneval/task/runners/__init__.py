@@ -1,7 +1,7 @@
 """One-call runners and benchmark/agent registries.
 
 Public surface:
-    - run_tau_claude / run_tau_langgraph   — convenience helpers for τ-bench
+    - run_tau_langgraph                    — convenience helper for τ-bench
     - DATASETS / AGENTS                     — name → factory registries
     - grader_for_dataset                    — benchmark-owned primary grader
 """
@@ -34,7 +34,6 @@ from ageneval.task.runners.settings import (
     format_run_settings,
     resolve_run_settings,
 )
-from ageneval.task.runners.tau_claude_runner import run_tau_claude
 from ageneval.task.runners.tau_langgraph_runner import run_tau_langgraph
 
 __all__ = [
@@ -56,7 +55,6 @@ __all__ = [
     "load_benchmark_profile",
     "new_run_id",
     "resolve_run_settings",
-    "run_tau_claude",
     "run_tau_langgraph",
     "sample_dataset",
     "wrap_agent_for_dataset",

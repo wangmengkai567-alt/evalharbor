@@ -9,10 +9,10 @@ resolution-markers = [
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.12.*' and sys_platform == 'win32'",
-    "python_full_version == '3.11.*' and sys_platform == 'win32'",
     "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.11.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.11.*' and sys_platform == 'win32'",
+    "python_full_version == '3.11.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.11.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version < '3.11'",
 ]
@@ -276,20 +276,22 @@ source = { editable = "../../runners" }
 dependencies = [
     { name = "ageneval-task-core" },
     { name = "ageneval-task-tau-bench" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "ageneval-task-agent-smolagents", marker = "extra == 'all'", editable = "../smolagents" },
     { name = "ageneval-task-agent-smolagents", marker = "extra == 'smolagents'", editable = "../smolagents" },
-    { name = "ageneval-task-claude-sdk-agent", marker = "extra == 'all'", editable = "../claude_sdk" },
-    { name = "ageneval-task-claude-sdk-agent", marker = "extra == 'claude'", editable = "../claude_sdk" },
     { name = "ageneval-task-core", editable = "../../packages/ageneval-task-core" },
     { name = "ageneval-task-langgraph-agent", marker = "extra == 'all'", editable = "../langgraph" },
     { name = "ageneval-task-langgraph-agent", marker = "extra == 'langgraph'", editable = "../langgraph" },
     { name = "ageneval-task-tau-bench", editable = "../../datasets/tau_bench" },
+    { name = "pydantic", specifier = ">=2.0" },
+    { name = "pyyaml", specifier = ">=6.0" },
 ]
-provides-extras = ["claude", "langgraph", "smolagents", "all"]
+provides-extras = ["langgraph", "smolagents", "all"]
 
 [[package]]
 name = "ageneval-task-sandbox"
@@ -1969,10 +1971,10 @@ resolution-markers = [
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.12.*' and sys_platform == 'win32'",
-    "python_full_version == '3.11.*' and sys_platform == 'win32'",
     "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.11.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.11.*' and sys_platform == 'win32'",
+    "python_full_version == '3.11.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.11.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [

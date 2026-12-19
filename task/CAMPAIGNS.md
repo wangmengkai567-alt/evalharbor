@@ -30,8 +30,9 @@ gateway:
     - anthropic_messages
 ```
 
-OpenAI-style Harnesses use `<gateway>/v1/chat/completions`; Claude SDK uses
-the same port at `<gateway>/v1/messages`. For the included models:
+The bundled Harnesses use `<gateway>/v1/chat/completions`. The gateway also
+exposes `<gateway>/v1/messages` for clients that use the Anthropic Messages API.
+For the included profiles, configure the endpoint and credentials in your environment.
 
 ```bash
 export GLM_API_BASE=https://your-glm-endpoint/v1

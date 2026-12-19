@@ -21,7 +21,6 @@ SDK_MODULES = {
     "agno": ("agno", "openai"),
     "langgraph": ("langgraph", "langchain_openai", "openai"),
     "openai-agents": ("agents", "openai"),
-    "claude-sdk": ("anthropic",),
     "autogen-agentchat": ("autogen_agentchat",),
     "llama-index": ("llama_index.core", "llama_index.llms.openai_like"),
     "smolagents": ("smolagents",),

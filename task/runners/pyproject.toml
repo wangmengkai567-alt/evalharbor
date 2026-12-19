@@ -18,11 +18,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-claude = ["ageneval-task-claude-sdk-agent>=0.1.0"]
 langgraph = ["ageneval-task-langgraph-agent>=0.1.0"]
 smolagents = ["ageneval-task-agent-smolagents>=0.1.0"]
 all = [
-    "ageneval-task-claude-sdk-agent>=0.1.0",
     "ageneval-task-langgraph-agent>=0.1.0",
     "ageneval-task-agent-smolagents>=0.1.0",
 ]

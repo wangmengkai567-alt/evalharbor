@@ -21,14 +21,13 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
 
 Framework = Literal[
-    "none", "langchain", "claude_agent_sdk", "anthropic", "smolagents", "openai_agents",
+    "none", "langchain", "anthropic", "smolagents", "openai_agents",
     "autogen_agentchat", "crewai", "llama_index", "google_adk", "agno",
 ]
 
 # framework -> (module path, Instrumentor class name). 不在模块层 import。
 _INSTRUMENTOR_REGISTRY: dict[str, tuple[str, str]] = {
     "langchain":         ("openinference.instrumentation.langchain",         "LangChainInstrumentor"),
-    "claude_agent_sdk":  ("openinference.instrumentation.claude_agent_sdk",  "ClaudeAgentSDKInstrumentor"),
     "anthropic":         ("openinference.instrumentation.anthropic",         "AnthropicInstrumentor"),
     "smolagents":        ("openinference.instrumentation.smolagents",        "SmolagentsInstrumentor"),
     "openai_agents":     ("openinference.instrumentation.openai_agents",     "OpenAIAgentsInstrumentor"),

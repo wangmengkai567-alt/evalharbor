@@ -71,15 +71,6 @@ def _build_langgraph(*, binding: Any, **kw: Any):
     return LangGraphAgent(binding=binding, **{k: v for k, v in kw.items() if k in accepted})
 
 
-def _build_claude_sdk(*, binding: Any, **kw: Any):
-    """Build the generic ClaudeSDKAgent for any binding."""
-    from ageneval.task.agents.claude_sdk import ClaudeSDKAgent
-    # ClaudeSDKAgent talks Anthropic Messages API but can reuse the same
-    # gateway credentials as OpenAI-compatible harnesses (api_base / api_key).
-    accepted = {"model", "max_turns", "api_base", "api_key"}
-    return ClaudeSDKAgent(binding=binding, **{k: v for k, v in kw.items() if k in accepted})
-
-
 def _build_smolagents(*, binding: Any, **kw: Any):
     """Build the generic SmolAgentsAgent for any binding."""
     from ageneval.task.agents.smolagents import SmolAgentsAgent
@@ -150,15 +141,10 @@ _OPENAI_REQUIREMENTS = {
     "protocols": ["openai_chat_completions"],
     "capabilities": {"tools": True},
 }
-_ANTHROPIC_REQUIREMENTS = {
-    "protocols": ["anthropic_messages"],
-    "capabilities": {"tools": True},
-}
 
 
 AGENTS: dict[str, dict[str, Any]] = {
     "langgraph":     {"build": _build_langgraph,     "framework": "langchain",     "supports_any_binding": True, "requirements": _OPENAI_REQUIREMENTS},
-    "claude-sdk":    {"build": _build_claude_sdk,    "framework": "anthropic",     "supports_any_binding": True, "requirements": _ANTHROPIC_REQUIREMENTS},
     "smolagents":    {"build": _build_smolagents,    "framework": "smolagents",    "supports_any_binding": True, "requirements": _OPENAI_REQUIREMENTS},
     "openai-agents": {"build": _build_openai_agents, "framework": "openai_agents", "supports_any_binding": True, "requirements": _OPENAI_REQUIREMENTS},
     "google-adk":    {"build": _build_google_adk,    "framework": "google_adk",    "supports_any_binding": True, "requirements": _OPENAI_REQUIREMENTS},
@@ -178,7 +164,6 @@ _AGENT_GROUP: dict[str, str] = {
     "autogen-agentchat": "Orchestration frameworks",
     "crewai": "Orchestration frameworks",
     "google-adk": "Orchestration frameworks",
-    "claude-sdk": "Vendor agent SDKs",
     "openai-agents": "Vendor agent SDKs",
 }
 

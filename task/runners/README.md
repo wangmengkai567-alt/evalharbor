@@ -4,8 +4,8 @@ High-level helpers that glue a dataset, an agent, and the instrumentation
 together so end users can run a benchmark in one call:
 
 ```python
-from ageneval.task.runners import run_tau_claude, run_tau_langgraph
-traces = run_tau_claude(domain="retail", n=2)
+from ageneval.task.runners import run_tau_langgraph
+traces = run_tau_langgraph(domain="retail", n=2)
 ```
 
 Each runner:

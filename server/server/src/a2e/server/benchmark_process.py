@@ -53,8 +53,6 @@ def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
                 "HF_ENDPOINT", "HF_HUB_OFFLINE", "HF_TOKEN", "A2E_MODEL",
                 "A2E_LEGACY_RUN_ROOT", "A2E_SANDBOX_CLEANUP", "DOCKER_HOST",
             })
-            if "--agent=claude-sdk" in spec.arguments:
-                names.update({"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"})
     env = {key: os.environ[key] for key in names if key in os.environ}
     if spec:
         env.update(spec.overrides)

@@ -30,7 +30,7 @@ required-version = ">=0.10.9"
 # (same package graph; only the editable member paths were re-rooted to this
 # task/ dir). It is installed with `uv sync --frozen` so uv does NOT re-resolve
 # against the pjlab mirror, which reliably 504s on macOS arm64 wheels (e.g.
-# claude-agent-sdk, nodejs-wheel-binaries) that the universal resolver would
+# nodejs-wheel-binaries) that the universal resolver would
 # otherwise fetch metadata for. To regenerate from scratch, run `uv lock` from a
 # host whose PyPI mirror can serve those wheels.
 # The langchain instrumentation package pins `langchain-core==0.3.9` in its
@@ -56,7 +56,6 @@ override-dependencies = [
 members = [
   "../monitor/openinference-semantic-conventions",
   "../monitor/openinference-instrumentation",
-  "../monitor/instrumentation/openinference-instrumentation-claude-agent-sdk",
   "../monitor/instrumentation/openinference-instrumentation-langchain",
   "../monitor/instrumentation/openinference-instrumentation-smolagents",
   "../monitor/instrumentation/openinference-instrumentation-anthropic",
@@ -89,7 +88,6 @@ members = [
   "datasets/gdpval",
   "datasets/terminal_bench_2",
   "datasets/terminal_bench_2_1",
-  "agents/claude_sdk",
   "agents/langgraph",
   "agents/smolagents",
   "agents/openai_agents",
@@ -106,7 +104,6 @@ members = [
 # monitor packages
 openinference-semantic-conventions = { workspace = true }
 openinference-instrumentation = { workspace = true }
-openinference-instrumentation-claude-agent-sdk = { workspace = true }
 openinference-instrumentation-langchain = { workspace = true }
 openinference-instrumentation-smolagents = { workspace = true }
 openinference-instrumentation-anthropic = { workspace = true }
@@ -141,7 +138,6 @@ ageneval-task-swe-bench-pro = { workspace = true }
 ageneval-task-gdpval = { workspace = true }
 ageneval-task-terminal-bench-2 = { workspace = true }
 ageneval-task-terminal-bench-2-1 = { workspace = true }
-ageneval-task-claude-sdk-agent = { workspace = true }
 ageneval-task-langgraph-agent = { workspace = true }
 ageneval-task-agent-smolagents = { workspace = true }
 ageneval-task-agent-openai-agents = { workspace = true }

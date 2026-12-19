@@ -13,7 +13,9 @@ from collections.abc import Mapping, Sequence
 from core.eval_common import _as_dict, _sum_total_tokens, _task_output, _token_usage_from_task_output
 from process_values.correct_eval import normalize_benchmark_name
 
-A2E_TASK_ROOT = Path(os.getenv("A2E_TASK_ROOT", "/home/yuchenyue/A2E/task"))
+A2E_TASK_ROOT = Path(
+    os.getenv("A2E_TASK_ROOT", str(Path(__file__).resolve().parents[2] / "task"))
+)
 
 _TAU_WIKI = A2E_TASK_ROOT / "datasets/tau_bench/src/ageneval/task/datasets/tau_bench/upstream"
 _TAU_SUFFIX = (

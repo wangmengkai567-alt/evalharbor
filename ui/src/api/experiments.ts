@@ -33,13 +33,8 @@ export async function listWorkspaceData(signal: AbortSignal, etag?: string) {
   return { data: { datasets, experiments: rows }, etag: response.headers.get("ETag") ?? undefined };
 }
 
-export async function getExperimentJson(experimentId: string, signal?: AbortSignal): Promise<ExperimentRecord[]> {
-  const data = await fetchJSON<ExperimentRecord[] | { data?: ExperimentRecord[] }>(
-    `/v1/experiments/${encodeURIComponent(experimentId)}/json`,
-    { signal },
-  );
-  if (Array.isArray(data)) return data;
-  return data.data ?? [];
+export function getExperimentJson(experimentId: string, signal?: AbortSignal) {
+  return fetchJSON<ExperimentRecord[]>(`/v1/experiments/${encodeURIComponent(experimentId)}/json`, { signal });
 }
 
 export interface ComparisonSample {

@@ -9,7 +9,8 @@ import os
 import shutil
 import signal
 import subprocess
-from contextlib import suppress
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -182,8 +183,33 @@ async def _stop_process(process: asyncio.subprocess.Process) -> None:
                 raise RunnerError("仍有子进程未退出，请管理员核查资源。")
 
 
+@asynccontextmanager
+async def task_process(
+    script: str,
+    args: tuple[str, ...],
+    *,
+    env: dict[str, str],
+    stdin: int | None,
+    stdout: int,
+    stderr: int,
+) -> AsyncIterator[asyncio.subprocess.Process]:
+    command, root = _task_command(script, args)
+    launch = asyncio.create_task(asyncio.create_subprocess_exec(
+        *command, cwd=root, env=env, stdin=stdin, stdout=stdout, stderr=stderr,
+        start_new_session=os.name == "posix",
+    ))
+    try:
+        process = await asyncio.shield(launch)
+    except asyncio.CancelledError:
+        await _stop_process(await launch)
+        raise
+    try:
+        yield process
+    finally:
+        await _stop_process(process)
+
+
 async def run_process(job_id: str, spec: ExperimentCommand, result_file: Path) -> None:
-    command, root = _task_command(spec.script, (*spec.arguments, f"--result-file={result_file}"))
     env = _task_env(spec)
     if spec.replay is not None:
         replay = result_file.with_name("replay.json")
@@ -195,24 +221,12 @@ async def run_process(job_id: str, spec: ExperimentCommand, result_file: Path) -
             "adapter": spec.adapter.run_input(),
             "judge": spec.judge.judge_input() if spec.judge else None,
         }).encode()
-    launch = asyncio.create_task(asyncio.create_subprocess_exec(
-        *command,
-        cwd=root,
-        env=env,
-        stdin=asyncio.subprocess.PIPE if private_input is not None else None,
-        stdout=subprocess.DEVNULL,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=os.name == "posix",
-    ))
-    try:
-        process = await asyncio.shield(launch)
-    except asyncio.CancelledError:
-        await _stop_process(await launch)
-        raise
-    try:
+    async with task_process(
+        spec.script, (*spec.arguments, f"--result-file={result_file}"),
+        env=env, stdin=subprocess.PIPE if private_input is not None else None,
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    ) as process:
         _, stderr = await process.communicate(private_input)
         if process.returncode:
             logger.warning("Experiment job %s exited with code %s", job_id, process.returncode)
             raise RunnerError(_runner_error(stderr.decode("utf-8", errors="replace")))
-    finally:
-        await _stop_process(process)

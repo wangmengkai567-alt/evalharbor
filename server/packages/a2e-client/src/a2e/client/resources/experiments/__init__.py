@@ -2724,7 +2724,7 @@ class AsyncExperiments:
 
     async def get_outcome(self, *, experiment_id: str) -> dict[str, Any]:
         """Read the verified A2E primary metric and execution counts."""
-        response = await self._client.get(f"v1/a2e/experiments/{experiment_id}/outcome")
+        response = await self._client.get(f"v1/experiments/{experiment_id}/outcome")
         response.raise_for_status()
         return cast(dict[str, Any], response.json())
 

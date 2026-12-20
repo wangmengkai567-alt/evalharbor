@@ -1,4 +1,4 @@
-import { fetchJSON } from "./client";
+import { fetchJSON, sendJSON } from "./client";
 import type { ProfileChoice, ProfileSnapshot } from "./modelProfiles";
 
 export interface MetricCatalog {
@@ -89,13 +89,7 @@ export function latest(id: string, signal: AbortSignal) {
   return fetchJSON<EvaluationJob | null>(path(id), { signal, cache: "no-store" });
 }
 
-function post<T>(url: string, choice: EvaluationRequest) {
-  return fetchJSON<T>(url, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(choice),
-  });
-}
-
 export const previewEvaluation = (id: string, choice: EvaluationRequest) =>
-  post<EvaluationPreview>(path(id) + "/preview", choice);
+  sendJSON<EvaluationPreview>(path(id) + "/preview", "POST", choice);
 export const startEvaluation = (id: string, choice: EvaluationRequest) =>
-  post<EvaluationJob>(path(id), choice);
+  sendJSON<EvaluationJob>(path(id), "POST", choice);

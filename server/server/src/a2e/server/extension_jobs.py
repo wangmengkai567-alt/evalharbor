@@ -12,23 +12,17 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 from strawberry.relay import GlobalID
 
 from a2e.db.models import Experiment, ExperimentRun, ExperimentRunAnnotation, ExtensionJob
-from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.extension_plans import EvaluationRequest, Plan, prepare, runtime
 from a2e.server.model_profiles import Decrypt
 from a2e.server.types import DbSessionFactory
 
 logger = logging.getLogger(__name__)
 LEASE = 90
-
-
-def experiment_key(value: str) -> int:
-    try:
-        return from_global_id_with_expected_type(GlobalID.from_id(value), "Experiment")
-    except ValueError as exc:
-        raise HTTPException(422, "实验编号无效。") from exc
+_UNFINISHED = ("pending", "running", "cancelling")
 
 
 def view(job: ExtensionJob) -> dict[str, Any]:
@@ -40,11 +34,15 @@ def view(job: ExtensionJob) -> dict[str, Any]:
     }
 
 
-async def expire(db: DbSessionFactory, eid: int) -> None:
-    async with db() as session:
-        await session.execute(update(ExtensionJob).where(
-            ExtensionJob.active_experiment == eid, ExtensionJob.lease_expires_at <= time(),
-        ).values(status="interrupted", active_experiment=None, message="评测中断，请补评缺失项。"))
+async def expire_evaluation_jobs(session: AsyncSession, experiment_id: int | None = None) -> None:
+    statement = update(ExtensionJob).where(
+        ExtensionJob.status.in_(_UNFINISHED), ExtensionJob.lease_expires_at <= time(),
+    )
+    if experiment_id is not None:
+        statement = statement.where(ExtensionJob.experiment_id == experiment_id)
+    await session.execute(statement.values(
+        status="interrupted", active_experiment=None, message="服务中断，已保存的评分保留。",
+    ))
 
 
 async def latest(
@@ -59,11 +57,10 @@ async def latest(
             if job_id:
                 raise HTTPException(404, "找不到该实验的评测任务。")
             return None
-        result = view(job)
-    if job.active_experiment and job.lease_expires_at <= time():
-        await expire(db, eid)
-        return await latest(db, eid, job_id)
-    return result
+        if job.status in _UNFINISHED and job.lease_expires_at <= time():
+            await expire_evaluation_jobs(session, eid)
+            await session.refresh(job)
+        return view(job)
 
 
 def check_confirmation(plan: Plan, request: EvaluationRequest) -> None:
@@ -155,7 +152,6 @@ class EvaluationTasks:
         *, owner_id: str | None = None, parent_id: str | None = None,
         job_id: str | None = None,
     ) -> dict[str, Any]:
-        await expire(self.db, eid)
         job = ExtensionJob(
             id=job_id or uuid4().hex, experiment_id=eid, active_experiment=eid,
             parent_id=parent_id or choice.retry_of, owner_id=owner_id,
@@ -166,6 +162,7 @@ class EvaluationTasks:
         )
         try:
             async with self.db() as session:
+                await expire_evaluation_jobs(session, eid)
                 if not job.parent_id:
                     from a2e.db.models import BenchmarkRunJob
 

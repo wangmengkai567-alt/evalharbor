@@ -26,7 +26,7 @@ from a2e.server.benchmark_commands import (
     Seconds,
 )
 from a2e.server.benchmark_outcomes import experiment_stats
-from a2e.server.extension_jobs import experiment_key
+from a2e.server.experiments.utils import experiment_key
 from a2e.server.types import DbSessionFactory
 
 

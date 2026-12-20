@@ -1,4 +1,4 @@
-import { fetchJSON } from "./client";
+import { fetchJSON, sendJSON } from "./client";
 
 export const purposes = {
   generator: "测试集生成模型",
@@ -30,22 +30,16 @@ export function listProfiles(signal: AbortSignal) {
   return fetchJSON<ProfileList>(path, { signal });
 }
 
-function write<T>(url: string, method: string, body: unknown) {
-  return fetchJSON<T>(url, {
-    method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  });
-}
-
 export function saveProfile(profile: ModelProfile, apiKey: string) {
   const { id, name, purpose, model, base_url, enabled, version } = profile;
-  return write<ModelProfile>(id ? path + "/" + id : path, id ? "PUT" : "POST", {
+  return sendJSON<ModelProfile>(id ? path + "/" + id : path, id ? "PUT" : "POST", {
     name, purpose, model, base_url, enabled, api_key: apiKey || undefined,
     version: id ? version : undefined,
   });
 }
 
 export function setProfileStatus({ id, enabled, version }: ModelProfile) {
-  return write<ModelProfile>(path + "/" + id, "PATCH", { enabled: !enabled, version });
+  return sendJSON<ModelProfile>(path + "/" + id, "PATCH", { enabled: !enabled, version });
 }
 
 export const checkLabels = {
@@ -58,5 +52,5 @@ export const checkLabels = {
 };
 
 export function checkProfile(id: string) {
-  return write<{ status: keyof typeof checkLabels }>(path + "/" + id + "/check", "POST", {});
+  return sendJSON<{ status: keyof typeof checkLabels }>(path + "/" + id + "/check", "POST", {});
 }

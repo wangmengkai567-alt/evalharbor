@@ -11,6 +11,14 @@ export async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T>
   return readJSON<T>(res);
 }
 
+export function sendJSON<T>(
+  path: string, method: "POST" | "PUT" | "PATCH", body: unknown, extraHeaders?: HeadersInit,
+): Promise<T> {
+  const headers = new Headers(extraHeaders);
+  headers.set("Content-Type", "application/json");
+  return fetchJSON<T>(path, { method, headers, body: JSON.stringify(body) });
+}
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly field?: string) {
     super(message);

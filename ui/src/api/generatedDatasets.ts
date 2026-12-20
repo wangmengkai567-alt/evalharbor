@@ -1,6 +1,6 @@
 import type { ProfileChoice } from "./modelProfiles";
 import type { AgentChoice } from "./adapterSettings";
-import { apiBase, fetchJSON } from "./client";
+import { apiBase, fetchJSON, sendJSON } from "./client";
 
 export const CASE_CATEGORIES = {
   normal: "常规任务",
@@ -91,10 +91,8 @@ export function generateDatasetDraft(
   project: AgentProject, categories: CaseCategory[], count: number,
   generator_profile: ProfileChoice, agent?: AgentChoice,
 ) {
-  return fetchJSON<DatasetDraft>(`${PATH}/draft`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ project, categories, count, generator_profile, agent }),
+  return sendJSON<DatasetDraft>(`${PATH}/draft`, "POST", {
+    project, categories, count, generator_profile, agent,
   });
 }
 
@@ -126,24 +124,18 @@ export async function previewDatasetFile(file: File) {
   if (format !== "json" && format !== "jsonl") throw new Error("请选择 JSON 或 JSONL 文件。");
   if (file.size > 2_000_000) throw new Error("文件大小不能超过 2 MB。");
   const content = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
-  return fetchJSON<{ errors: string[]; draft: DatasetFile | null }>(`${PATH}/import-preview`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ format, content }),
-  });
+  return sendJSON<{ errors: string[]; draft: DatasetFile | null }>(
+    `${PATH}/import-preview`, "POST", { format, content },
+  );
 }
 
 export async function publishGeneratedDataset(
   name: string, project: AgentProject, draft: DatasetDraft, target?: PublishedDataset, agent?: AgentChoice,
 ) {
   const url = target ? `${PATH}/${encodeURIComponent(target.dataset_id)}/versions` : PATH;
-  const result = await fetchJSON<{ data: DatasetVersion }>(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      ...(target ? { latest_version_id: target.latest_version_id } : { name }),
-      project, ...draft, agent,
-    }),
+  const result = await sendJSON<{ data: DatasetVersion }>(url, "POST", {
+    ...(target ? { latest_version_id: target.latest_version_id } : { name }),
+    project, ...draft, agent,
   });
   return result.data;
 }

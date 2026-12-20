@@ -36,7 +36,6 @@ dependencies = [
   "graphql-core>=3.3.0a0,<3.4",  # incremental execution currently requires the graphql-core 3.3 prerelease line
   "pyarrow",
   "typing-extensions>=4.6",
-  "scipy",
   "wrapt>=1.17.2,<2",
   "grpcio",
   "grpc-interceptor",
@@ -263,7 +262,6 @@ exclude = [
 
 [[tool.mypy.overrides]]
 module = [
-  "scipy.*",
   "sklearn.*",
   "arize.*",
   "wrapt",

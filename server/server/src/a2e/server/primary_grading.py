@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import os
 import subprocess
 from typing import Any
 
@@ -11,7 +10,7 @@ from fastapi import HTTPException
 from a2e.db.models import BenchmarkRunJob
 from a2e.server.benchmark_capabilities import VERIFIED
 from a2e.server.benchmark_outcomes import _valid
-from a2e.server.benchmark_process import _stop_process, _task_command, _task_env
+from a2e.server.benchmark_process import _task_env, task_process
 from a2e.server.extension_plans import EvaluationRequest, Plan, _load
 from a2e.server.model_profiles import Decrypt, ProfileChoice, resolve_profile, snapshot
 from a2e.server.types import DbSessionFactory
@@ -95,7 +94,6 @@ async def grade(plan: Plan, run: dict[str, Any]) -> dict[str, Any]:
         report = _saved_report(run, plan.preview["version"])
         if report is not None:
             return report
-    command, root = _task_command("grade_saved_run.py", ())
     data = dict(
         output=run["output"],
         example=run["example"],
@@ -107,19 +105,11 @@ async def grade(plan: Plan, run: dict[str, Any]) -> dict[str, Any]:
         generator=plan.preview.get("generator"),
         judge=plan.judge.judge_input() if plan.judge else None,
     )
-    process = await asyncio.create_subprocess_exec(
-        *command,
-        cwd=root,
-        env=_task_env(),
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        start_new_session=os.name == "posix",
-    )
-    try:
+    async with task_process(
+        "grade_saved_run.py", (), env=_task_env(), stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    ) as process:
         stdout, _ = await asyncio.wait_for(process.communicate(json.dumps(data).encode()), 120)
-    finally:
-        await _stop_process(process)
     if process.returncode:
         raise ValueError("评分器未能处理已保存的运行")
     result = json.loads(stdout.splitlines()[-1])

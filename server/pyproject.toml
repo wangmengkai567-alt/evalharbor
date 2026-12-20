@@ -8,10 +8,7 @@
 #   packages/a2e-client  — a2e-client (SDK to talk to the server)
 #   packages/a2e-otel    — a2e-otel   (OTel config helper)
 #
-# This is the hub: ui / eval / task depend on it. It does NOT depend upward,
-# EXCEPT one transitional edge: the server still pulls in a2e-evals
-# because of the (to-be-retired) a2e.py router. When a2e router is replaced, drop the
-# a2e-evals source below AND its 3 dep lines in server/pyproject.toml.
+# The backend uses a2e-evals for evaluator types and execution.
 #
 # Day-to-day:
 #   cd server && uv sync     # install server + client + otel editable into .venv
@@ -32,9 +29,6 @@ members = ["server", "packages/*"]
 # interface SDKs — local workspace members
 a2e-client = { workspace = true }
 a2e-otel = { workspace = true }
-# TRANSITIONAL reverse edge: server depends on evals only via a2e.py.
-# Remove this line (and the a2e-evals dep in server/pyproject.toml)
-# once a2e router is retired.
 a2e-evals = { path = "../eval/packages/a2e-evals", editable = true }
 # monitor instrumentation — sibling dir, editable path sources
 openinference-semantic-conventions = { path = "../monitor/openinference-semantic-conventions", editable = true }

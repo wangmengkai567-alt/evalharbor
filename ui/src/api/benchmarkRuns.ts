@@ -1,6 +1,6 @@
 import type { AutoEvaluation, ExtensionChoice } from "./evaluations";
 import type { ProfileChoice, ProfileSnapshot } from "./modelProfiles";
-import { fetchJSON } from "./client";
+import { fetchJSON, sendJSON } from "./client";
 
 export const reasonLabels = {
   unregistered: "未注册",
@@ -179,17 +179,12 @@ export async function listBenchmarkRuns(signal: AbortSignal): Promise<BenchmarkR
 }
 
 export function previewBenchmarkRun(request: BenchmarkRunRequest): Promise<RunPreview> {
-  return fetchJSON("/v1/run-preview", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
-  });
+  return sendJSON("/v1/run-preview", "POST", request);
 }
 
 export function startBenchmarkRun(request: BenchmarkRunRequest, preview: RunPreview): Promise<BenchmarkRun> {
-  return fetchJSON("/v1/run-experiment", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": preview.idempotency_key, "X-Run-Preview": preview.preview_id },
-    body: JSON.stringify(request),
+  return sendJSON("/v1/run-experiment", "POST", request, {
+    "Idempotency-Key": preview.idempotency_key,
+    "X-Run-Preview": preview.preview_id,
   });
 }

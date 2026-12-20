@@ -1,4 +1,4 @@
-import { fetchJSON } from "./client";
+import { fetchJSON, sendJSON } from "./client";
 import type { BenchmarkRun, RunSnapshot } from "./benchmarkRuns";
 import type { EvaluationPreview } from "./evaluations";
 
@@ -51,16 +51,10 @@ export const getJob = (id: string, signal: AbortSignal) =>
 export const cancelJob = (id: string) =>
   fetchJSON<Job>(root + "/" + encodeURIComponent(id) + "/cancel", { method: "POST" });
 
-function post<T>(id: string, endpoint: string, data: object) {
-  return fetchJSON<T>(root + "/" + encodeURIComponent(id) + endpoint, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
-  });
-}
-
 export const previewRetry = (id: string, mode: Mode, changes: Changes) =>
-  post<RetryPreview>(id, "/retry/preview", { mode, changes });
+  sendJSON<RetryPreview>(root + "/" + encodeURIComponent(id) + "/retry/preview", "POST", { mode, changes });
 
 export const retryJob = (id: string, preview: RetryPreview, changes: Changes) =>
-  post<Job>(id, "/retry", {
+  sendJSON<Job>(root + "/" + encodeURIComponent(id) + "/retry", "POST", {
     mode: preview.mode, changes, preview_id: preview.preview_id, idempotency_key: preview.idempotency_key,
   });

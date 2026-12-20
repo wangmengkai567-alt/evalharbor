@@ -14,10 +14,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-(cd task && uv sync --frozen --all-packages --index-strategy unsafe-best-match)
-(cd server && uv sync)
-(cd eval && uv sync)
-(cd ui && pnpm install && pnpm build)
+uv sync --project task --frozen --all-packages
+uv sync --project server --frozen --all-packages
+pnpm --dir ui install --frozen-lockfile
+pnpm --dir ui build
 
 if [[ -f .env ]]; then
     set -a
@@ -35,4 +35,4 @@ mkdir -p "$A2E_RUNTIME_TMPDIR"
 export TMPDIR="$A2E_RUNTIME_TMPDIR"
 
 cd server
-exec uv run evalharbor serve
+exec uv run --frozen --no-sync evalharbor serve

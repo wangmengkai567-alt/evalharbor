@@ -13,8 +13,9 @@ from a2e.db.models import BenchmarkRunJob, Experiment, ExtensionJob
 from a2e.server.authorization import is_admin
 from a2e.server.bearer_auth import A2EUser
 from a2e.server.benchmark_outcomes import classify, experiment_stats, job_summary
-from a2e.server.benchmark_runs import _INTERRUPTED_MESSAGE, _UNFINISHED, serialize_job
-from a2e.server.extension_jobs import experiment_key
+from a2e.server.benchmark_runs import expire_benchmark_jobs, serialize_job
+from a2e.server.experiments.utils import experiment_key
+from a2e.server.extension_jobs import expire_evaluation_jobs
 from a2e.server.types import DbSessionFactory
 
 Kind = Literal["experiment", "evaluation"]
@@ -31,20 +32,9 @@ def owner(request: Request) -> str | None:
 
 
 async def expire_jobs(db: DbSessionFactory) -> None:
-    now = time()
     async with db() as session:
-        for table, values in (
-            (BenchmarkRunJob, dict(outcome="interrupted", message=_INTERRUPTED_MESSAGE)),
-            (ExtensionJob, dict(active_experiment=None, message="服务中断，已保存的评分保留。")),
-        ):
-            await session.execute(
-                update(table)
-                .where(
-                    table.status.in_(_UNFINISHED),
-                    table.lease_expires_at <= now,
-                )
-                .values(status="interrupted", **values)
-            )
+        await expire_benchmark_jobs(session)
+        await expire_evaluation_jobs(session)
 
 
 async def find_job(db: DbSessionFactory, key: str) -> BenchmarkRunJob | ExtensionJob:

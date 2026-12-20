@@ -1,4 +1,4 @@
-import { fetchJSON } from "./client";
+import { fetchJSON, sendJSON } from "./client";
 import type { AgentProject } from "./generatedDatasets";
 
 export const connectionLabels = {
@@ -51,19 +51,13 @@ export function saveAdapter(
     access_token?: string | null;
   },
 ) {
-  return fetchJSON<AdapterSettings>(id ? path + "/" + encodeURIComponent(id) : path, {
-    method: id ? "PUT" : "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      ...settings, version: id ? version : undefined,
-    }),
+  return sendJSON<AdapterSettings>(id ? path + "/" + encodeURIComponent(id) : path, id ? "PUT" : "POST", {
+    ...settings, version: id ? version : undefined,
   });
 }
 
 export function assignAdapterDataset({ id, version }: AgentChoice, dataset_id: string, version_id: string) {
-  return fetchJSON<AdapterSettings>(`${path}/${encodeURIComponent(id)}/dataset`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ version, dataset_id, version_id }),
+  return sendJSON<AdapterSettings>(`${path}/${encodeURIComponent(id)}/dataset`, "PUT", {
+    version, dataset_id, version_id,
   });
 }

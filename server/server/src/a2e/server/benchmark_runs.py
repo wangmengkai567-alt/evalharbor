@@ -15,6 +15,7 @@ from time import time
 from typing import Any
 
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 from strawberry.relay import GlobalID
 
 from a2e.datetime_utils import normalize_datetime
@@ -28,7 +29,8 @@ from a2e.server.benchmark_commands import (
 )
 from a2e.server.benchmark_outcomes import MESSAGES, classify, experiment_outcome
 from a2e.server.benchmark_process import RunnerError, run_process
-from a2e.server.extension_jobs import EvaluationTasks, experiment_key
+from a2e.server.experiments.utils import experiment_key
+from a2e.server.extension_jobs import EvaluationTasks
 from a2e.server.extension_plans import EvaluationRequest
 from a2e.server.model_profiles import Decrypt
 from a2e.server.types import DbSessionFactory
@@ -115,16 +117,32 @@ async def register_job(
         return existing, False
 
 
-async def read_jobs(
-    db: DbSessionFactory, *, job_id: str | None = None, limit: int | None = None
-) -> list[BenchmarkRunJob]:
+async def expire_benchmark_jobs(session: AsyncSession, job_id: str | None = None) -> None:
+    statement = update(BenchmarkRunJob).where(
+        BenchmarkRunJob.status.in_(_UNFINISHED), BenchmarkRunJob.lease_expires_at <= time(),
+    )
+    if job_id is not None:
+        statement = statement.where(BenchmarkRunJob.id == job_id)
+    await session.execute(
+        statement.values(status="interrupted", outcome="interrupted", message=_INTERRUPTED_MESSAGE)
+    )
+
+
+async def get_benchmark_job(db: DbSessionFactory, job_id: str) -> BenchmarkRunJob:
+    async with db() as session:
+        job = await session.get_one(BenchmarkRunJob, job_id)
+        if job.status in _UNFINISHED and job.lease_expires_at <= time():
+            await expire_benchmark_jobs(session, job_id)
+            await session.refresh(job)
+        return job
+
+
+async def recent_benchmark_jobs(db: DbSessionFactory, limit: int | None) -> list[BenchmarkRunJob]:
     query = select(BenchmarkRunJob).order_by(
         BenchmarkRunJob.created_at.desc(), BenchmarkRunJob.id.desc()
     )
-    if job_id is not None:
-        query = query.where(BenchmarkRunJob.id == job_id)
     if limit is not None:
-        # Always surface unfinished jobs, even when they are older than the recent-job limit.
+        # Keep unfinished jobs visible even when they are older than the recent-job limit.
         recent = query.with_only_columns(BenchmarkRunJob.id).limit(limit)
         query = query.where(
             BenchmarkRunJob.id.in_(recent) | BenchmarkRunJob.status.in_(_UNFINISHED)
@@ -132,19 +150,8 @@ async def read_jobs(
     async with db() as session:
         jobs = list(await session.scalars(query))
         now = time()
-        expired_ids = [
-            job.id for job in jobs if job.status in _UNFINISHED and job.lease_expires_at <= now
-        ]
-        if expired_ids:
-            await session.execute(
-                update(BenchmarkRunJob)
-                .where(
-                    BenchmarkRunJob.id.in_(expired_ids),
-                    BenchmarkRunJob.status.in_(_UNFINISHED),
-                    BenchmarkRunJob.lease_expires_at <= now,
-                )
-                .values(status="interrupted", outcome="interrupted", message=_INTERRUPTED_MESSAGE)
-            )
+        if any(job.status in _UNFINISHED and job.lease_expires_at <= now for job in jobs):
+            await expire_benchmark_jobs(session)
             jobs = list(await session.scalars(query.execution_options(populate_existing=True)))
         return jobs
 
@@ -189,7 +196,7 @@ class BenchmarkRunTasks:
             self._wake.pop(job_id, None)
         if not (options := command.snapshot.get("extensions")):
             return
-        job = (await read_jobs(self._db, job_id=job_id))[0]
+        job = await get_benchmark_job(self._db, job_id)
         if job.status != "done" or job.outcome != "complete" or not job.experiment_id:
             return
         try:
@@ -384,7 +391,7 @@ async def _settle_cancel(
     db: DbSessionFactory, job_id: str, command: ExperimentCommand, path: Path,
     worker: asyncio.Task[None],
 ) -> None:
-    job = (await read_jobs(db, job_id=job_id))[0]
+    job = await get_benchmark_job(db, job_id)
     if job.status != "cancelling":
         return
     eid = job.experiment_id

@@ -40,12 +40,14 @@ from a2e.server.benchmark_commands import (
 from a2e.server.benchmark_outcomes import experiment_outcome
 from a2e.server.benchmark_process import RunnerError, generated_run_settings
 from a2e.server.benchmark_runs import (
-    read_jobs,
+    get_benchmark_job,
+    recent_benchmark_jobs,
     register_job,
     serialize_job,
 )
 from a2e.server.encryption import EncryptionService
-from a2e.server.extension_jobs import check_confirmation, experiment_key, latest
+from a2e.server.experiments.utils import experiment_key
+from a2e.server.extension_jobs import check_confirmation, latest
 from a2e.server.extension_plans import EvaluationRequest, automatic_preview, prepare, runtime
 from a2e.server.generated_adapters import (
     AdapterChoice,
@@ -263,11 +265,6 @@ async def get_capabilities() -> dict[str, Any]:
     return await capabilities()
 
 
-@router.get("/run-options")
-async def get_workspace_run_options() -> dict[str, list[str]]:
-    return (await capabilities())["options"]
-
-
 @router.get("/generated-run-requirements")
 async def generated_run_requirements(
     request: Request, dataset: str, version: str,
@@ -445,7 +442,7 @@ async def run_experiment(
     if created:
         request.state.benchmark_run_tasks.start(job_id, command)
     else:
-        job = (await read_jobs(db, job_id=job_id))[0]
+        job = await get_benchmark_job(db, job_id)
     payload = serialize_job(job)
     payload.update(job_id=job_id, detail=job.message)
     return JSONResponse(jsonable_encoder(payload))
@@ -490,11 +487,7 @@ async def evaluation_progress(
 
 @router.get("/experiments/{experiment_id}/outcome")
 async def get_experiment_outcome(request: Request, experiment_id: str) -> dict[str, Any]:
-    try:
-        row_id = from_global_id_with_expected_type(GlobalID.from_id(experiment_id), "Experiment")
-    except ValueError as exc:
-        raise HTTPException(422, detail="实验编号无效。") from exc
-    result = await experiment_outcome(request.app.state.db, row_id)
+    result = await experiment_outcome(request.app.state.db, experiment_key(experiment_id))
     if result is None:
         raise HTTPException(404, detail="未找到该实验。")
     return result
@@ -514,7 +507,7 @@ async def list_jobs(
     if page is not None or kind or status:
         result = await jobs.page(request.app.state.db, page or 1, limit or 10, kind, status)
         return JSONResponse(jsonable_encoder(result))
-    recent = await read_jobs(request.app.state.db, limit=limit)
+    recent = await recent_benchmark_jobs(request.app.state.db, limit)
     return JSONResponse(jsonable_encoder({"jobs": [serialize_job(job) for job in recent]}))
 
 

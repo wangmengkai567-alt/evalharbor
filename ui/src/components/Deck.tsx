@@ -252,7 +252,7 @@ export function Deck({
 
       <section className="workspace-view" aria-labelledby="dataset-page-title" hidden={page !== "datasets"}>
         <div className="workspace-result-header console-page-heading">
-          <h1 id="dataset-page-title">智能体评测</h1>
+          <h1 id="dataset-page-title">测试集与智能体</h1>
         </div>
         <DatasetWorkshop
           active={page === "datasets"}

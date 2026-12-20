@@ -109,7 +109,7 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
   }
 
   return (
-    <div className="console-shell" data-ink={page === "home" || page === "experiments" || page === "evaluation" || undefined}>
+    <div className="console-shell" data-ink={page !== "settings" || undefined}>
       <aside className="console-sidebar">
         <button type="button" className="console-brand" onClick={() => navigate("home")} aria-label="EvalHarbor 首页">
           <span className="console-brand-mark" aria-hidden="true" />
@@ -129,7 +129,7 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
       </aside>
       <div className={`console-main console-main--${page}`}>
         <header className="console-header">
-          {(page === "home" || page === "experiments" || page === "evaluation") && (
+          {page !== "settings" && (
             <span className="console-location"><ConsoleIcon name={page} size={16} />{PAGE_LABELS[page]}</span>
           )}
           <button type="button" className="console-search-trigger" onClick={openSearch} aria-label="搜索基准、实验和测试集">

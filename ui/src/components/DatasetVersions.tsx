@@ -73,17 +73,22 @@ export function DatasetVersions({ datasets, datasetId, onSelect, onRun, onPublis
       }}>重试</button>
     </p> : !detail || !selected ? <p role="status">{versions ? "正在读取版本详情…" : "正在加载版本…"}</p> : <>
       <div className="dataset-version">
-        <h3>{detail.draft.cases.length} 条用例 · 已发布，只读</h3>
+        <div className="dataset-version-heading"><h3>{datasetVersionLabel(selected)}</h3><span className="dataset-version-state">{selected === latest?.version_id ? "最新版本" : "历史版本"} · 已发布，只读</span></div>
+        <p><strong className="numeric">{detail.draft.cases.length}</strong> 条用例</p>
         <p>{previous ? `与上一版（${datasetVersionLabel(previous.version_id)}）相比` : "首次发布"}</p>
-        {(["added", "modified", "removed"] as const).map((key) => (
-          <p key={key}><strong>{{ added: "新增", modified: "修改", removed: "移除" }[key]} {detail[key].length}</strong>
-            {detail[key].length > 0 && `　${detail[key].join("、")}`}
-          </p>
-        ))}
+        <div className="dataset-version-changes">
+          {(["added", "modified", "removed"] as const).map((key) => {
+            const label = { added: "新增", modified: "修改", removed: "移除" }[key];
+            const ids = detail[key];
+            const count = <>{label} <strong className="numeric">{ids.length}</strong></>;
+            return ids.length > 0 ? <details key={key}><summary>{count}</summary><p>{ids.join("、")}</p></details>
+              : <div key={key}>{count}</div>;
+          })}
+        </div>
       </div>
       <div className="dataset-actions">
-        <button type="button" className="dataset-primary" onClick={() => setEditing(true)}>从此版本创建草稿</button>
-        <button type="button" className="dataset-secondary" onClick={() => onRun(datasetId, dataset.name, undefined, selected)}>运行此版本</button>
+        <button type="button" className="dataset-primary" onClick={() => onRun(datasetId, dataset.name, undefined, selected)}>运行此版本</button>
+        <button type="button" className="dataset-secondary" onClick={() => setEditing(true)}>从此版本创建草稿</button>
         {(["json", "jsonl"] as const).map((format) =>
           <a key={format} className="dataset-secondary" href={exportUrl(datasetId, selected, format)} download>
             导出 {format.toUpperCase()}

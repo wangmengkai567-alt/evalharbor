@@ -35,7 +35,6 @@ export function spanKindLabel(kind: string): string {
   return KIND[kind]?.label ?? kind;
 }
 
-export const INDENT = 34;
 
 export function spanId(span: SpanNode, index: number): string {
   return span.span_id || `span-${index}`;

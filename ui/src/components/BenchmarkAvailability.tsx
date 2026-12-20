@@ -21,7 +21,7 @@ export function BenchmarkAvailability({ dataset, capabilities, error, onRefresh 
   return (
     <section className="bench-availability" aria-label="运行条件">
       <div className="bench-availability-title">
-        <strong>{benchmarkStatus(row)} · {dataset}</strong>
+        <strong><span className={`catalog-pill${row.available.length ? " can-run" : ""}`}>{benchmarkStatus(row)}</span> <span className="numeric">{dataset}</span></strong>
         <button type="button" onClick={onRefresh}>刷新状态</button>
       </div>
       {row.grader && <div>主评分器　{row.grader.id} · {row.grader.version}{!row.grader.official && "（非官方）"}</div>}
@@ -33,6 +33,7 @@ export function BenchmarkAvailability({ dataset, capabilities, error, onRefresh 
       {common.map((code) => <div className="bench-guidance" key={code}>{capabilities.guidance[code]}</div>)}
       <details>
         <summary>框架兼容性 · {row.available.length} / {combinations.length} 可运行</summary>
+        {combinations.length === 0 && <p>当前未登记框架组合。</p>}
         <ul>
           {combinations.map(([id, pair]) => {
             const agent = capabilities.agents[id];

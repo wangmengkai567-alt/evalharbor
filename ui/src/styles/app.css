@@ -1332,18 +1332,6 @@ samp {
   transform: translate(0, 0);
 }
 
-/* the summary token is the right-most element of the eval page */
-.summary-token .metric-tooltip {
-  left: auto;
-  right: 0;
-  transform: translate(0, 6px);
-}
-.summary-token:hover .metric-tooltip,
-.summary-token:focus-visible .metric-tooltip,
-.summary-token:focus-within .metric-tooltip {
-  transform: translate(0, 0);
-}
-
 .tiny {
   font-size: var(--fs-xs);
   margin: 0;
@@ -1844,7 +1832,7 @@ samp {
 /* per-span detail */
 .node-detail {
   margin: 2px 0 8px;
-  padding-left: calc(var(--detail-indent, 0px) + 30px);
+  padding-inline-start: 30px;
 }
 .detail-sec {
   margin: 8px 0;

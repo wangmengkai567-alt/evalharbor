@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useId, useState } from "react";
 import type { RunRow } from "../utils/runs";
 import { catalogMetricGroups } from "../api/metrics";
 import type { ExperimentRecord } from "../api/types";
@@ -119,6 +119,7 @@ function SampleDetails({ row, metricGroup, setMetricGroup }: {
   setMetricGroup: (group: string) => void;
 }) {
   const { record: rec } = row;
+  const metricId = useId();
   const out = (rec.output ?? {}) as Record<string, unknown>;
   const input = (rec.input ?? {}) as Record<string, unknown>;
   const instruction = String(input.instruction ?? input.question ?? pretty(input));
@@ -168,20 +169,22 @@ function SampleDetails({ row, metricGroup, setMetricGroup }: {
               <div className="run-stat-v">{mainScore.toFixed(2)}</div>
             </div>
           ) : null}
-          <div className="run-stat has-metric-tooltip">
+          <div className="run-stat has-metric-tooltip" tabIndex={0} aria-describedby={metricId + "-latency"}>
             <div className="run-stat-k">耗时</div>
             <div className="run-stat-v">{rec.latency_ms != null ? fmtMs(rec.latency_ms) : "—"}</div>
-            <MetricTooltip text={latencyDescription} />
+            <MetricTooltip id={metricId + "-latency"} text={latencyDescription} />
           </div>
-          <div className={`run-stat has-metric-tooltip ${metricRangeClass("turn_count", turnValue)}`}>
+          <div className={`run-stat has-metric-tooltip ${metricRangeClass("turn_count", turnValue)}`}
+            tabIndex={activity?.aggregate ? undefined : 0} aria-describedby={activity?.aggregate ? undefined : metricId + "-turns"}>
             <div className="run-stat-k">{activity?.aggregate ? "观测到的模型启动" : "对话轮数"}</div>
             <div className="run-stat-v">{String(activity?.aggregate ? activity.observed_starts : out.turns ?? "—")}</div>
-            {!activity?.aggregate && <MetricTooltip text={getMetricDescription("turn_count", turnValue)} />}
+            {!activity?.aggregate && <MetricTooltip id={metricId + "-turns"} text={getMetricDescription("turn_count", turnValue)} />}
           </div>
-          <div className={`run-stat has-metric-tooltip ${metricRangeClass("tool_call_count", tools.count)}`}>
+          <div className={`run-stat has-metric-tooltip ${metricRangeClass("tool_call_count", tools.count)}`}
+            tabIndex={0} aria-describedby={metricId + "-tools"}>
             <div className="run-stat-k">{tools.label}</div>
             <div className="run-stat-v">{tools.count ?? "—"}</div>
-            <MetricTooltip text={getMetricDescription("tool_call_count", tools.count)} />
+            <MetricTooltip id={metricId + "-tools"} text={getMetricDescription("tool_call_count", tools.count)} />
           </div>
         </div>
         {!rec.in_plan && <p className="muted">计划外运行 · 不参与实验摘要统计</p>}

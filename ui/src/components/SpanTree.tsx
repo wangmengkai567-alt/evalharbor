@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SpanNode } from "../api/types";
+import { clearSpotlight, trackSpotlight } from "../utils/spotlight";
 import { fmtMs, prettyReadable } from "../utils/format";
 import {
-  INDENT,
   attrValue,
   buildTree,
   collectMessages,
@@ -94,23 +94,32 @@ function SpanDetail({ span }: { span: SpanNode }) {
 
 function TraceNodeRow({
   node,
-  level,
   t0,
   total,
   open,
   onToggle,
   kidsCollapsed,
   onToggleKids,
+  reveal,
 }: {
   node: TreeNode;
-  level: number;
   t0: number;
   total: number;
   open: boolean;
   onToggle: () => void;
   kidsCollapsed: boolean;
   onToggleKids: () => void;
+  reveal?: TraceReveal;
 }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (reveal?.target !== node) return;
+    const frame = requestAnimationFrame(() => {
+      trigger.current?.focus({ preventScroll: true });
+      trigger.current?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [node, reveal]);
   const s = node.span;
   const durMs = Math.max(0, node.rangeEnd - node.rangeStart);
   const offPct = ((node.rangeStart - t0) / total) * 100;
@@ -123,19 +132,10 @@ function TraceNodeRow({
 
   return (
     <>
-      <div
-        className={`trace-node${open ? " sel" : ""}`}
-        style={{ ["--kind-color" as string]: color, marginLeft: level * INDENT }}
-        onClick={onToggle}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            onToggle();
-          }
-        }}
-      >
+      <div className={`trace-node${open ? " sel" : ""}`} data-error={isErr || undefined}
+        style={{ ["--kind-color" as string]: color }}>
+        <button ref={trigger} type="button" className="trace-node-toggle" aria-expanded={open} onClick={onToggle}
+          aria-label={`${spanKindLabel(kind)} · ${displaySpanName(s)} · ${fmtMs(durMs)}${isErr ? " · 出错" : ""}`} />
         <div className="trace-node-rail">
           <span className="trace-node-dot" />
         </div>
@@ -164,21 +164,32 @@ function TraceNodeRow({
           type="button"
           className={`trace-twist${hasKids ? "" : " hidden"}${kidsCollapsed ? " collapsed" : ""}`}
           aria-label={kidsCollapsed ? "展开子节点" : "收起子节点"}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleKids();
-          }}
+          aria-expanded={hasKids ? !kidsCollapsed : undefined}
+          onClick={onToggleKids}
         >
           ▾
         </button>
       </div>
       {open ? (
-        <div className="node-detail" style={{ ["--detail-indent" as string]: `${level * INDENT}px` }}>
+        <div className="node-detail">
           <SpanDetail span={s} />
         </div>
       ) : null}
     </>
   );
+}
+
+interface TraceReveal {
+  target: TreeNode;
+  ancestors: Set<TreeNode>;
+}
+
+function traceErrorPath(nodes: TreeNode[]): TreeNode[] | undefined {
+  for (const node of nodes) {
+    const childPath = traceErrorPath(node.children);
+    if (childPath) return [node, ...childPath];
+    if (!node.span.synthetic && String(node.span.status_code).toUpperCase() === "ERROR") return [node];
+  }
 }
 
 function TreeItem({
@@ -188,6 +199,7 @@ function TreeItem({
   t0,
   total,
   isLast,
+  reveal,
 }: {
   node: TreeNode;
   level: number;
@@ -195,10 +207,15 @@ function TreeItem({
   t0: number;
   total: number;
   isLast: boolean;
+  reveal?: TraceReveal;
 }) {
   const [open, setOpen] = useState(false);
   const [kidsCollapsed, setKidsCollapsed] = useState(false);
   const hasKids = node.children.length > 0;
+  useLayoutEffect(() => {
+    if (reveal?.ancestors.has(node)) setKidsCollapsed(false);
+    if (reveal?.target === node) setOpen(true);
+  }, [node, reveal]);
 
   return (
     <li
@@ -207,18 +224,15 @@ function TreeItem({
     >
       {level > 0 ? (
         <>
-          <span
-            className="trace-edge"
-            style={{ left: (level - 1) * INDENT + 11, width: INDENT }}
-          />
+          <span className="trace-edge" />
           {!isLast ? (
-            <span className="trace-edge-cont" style={{ left: (level - 1) * INDENT + 11 }} />
+            <span className="trace-edge-cont" />
           ) : null}
         </>
       ) : null}
       <TraceNodeRow
         node={node}
-        level={level}
+        reveal={reveal}
         t0={t0}
         total={total}
         open={open}
@@ -237,6 +251,7 @@ function TreeItem({
               t0={t0}
               total={total}
               isLast={i === node.children.length - 1}
+              reveal={reveal}
             />
           ))}
         </ul>
@@ -255,6 +270,8 @@ function GlobalTraceAxis({ spans, t0, total }: { spans: SpanNode[]; t0: number; 
     .filter((item) => item.end >= item.start && item.end - t0 >= 0)
     .sort((a, b) => a.start - b.start);
 
+  const timePercent = (time: number) => Math.max(0, Math.min(100, (time - t0) / total * 100));
+
   return (
     <div className="trace-global-axis" aria-label="完整执行时间轴">
       <div className="trace-global-meta">
@@ -264,8 +281,8 @@ function GlobalTraceAxis({ spans, t0, total }: { spans: SpanNode[]; t0: number; 
       <div className="trace-global-track">
         {timed.map((item) => {
           const kind = semanticSpanKind(item.span);
-          const left = Math.max(0, Math.min(100, ((item.start - t0) / total) * 100));
-          const right = Math.max(left, Math.min(100, ((item.end - t0) / total) * 100));
+          const left = timePercent(item.start);
+          const right = timePercent(item.end);
           const width = Math.max(0.35, right - left);
           return (
             <span
@@ -275,31 +292,50 @@ function GlobalTraceAxis({ spans, t0, total }: { spans: SpanNode[]; t0: number; 
               style={{
                 left: `${left}%`,
                 width: `${width}%`,
-                background: kindColor(kind),
+                ["--segment-color" as string]: kindColor(kind),
               }}
             />
           );
         })}
+        {timed.filter(({ span }) => String(span.status_code).toUpperCase() === "ERROR").map(({ span, id, end }) =>
+          <span key={id} className="trace-global-error" title={displaySpanName(span) + " · 出错"} style={{ left: timePercent(end) + "%" }} />)}
       </div>
     </div>
   );
 }
 
 export function SpanTree({ spans }: { spans: SpanNode[] }) {
-  const realVisible = normalizeVisibleSpans(spans, { filterInternal: false });
-  const expanded = expandTraceConversationSpans(spans);
-  const visible = normalizeVisibleSpans(expanded, { filterInternal: false });
-  const { roots, t0, total } = buildTree(visible);
-  const syntheticCount = Math.max(0, visible.length - realVisible.length);
+  const { realVisible, roots, t0, total, syntheticCount, errors, errorPath } = useMemo(() => {
+    const realVisible = normalizeVisibleSpans(spans, { filterInternal: false });
+    const visible = normalizeVisibleSpans(expandTraceConversationSpans(spans), { filterInternal: false });
+    const tree = buildTree(visible);
+    return {
+      ...tree,
+      realVisible,
+      syntheticCount: Math.max(0, visible.length - realVisible.length),
+      errors: realVisible.filter((span) => String(span.status_code).toUpperCase() === "ERROR").length,
+      errorPath: traceErrorPath(tree.roots),
+    };
+  }, [spans]);
+  const [reveal, setReveal] = useState<TraceReveal>();
   return (
     <div className="trace-flow">
-      <div className="trace-flow-head">
-        <div className="trace-flow-title">智能体执行过程</div>
-        <div className="trace-flow-sub">
-          {realVisible.length} 个轨迹节点{syntheticCount ? ` · ${syntheticCount} 个消息节点` : ""} · 总耗时 {fmtMs(total)} · {kindSummary(realVisible)}
+      <div className="trace-overview console-ink-surface console-spotlight"
+        onPointerMove={trackSpotlight} onPointerLeave={clearSpotlight}>
+        <div className="trace-flow-head">
+          <div>
+            <h3 className="trace-flow-title">智能体执行过程</h3>
+            <p className="trace-flow-sub">
+              {realVisible.length} 个轨迹节点{syntheticCount ? ` · ${syntheticCount} 个消息节点` : ""} · {kindSummary(realVisible)}
+            </p>
+          </div>
+          {errorPath && <button type="button" className="trace-error-jump"
+            onClick={() => setReveal({ target: errorPath[errorPath.length - 1], ancestors: new Set(errorPath.slice(0, -1)) })}>
+            定位异常 · {errors} 个节点
+          </button>}
         </div>
+        <GlobalTraceAxis spans={realVisible} t0={t0} total={total} />
       </div>
-      <GlobalTraceAxis spans={realVisible} t0={t0} total={total} />
       <ul className="trace-flow-list">
         {roots.map((n, i) => (
           <TreeItem
@@ -310,6 +346,7 @@ export function SpanTree({ spans }: { spans: SpanNode[] }) {
             t0={t0}
             total={total}
             isLast={i === roots.length - 1}
+            reveal={reveal}
           />
         ))}
       </ul>

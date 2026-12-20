@@ -39,7 +39,8 @@ export function benchmarkStatus(row?: BenchmarkCapability): string {
   if (row.available.length) return "可运行";
   const pairs = Object.values(row.combinations);
   const preferred = pairs.find((pair) => pair.verified) ?? pairs[0];
-  return reasonLabels[preferred.reasons[0]];
+  const reason = preferred?.reasons[0];
+  return reason ? reasonLabels[reason] : "状态待确认";
 }
 export type BenchmarkRunStatus = "pending" | "running" | "done" | "error" | "interrupted" | "cancelling" | "cancelled";
 

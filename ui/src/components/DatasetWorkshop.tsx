@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { BenchmarkRun } from "../api/benchmarkRuns";
 import { datasetVersionLabel, listGeneratedDatasets, type PublishedDataset } from "../api/generatedDatasets";
 import type { ExperimentSummary } from "../api/types";
@@ -9,7 +9,7 @@ import { DatasetGenerator } from "./DatasetGenerator";
 import { DatasetImport } from "./DatasetImport";
 import { DatasetVersions } from "./DatasetVersions";
 
-const modes = ["智能体", "AI 生成", "导入文件", "历史版本"] as const;
+const modes = ["历史版本", "AI 生成", "导入文件", "智能体"] as const;
 
 interface Props {
   active: boolean;
@@ -24,15 +24,15 @@ interface Props {
 }
 
 export function DatasetWorkshop(props: Props) {
-  const { active } = props;
+  const { active, requestedDatasetId } = props;
   const [datasets, setDatasets] = useState<PublishedDataset[] | null>(null);
-  const [mode, setMode] = useState<typeof modes[number]>("智能体");
+  const [mode, setMode] = useState<typeof modes[number]>("历史版本");
   const [datasetId, setDatasetId] = useState("");
   const [publishedVersion, setPublishedVersion] = useState("");
   const [notice, setNotice] = useState("");
   const [listError, setListError] = useState("");
   const [listAttempt, setListAttempt] = useState(0);
-  const historyId = datasetId || props.requestedDatasetId || datasets?.[0]?.dataset_id || "";
+  const historyId = datasetId || requestedDatasetId || datasets?.[0]?.dataset_id || "";
 
   useEffect(() => {
     if (!active) return;
@@ -44,6 +44,13 @@ export function DatasetWorkshop(props: Props) {
     );
     return () => controller.abort();
   }, [active, listAttempt]);
+
+  useEffect(() => {
+    if (!requestedDatasetId) return;
+    setDatasetId(requestedDatasetId);
+    setMode("历史版本");
+    setNotice("");
+  }, [requestedDatasetId]);
 
   function history(id: string) {
     setDatasetId(id);
@@ -67,13 +74,13 @@ export function DatasetWorkshop(props: Props) {
       <div className="dataset-layout">
         <section className="dataset-card" aria-labelledby="dataset-workshop-title">
           <h2 id="dataset-workshop-title">评测工作区</h2>
-          <div className="dataset-actions" role="group" aria-label="测试集操作">
+          <div className="dataset-modes" role="group" aria-label="测试集操作">
             {modes.map((name) => <button key={name} type="button" aria-pressed={mode === name}
-              className={mode === name ? "dataset-primary" : "dataset-secondary"}
+              className="dataset-mode"
               onClick={() => {
                 if (mode === name) return;
-                if (name === "历史版本") history("");
-                else { setMode(name); setNotice(""); }
+                setMode(name);
+                setNotice("");
               }}>{name}</button>)}
           </div>
           {notice && <p role="status">{notice}</p>}
@@ -86,7 +93,7 @@ export function DatasetWorkshop(props: Props) {
             datasetId={historyId} onSelect={history} onRun={props.onRun}
             datasets={datasets} onPublish={published} /> : !listError && <p role="status">正在加载已保存的测试集…</p>)}
         </section>
-        <PublishedDatasets {...props} history={history} datasets={datasets} listError={listError}
+        <PublishedDatasets {...props} selectedId={mode === "历史版本" ? historyId : undefined} history={history} datasets={datasets} listError={listError}
           retry={() => setListAttempt((value) => value + 1)} />
       </div>
     </article>
@@ -94,22 +101,12 @@ export function DatasetWorkshop(props: Props) {
 }
 
 function PublishedDatasets({
-  requestedDatasetId, experiments, runs, runsError, agentName, onRun, onExperimentSelect, datasets, listError, history, retry,
-}: Props & { history: (id: string) => void; datasets: PublishedDataset[] | null; listError: string; retry: () => void }) {
-  const requestedDataset = useRef<HTMLLIElement>(null);
+  selectedId, experiments, runs, runsError, agentName, onRun, onExperimentSelect, datasets, listError, history, retry,
+}: Props & { selectedId?: string; history: (id: string) => void; datasets: PublishedDataset[] | null; listError: string; retry: () => void }) {
   const datasetNameForRun = (id: string) =>
     datasets?.find((entry) => entry.dataset_id === id)?.name
     ?? experiments.find((entry) => entry.dataset_id === id)?.dataset_name
     ?? id;
-
-  useEffect(() => {
-    if (!requestedDatasetId || !datasets) return;
-    const frame = window.requestAnimationFrame(() => {
-      requestedDataset.current?.scrollIntoView({ block: "nearest" });
-      requestedDataset.current?.querySelector("button")?.focus({ preventScroll: true });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [requestedDatasetId, datasets]);
 
   return (
     <aside className="dataset-sidebar" aria-label="已保存的测试集和评测结果">
@@ -121,13 +118,13 @@ function PublishedDatasets({
           : datasets.length === 0 && <p>审查并保存用例后，版本会出现在这里。</p>}
         <ul className="dataset-runs">
           {datasets?.map((item) => (
-            <li className="dataset-saved" key={item.dataset_id} ref={requestedDatasetId === item.dataset_id ? requestedDataset : undefined}>
-              <button type="button" className="dataset-open" onClick={() => history(item.dataset_id)}>
+            <li className="dataset-saved" key={item.dataset_id} data-selected={selectedId === item.dataset_id || undefined}>
+              <button type="button" className="dataset-open" aria-current={selectedId === item.dataset_id || undefined} onClick={() => history(item.dataset_id)}>
                 <strong>{item.name}</strong>
                 <small>{item.project_name} · 最新<span className="numeric">{datasetVersionLabel(item.latest_version_id)}</span> · 版本管理</small>
               </button>
-              <button type="button" className="dataset-secondary" onClick={() => onRun(item.dataset_id, item.name)}>
-                运行评测
+              <button type="button" className="dataset-secondary" onClick={() => onRun(item.dataset_id, item.name, undefined, item.latest_version_id)}>
+                运行最新版
               </button>
             </li>
           ))}

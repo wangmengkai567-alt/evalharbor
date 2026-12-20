@@ -1,0 +1,210 @@
+/* Task catalog */
+.console-main--tasks .console-page-heading,
+.console-main--datasets .console-page-heading,
+.console-main--trace .console-page-heading { padding-block: 18px 14px; }
+:is(.console-main--tasks, .console-main--datasets, .console-main--trace) .console-page-heading h1 {
+  font-size: var(--fs-display);
+  letter-spacing: -.045em;
+}
+.benchmark-catalog .dashboard-card,
+.dataset-workshop .dataset-card,
+.dataset-workshop .benchmark-run-list { box-shadow: var(--console-panel-shadow); }
+.benchmark-catalog .catalog-toolbar { border-bottom: 0; }
+.benchmark-catalog .catalog-head {
+  background: #f2f6fc;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+}
+.benchmark-catalog .catalog-items li:is(:hover, :focus-within) { background: #f7f9ff; }
+.benchmark-catalog .catalog-search { border-color: var(--hair-strong); background: #f5f8fd; }
+.benchmark-catalog .catalog-match-count { margin: 0 8px 7px; color: var(--text-3); font-size: var(--fs-xs); }
+.catalog-benchmark-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+.catalog-benchmark-title button { max-width: 100%; }
+.catalog-readiness { min-width: 0; }
+.catalog-readiness small { display: block; margin-top: 3px; color: var(--text-3); }
+.benchmark-catalog .catalog-pill { background: var(--card-2); }
+.benchmark-catalog .catalog-pill.can-run { color: var(--green); background: var(--green-bg); }
+.benchmark-catalog [aria-pressed="true"].console-secondary { background: var(--accent-weak); color: var(--accent); border-color: var(--accent); }
+.console-shell[data-ink] .bench-run-dialog { border-color: var(--hair-strong); box-shadow: 0 16px 50px #15284942; }
+.bench-run-dialog .bench-availability {
+  padding: 11px 13px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius);
+  background: #f5f8fd;
+}
+.bench-run-dialog .bench-availability .can-run { color: var(--green); background: var(--green-bg); }
+.bench-run-dialog .bench-availability-title strong { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
+.bench-run-dialog .bench-guidance { border-inline-start-color: var(--accent); }
+
+/* Published test sets */
+.console-main--datasets .dataset-workshop { padding: 5px var(--console-gutter) 24px; }
+.dataset-workshop .dataset-layout { grid-template-columns: minmax(0, 2fr) minmax(265px, 1fr); gap: 16px; }
+.dataset-workshop .dataset-card { padding: clamp(13px, 1.5vw, 20px); gap: 13px; }
+.dataset-modes {
+  display: flex;
+  align-items: stretch;
+  gap: 5px 8px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--hair);
+}
+.dataset-mode {
+  min-height: 37px;
+  padding: 5px 9px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  color: var(--text-2);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+.dataset-mode:hover { background: var(--card-2); }
+.dataset-mode[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-weak);
+  border-bottom-color: var(--accent);
+  font-weight: var(--fw-semibold);
+}
+.dataset-workshop .dataset-saved {
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-control);
+  background: #f8faff;
+}
+.dataset-workshop .dataset-saved[data-selected="true"] {
+  background: var(--accent-weak);
+  border-color: #b9cafa;
+}
+.dataset-workshop .dataset-saved > .dataset-secondary { width: auto; white-space: nowrap; }
+.dataset-workshop .dataset-open:focus-visible,
+.dataset-workshop .dataset-open:hover { color: var(--accent); }
+.dataset-version {
+  gap: 10px;
+  border: 1px solid var(--hair);
+  background: #f4f7fd;
+}
+.dataset-version-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 5px 10px; }
+.dataset-version-state { font-size: var(--fs-xs); color: var(--text-3); }
+.dataset-version-changes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.dataset-version-changes > * {
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-control);
+  background: var(--card);
+}
+.dataset-version-changes summary { cursor: pointer; }
+.dataset-version-changes summary:hover { color: var(--accent); }
+.dataset-version-changes p { margin-top: 5px; overflow-wrap: anywhere; }
+.dataset-case[open] { border-color: #b9cafa; }
+.dataset-case summary:hover { background: #f5f8ff; }
+
+/* Trace timeline and independent node controls */
+.console-main--trace .workspace-result-header .trace-controls {
+  padding: 12px 14px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--console-panel-shadow);
+}
+.console-main--trace .workspace-result-header .trace-controls :is(strong, select) {
+  border-color: var(--hair-strong);
+  background: #f5f8fd;
+}
+.console-main--trace .scard-card { box-shadow: var(--console-panel-shadow); }
+.console-main--trace .scard-card[aria-current="true"] {
+  border-color: #9cb3ed;
+  box-shadow: inset 3px 0 var(--accent), var(--console-panel-shadow);
+}
+.trace-overview { padding: 11px 14px 13px; border-radius: var(--radius); }
+.trace-overview .trace-flow-head { align-items: center; padding: 0; border-radius: 0; background: none; }
+.trace-overview .trace-flow-title { margin: 0; font-size: var(--fs-card); }
+.trace-overview .trace-flow-sub {
+  margin: 3px 0 0;
+  color: var(--console-ink-muted);
+  text-align: start;
+  white-space: normal;
+}
+.trace-overview .trace-global-axis { padding: 9px 0 0; }
+.trace-overview .trace-global-meta { color: var(--console-ink-muted); }
+.trace-overview .trace-global-track { background: #d4e3ff38; }
+.trace-overview .trace-global-seg { opacity: 1; background: var(--segment-color); }
+.trace-overview .trace-global-error {
+  position: absolute;
+  z-index: 1;
+  inset-block: 1px;
+  width: 3px;
+  border-radius: 2px;
+  transform: translateX(-100%);
+  background: #ff9b9d;
+}
+.trace-error-jump {
+  flex: none;
+  min-height: 34px;
+  padding: 4px 9px;
+  border: 1px solid #e4a4ab;
+  border-radius: var(--radius-control);
+  background: #e79aaa1f;
+  color: #ffdbdf;
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.trace-error-jump:hover { background: #e79aaa3b; }
+.trace-error-jump:focus-visible { outline-color: #ffccd5; }
+.trace-flow-list { --trace-indent-step: 29px; --trace-indent-limit: 8; }
+.trace-flow-item { --trace-indent: calc(min(var(--level), var(--trace-indent-limit)) * var(--trace-indent-step)); }
+.trace-flow-item > :is(.trace-node, .node-detail) { margin-inline-start: var(--trace-indent); }
+.trace-flow-item > :is(.trace-edge, .trace-edge-cont) { left: calc(var(--trace-indent) - var(--trace-indent-step) + 11px); }
+.trace-flow-item > .trace-edge { width: var(--trace-indent-step); }
+.trace-node[data-error="true"] { border-color: #e5b6bc; }
+.trace-node.sel,
+.trace-flow-item.flow-root > .trace-node.sel {
+  background: var(--accent-weak);
+  border-color: #9cb3ed;
+  box-shadow: inset 3px 0 var(--accent);
+}
+.trace-node-toggle {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border: 0;
+  border-radius: inherit;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.trace-node-toggle:focus-visible { outline-offset: -2px; }
+.trace-node .trace-twist { position: relative; z-index: 3; }
+
+@media (max-width: 980px) {
+  .dataset-workshop .dataset-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .trace-overview .trace-flow-head { align-items: flex-start; }
+  .trace-flow-list { --trace-indent-step: 10px; --trace-indent-limit: 4; }
+  .trace-node { gap: 5px; }
+  .trace-flow-item > .node-detail { padding-inline-start: 14px; }
+  .panel.trace .run-stat:nth-child(odd) .metric-tooltip { left: 0; right: auto; transform: none; }
+  .panel.trace .run-stat:nth-child(even) .metric-tooltip { left: auto; right: 0; transform: none; }
+  .trace-node .trace-twist { grid-column: 3; grid-row: 1 / span 2; }
+  .trace-node-top { flex-wrap: wrap; }
+  .trace-time-meta { justify-content: flex-start; flex-wrap: wrap; }
+  .trace-node-meta { flex: 0 1 auto; white-space: normal; }
+}
+@media (max-width: 735px) {
+  :is(.console-main--tasks, .console-main--datasets, .console-main--trace) .console-page-heading h1 { font-size: var(--fs-title); }
+}
+@media (pointer: coarse) {
+  .dataset-mode, .trace-error-jump { min-height: var(--touch-target); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trace-node, .trace-twist { transition: none; }
+}

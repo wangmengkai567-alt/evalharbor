@@ -76,7 +76,7 @@ export function DatasetWorkshop(props: Props) {
           <h2 id="dataset-workshop-title">评测工作区</h2>
           <div className="dataset-modes" role="group" aria-label="测试集操作">
             {modes.map((name) => <button key={name} type="button" aria-pressed={mode === name}
-              className="dataset-mode"
+              className="console-tab"
               onClick={() => {
                 if (mode === name) return;
                 setMode(name);

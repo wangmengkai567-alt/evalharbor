@@ -79,7 +79,7 @@ export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnabl
           <div className="catalog-toolbar">
             <div className="catalog-filters" role="group" aria-label="筛选基准">
               {FILTERS.map(({ key, label }) => (
-                <button type="button" key={key} onClick={() => setFilter(key)} aria-pressed={filter === key}>
+                <button type="button" key={key} className="console-tab" onClick={() => setFilter(key)} aria-pressed={filter === key}>
                   {label}<small>{key === "all" ? entries.length : key === "runnable" ? runnableCount ?? "—" : historyCount}</small>
                 </button>
               ))}

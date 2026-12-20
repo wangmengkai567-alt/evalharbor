@@ -1,59 +1,48 @@
-/* Short workspace transitions with reduced-motion support. */
-
+/* Shared timing for controls, disclosures and route transitions. */
 :root {
+  --motion-quick: 150ms;
   --motion-page: 160ms;
+  --motion-stagger: 24ms;
   --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 ::view-transition-group(*) {
-  animation-duration: 160ms;
+  animation-duration: var(--motion-page);
   animation-timing-function: var(--ease-out);
 }
 ::view-transition-old(*) {
-  animation: pageViewOut 150ms var(--ease-out) both;
+  animation: pageViewOut var(--motion-quick) var(--ease-out) both;
 }
 ::view-transition-new(*) {
-  animation: pageViewIn 160ms var(--ease-out) both;
+  animation: pageItem var(--motion-page) var(--ease-out) both;
 }
 @keyframes pageViewOut {
   to { opacity: 0; }
 }
-@keyframes pageViewIn {
-  from { opacity: 0; transform: translate3d(0, 8px, 0); }
-  to { opacity: 1; transform: none; }
-}
-
-/* fallback path: browsers without element-scoped transitions keep this */
-.page-enter .dashboard > *,
-.page-enter .workspace > *,
-.page-enter .console-page > * {
-  animation: pageItem var(--motion-page) var(--ease-out) both;
-}
-.page-enter .dashboard > *:nth-child(2),
-.page-enter .workspace > *:nth-child(2),
-.page-enter .console-page > *:nth-child(2) { animation-delay: 40ms; }
-.page-enter .dashboard > *:nth-child(3),
-.page-enter .workspace > *:nth-child(3),
-.page-enter .console-page > *:nth-child(3) { animation-delay: 80ms; }
-.page-enter .dashboard > *:nth-child(4),
-.page-enter .workspace > *:nth-child(4),
-.page-enter .console-page > *:nth-child(4) { animation-delay: 120ms; }
-
 @keyframes pageItem {
   from { opacity: 0; transform: translate3d(0, 8px, 0); }
   to { opacity: 1; transform: none; }
 }
 
+/* Keep navigation feedback on engines without element-scoped view transitions. */
+.page-enter :is(.dashboard, .workspace, .console-page) > * {
+  animation: pageItem var(--motion-page) var(--ease-out) both;
+}
+.page-enter :is(.dashboard, .workspace, .console-page) > :nth-child(2) { animation-delay: var(--motion-stagger); }
+.page-enter :is(.dashboard, .workspace, .console-page) > :nth-child(3) { animation-delay: calc(2 * var(--motion-stagger)); }
+
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(*),
   ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none;
-  }
+  ::view-transition-new(*) { animation: none; }
 
-  .page-enter .dashboard > *,
-  .page-enter .workspace > *,
-  .page-enter .console-page > * {
-    animation: none;
+  .console-shell *,
+  .console-shell *::before,
+  .console-shell *::after {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
   }
 }

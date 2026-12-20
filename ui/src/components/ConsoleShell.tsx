@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { DatasetSummary } from "../api/experiments";
 import type { ExperimentSummary } from "../api/types";
 import { benchKey, benchmarkDisplayName, type Benchmark } from "../data/benchmarks";
@@ -35,7 +35,11 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
   const dialog = useRef<HTMLDialogElement>(null);
   const guide = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const searchInvoker = useRef<HTMLElement | null>(null);
+  const activeOption = useRef<HTMLLIElement>(null);
+  const listId = useId();
   const [query, setQuery] = useState("");
+  const [activeResultId, setActiveResultId] = useState<string>();
   const reduced = useReducedMotion();
   const term = query.trim().toLocaleLowerCase();
 
@@ -58,7 +62,9 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
 
   function openSearch() {
     if (dialog.current?.open) return;
+    searchInvoker.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery("");
+    setActiveResultId(undefined);
     dialog.current?.showModal();
     search.current?.focus();
   }
@@ -84,13 +90,15 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
       id: `benchmark-${benchKey(item)}`,
       icon: "tasks" as const,
       label: benchmarkDisplayName(item),
-      detail: "基准测试",
+      kind: "基准",
+      detail: item.name === benchmarkDisplayName(item) ? undefined : item.name,
       open: () => onOpenBenchmark(benchKey(item)),
     })),
     ...experiments.filter((item) => matches(item.dataset_name, item.name, item.id, runLabel(item))).slice(0, 4).map((item) => ({
       id: `experiment-${item.id}`,
       icon: "experiments" as const,
       label: item.name || item.dataset_name,
+      kind: "实验",
       detail: runLabel(item),
       open: () => navigate("evaluation", item.id),
     })),
@@ -98,18 +106,28 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
       id: `dataset-${item.id}`,
       icon: "datasets" as const,
       label: item.name ?? item.id,
-      detail: "生成测试集",
+      kind: "测试集",
+      detail: undefined,
       open: () => navigate("datasets", item.id),
     })),
   ];
 
+  const selectedIndex = results.findIndex(({ id }) => id === activeResultId);
+  const activeIndex = selectedIndex >= 0 ? selectedIndex : term && results.length ? 0 : -1;
+  const activeResult = results[activeIndex];
+
+  useEffect(() => {
+    if (activeResultId) activeOption.current?.scrollIntoView({ block: "nearest" });
+  }, [activeResultId]);
+
   function selectResult(item: (typeof results)[number]) {
+    searchInvoker.current = null;
     dialog.current?.close();
     item.open();
   }
 
   return (
-    <div className="console-shell" data-ink={page !== "settings" || undefined}>
+    <div className="console-shell">
       <aside className="console-sidebar">
         <button type="button" className="console-brand" onClick={() => navigate("home")} aria-label="EvalHarbor 首页">
           <span className="console-brand-mark" aria-hidden="true" />
@@ -129,10 +147,8 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
       </aside>
       <div className={`console-main console-main--${page}`}>
         <header className="console-header">
-          {page !== "settings" && (
-            <span className="console-location"><ConsoleIcon name={page} size={16} />{PAGE_LABELS[page]}</span>
-          )}
-          <button type="button" className="console-search-trigger" onClick={openSearch} aria-label="搜索基准、实验和测试集">
+          <span className="console-location"><ConsoleIcon name={page} size={16} />{PAGE_LABELS[page]}</span>
+          <button type="button" className="console-search-trigger" onClick={openSearch} aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" aria-label="搜索基准、实验和测试集">
             <ConsoleIcon name="search" size={18} />
             <span>搜索基准、实验和测试集</span>
             <kbd>Ctrl K</kbd>
@@ -153,26 +169,37 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
           }}>前往评测任务</button>
         </div>
       </dialog>
-      <dialog ref={dialog} className="console-search-dialog" aria-label="搜索评测工作台">
+      <dialog ref={dialog} className="console-search-dialog" aria-label="搜索评测工作台" onClose={() => searchInvoker.current?.focus()}>
         <div className="console-search-field">
           <ConsoleIcon name="search" size={20} />
-          <input ref={search} aria-label="搜索基准、实验和测试集" value={query}
-            onChange={(event) => setQuery(event.currentTarget.value)}
+          <input ref={search} role="combobox" aria-label="搜索基准、实验和测试集" autoComplete="off"
+            aria-autocomplete="list" aria-expanded={results.length > 0} aria-controls={listId}
+            aria-activedescendant={activeResult ? listId + "-" + activeIndex : undefined}
+            value={query} onChange={(event) => { setQuery(event.currentTarget.value); setActiveResultId(undefined); }}
             onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.nativeEvent.isComposing || !term || !results.length) return;
-              event.preventDefault();
-              selectResult(results[0]);
+              if (event.nativeEvent.isComposing || !results.length) return;
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                const index = activeIndex < 0 ? (step > 0 ? 0 : results.length - 1)
+                  : (activeIndex + step + results.length) % results.length;
+                setActiveResultId(results[index].id);
+              } else if (event.key === "Enter" && activeResult) {
+                event.preventDefault();
+                selectResult(activeResult);
+              }
             }} placeholder="搜索基准、实验和测试集" />
           <button type="button" className="console-icon-button" aria-label="关闭搜索" onClick={() => dialog.current?.close()}><ConsoleIcon name="close" size={18} /></button>
         </div>
-        <ul className="console-search-results">
-          {results.map((item) => (
-            <li key={item.id}>
-              <button type="button" onClick={() => selectResult(item)}>
-                <ConsoleIcon name={item.icon} size={18} />
-                <span><strong>{item.label}</strong><small>{item.detail}</small></span>
-                <ConsoleIcon name="arrow" size={16} />
-              </button>
+        <ul className="console-search-results" id={listId} role="listbox" aria-label="搜索结果" hidden={!results.length}>
+          {results.map((item, index) => (
+            <li key={item.id} role="option" id={listId + "-" + index} aria-selected={activeIndex === index}
+              ref={activeIndex === index ? activeOption : undefined}
+              onMouseDown={(event) => event.preventDefault()} onClick={() => selectResult(item)}>
+              <span className="console-search-result-icon"><ConsoleIcon name={item.icon} size={17} /></span>
+              <span className="console-search-result-text"><strong>{item.label}</strong>{item.detail && <small>{item.detail}</small>}</span>
+              <span className="console-search-kind">{item.kind}</span>
+              <ConsoleIcon name="arrow" size={15} />
             </li>
           ))}
         </ul>
@@ -180,9 +207,13 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
           没有找到匹配的项目。
           {query && <button type="button" className="console-link" onClick={() => {
             setQuery("");
+            setActiveResultId(undefined);
             search.current?.focus();
           }}>清空搜索</button>}
         </p>}
+        {results.length > 0 && <div className="console-search-keys" aria-hidden="true">
+          <span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span>
+        </div>}
       </dialog>
     </div>
   );

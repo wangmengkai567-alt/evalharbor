@@ -82,17 +82,17 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
       <div className="workspace-result-header console-page-heading"><h1>系统设置</h1></div>
       <div className="settings-bar settings-tabs" role="group" aria-label="设置分类">
         {["模型配置", "智能体适配器"].map((title, index) => (
-          <button key={title} type="button" className="settings-tab"
+          <button key={title} type="button" className="console-tab"
             disabled={busy} aria-pressed={models === (index === 0)} onClick={() => {
               setModels(index === 0); setEditing(undefined); setNotice(""); setFailure("");
             }}>{title}</button>
         ))}
       </div>
-      {models && (error || failure) && <p role="alert" className="dataset-error">{error || failure} <button className="console-link" onClick={() => { setFailure(""); reload(); }}>刷新</button></p>}
-      {models && (busy || notice) && <p role="status">{busy ? "正在处理…" : notice}</p>}
-      {models && !data && !error && <p>正在加载模型配置…</p>}
+      {models && (error || failure) && <p role="alert" className="settings-feedback console-alert">{error || failure} <button className="console-link" onClick={() => { setFailure(""); reload(); }}>刷新</button></p>}
+      {models && (busy || notice) && <p role="status" className="settings-feedback">{busy ? "正在处理…" : notice}</p>}
+      {models && !data && !error && <p role="status" className="settings-feedback">正在加载模型配置…</p>}
       {models && admin && !data?.key_storage_ready && (
-        <p role="status">请在服务端配置 <code>A2E_SECRET</code> 并重启，再维护模型配置。</p>
+        <p role="status" className="settings-feedback">请在服务端配置 <code>A2E_SECRET</code> 并重启，再维护模型配置。</p>
       )}
       {data && models && canEditModels && editing && (
         <form className="dataset-card dataset-fields" onSubmit={(e) => {
@@ -102,7 +102,7 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
         }}>
           <h2>{editing.id ? "编辑配置 · v" + editing.version : addLabels[editing.purpose]}</h2>
           <fieldset className="dataset-columns" disabled={busy}>
-            <label>配置名称<input required maxLength={120} value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></label>
+            <label>配置名称<input autoFocus required maxLength={120} value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></label>
             <label>用途<select value={editing.purpose} onChange={(e) => setEditing({ ...editing, purpose: e.target.value as Purpose })}>
               {Object.entries(purposes).map(([key, name]) => <option value={key} key={key}>{name}</option>)}
             </select></label>
@@ -114,7 +114,7 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
           </fieldset>
           <p>{capabilities[editing.purpose]} 仅支持 OpenAI 兼容服务。</p>
           <div className="settings-bar">
-            <label><input type="checkbox" checked={editing.enabled} onChange={(e) => setEditing({ ...editing, enabled: e.target.checked })} />启用配置</label>
+            <label><input type="checkbox" disabled={busy} checked={editing.enabled} onChange={(e) => setEditing({ ...editing, enabled: e.target.checked })} />启用配置</label>
             <button type="button" className="console-secondary settings-create" disabled={busy} onClick={() => setEditing(undefined)}>取消</button>
             <button className="console-primary" disabled={busy}>保存配置</button>
           </div>
@@ -132,7 +132,7 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
           {!profiles.length && <p>{admin ? "尚未添加配置。" : "暂无已启用的配置，请联系管理员。"}</p>}
           {profiles.map((p) => <div key={p.id} className="settings-row">
             <div><strong>{p.name} · <span className="numeric">v{p.version}</span></strong><p>{p.provider} / {p.model}</p></div>
-            <span className={p.enabled && p.configured ? "settings-ready" : ""}>{!p.enabled ? "已停用" : p.configured ? "已启用" : "待填写 API Key"}</span>
+            <span className="settings-state" data-tone={!p.enabled ? "muted" : p.configured ? "ready" : "pending"}>{!p.enabled ? "已停用" : p.configured ? "已启用" : "待填写 API Key"}</span>
             {canEditModels && <div className="settings-bar">
               <button disabled={busy || !p.configured} className="console-secondary" onClick={() => check(p)}>检查连接</button>
               <button disabled={busy} className="console-secondary" onClick={() => openEditor(p)}>编辑</button>

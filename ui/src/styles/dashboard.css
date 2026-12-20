@@ -1,7 +1,7 @@
 /* Homepage layout and interactions */
 .dashboard {
   display: grid;
-  gap: 16px;
+  gap: var(--console-page-gap);
   min-width: 0;
   max-width: var(--measure-wide);
   margin-inline: auto;
@@ -9,13 +9,7 @@
 }
 
 .dashboard .console-page-heading { padding: 5px 0 8px; }
-.dashboard .console-page-heading h1 { font-size: 36px; letter-spacing: -.045em; }
-.dashboard .console-primary {
-  min-height: 42px;
-  padding-inline: 14px;
-  background: linear-gradient(180deg, #4363de, #2d4cbd);
-  box-shadow: inset 0 1px #ffffff30, 0 4px 12px -6px #3959cbaf;
-}
+.dashboard .console-primary { min-height: 42px; padding-inline: 14px; }
 
 .dashboard .dashboard-card:not(.console-ink-surface) { box-shadow: var(--console-panel-shadow); }
 .dashboard-stats {
@@ -36,7 +30,7 @@
   background: transparent;
   color: var(--text);
   cursor: pointer;
-  transition: background-color .16s;
+  transition: background-color var(--motion-quick);
 }
 .dashboard-stat + .dashboard-stat { border-inline-start: 1px solid var(--hair); }
 .dashboard-stat:hover { background: #f6f8ff; }
@@ -269,11 +263,11 @@
 .dashboard-recent :is(th, td) { padding: 4px 10px; }
 .dashboard-recent :is(th, td):first-child { padding-inline-start: 16px; }
 .dashboard-recent :is(th, td):last-child { padding-inline-end: 12px; }
-.dashboard-recent thead { background: #f2f6fc; color: var(--text-3); font-size: var(--fs-xs); }
+.dashboard-recent thead { background: var(--console-table-head); color: var(--text-3); font-size: var(--fs-xs); }
 .dashboard-recent thead th { height: 31px; text-align: start; }
 .dashboard-recent tbody tr { position: relative; border-top: 1px solid #e9edf5; }
 .dashboard-recent tbody tr:hover,
-.dashboard-recent tbody tr:focus-within { background: #f7f9ff; }
+.dashboard-recent tbody tr:focus-within { background: var(--console-row-hover); }
 .dashboard-recent tbody :is(th, td) { min-height: 42px; font-size: var(--fs-sm); }
 .dashboard-recent tbody td { color: var(--text-2); white-space: nowrap; }
 .dashboard-experiment-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
@@ -353,7 +347,6 @@
 }
 @media (max-width: 735px) {
   .dashboard { padding-top: 12px; gap: 12px; }
-  .dashboard .console-page-heading h1 { font-size: 29px; }
   .dashboard-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dashboard-stat:nth-child(3) { border-inline-start: 0; }
   .dashboard-stat:nth-child(n+3) { border-top: 1px solid var(--hair); }
@@ -361,7 +354,6 @@
   .dashboard-stat { padding: 11px 12px; }
 }
 @media (max-width: 470px) {
-  .dashboard .console-page-heading h1 { font-size: 24px; }
   .dashboard .console-primary { padding-inline: 8px; font-size: var(--fs-sm); }
   .dashboard-summary-rail { grid-template-columns: minmax(0, 1fr); }
   .dashboard .dashboard-trend-card { padding-inline: 12px; }

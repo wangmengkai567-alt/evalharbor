@@ -78,12 +78,12 @@ function htmlReport(result: Comparison, generated: string) {
 :root {
   color-scheme: light;
   --card: #fff;
-  --card-2: #f2f4f7;
-  --text: #17212b;
-  --text-2: #475467;
+  --card-2: #f2f6fc;
+  --text: #19243b;
+  --text-2: #40516d;
   --hair: #d0d5dd;
-  --accent: #0f766e;
-  --accent-weak: #eaf6f4;
+  --accent: #3152c5;
+  --accent-weak: #e9efff;
 }
 @page { size: A4 landscape; margin: 14mm; }
 * { box-sizing: border-box; }

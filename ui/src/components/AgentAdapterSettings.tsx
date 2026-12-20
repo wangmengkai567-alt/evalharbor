@@ -145,7 +145,7 @@ export function AgentAdapterSettings({ onChanged, workflow }: {
         <form className="dataset-fields" onSubmit={(event) => void submit(event, editing)}>
           <h3>{editing.id ? "编辑智能体" : "添加智能体"}</h3>
           <fieldset disabled={busy} className="dataset-columns">
-            <label>名称<input required name="label" maxLength={120} defaultValue={editing.label} /></label>
+            <label>名称<input autoFocus required name="label" maxLength={120} defaultValue={editing.label} /></label>
             <label>接入方式<select value={kind} disabled={Boolean(editing.id)}
               onChange={(event) => setKind(event.target.value as AgentConnection["kind"])}>
               {Object.entries(connectionLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
@@ -185,7 +185,8 @@ export function AgentAdapterSettings({ onChanged, workflow }: {
         </form>
       )}
       {!editing && data?.adapters.map((item) => <div key={item.id} className="settings-row">
-        <div><strong>{item.label}</strong><p>{connectionLabels[item.kind]} · {item.enabled ? "已启用" : "已停用"}</p></div>
+        <div><strong>{item.label}</strong><p>{connectionLabels[item.kind]}</p></div>
+        <span className="settings-state" data-tone={item.enabled ? "ready" : "muted"}>{item.enabled ? "已启用" : "已停用"}</span>
         {workflow && <button type="button" className="console-primary" onClick={() => setSelectedId(item.id)}>打开评测</button>}
         {data.admin && <button type="button" className="console-secondary" onClick={() => open(item)}>编辑</button>}
       </div>)}

@@ -1,20 +1,4 @@
 /* Review surfaces for experiment management and evaluation. */
-:is(.experiments-page, .comparison) { gap: 16px; }
-:is(.console-main--experiments, .console-main--evaluation) .console-page-heading {
-  padding-block: 18px 14px;
-}
-:is(.console-main--experiments, .console-main--evaluation) .console-page-heading h1 {
-  font-size: var(--fs-display);
-  letter-spacing: -.045em;
-}
-:is(.experiments-page, .comparison, .console-main--evaluation) .console-page-heading .console-primary:not(:disabled) {
-  min-height: 40px;
-  background: linear-gradient(180deg, #4363de, #2d4cbd);
-  box-shadow: inset 0 1px #ffffff30, 0 4px 12px -6px #3959cbaf;
-}
-:is(.experiments-page, .comparison, .console-main--evaluation) .console-page-heading .console-primary:not(:disabled):hover {
-  background: linear-gradient(180deg, #5271e8, #3352c7);
-}
 :is(.experiments-page, .comparison) .dashboard-card:not(.console-ink-surface),
 .experiments-page .job-manager,
 .console-main--evaluation .eval .card {
@@ -31,7 +15,7 @@
 .console-history :is(.catalog-head, .catalog-items li) { padding-inline: 8px; }
 .console-history .catalog-head { border-radius: var(--radius-control) var(--radius-control) 0 0; }
 .console-history .catalog-items li { padding-block: 9px; }
-.console-history .catalog-items li:focus-within { background: #f7f9ff; }
+.console-history .catalog-items li:focus-within { background: var(--console-row-hover); }
 .console-history .catalog-items li[data-selected="true"] {
   background: var(--accent-weak);
   box-shadow: inset 3px 0 var(--accent);
@@ -57,9 +41,6 @@
 }
 .console-main--evaluation .panel.eval {
   padding: 10px var(--console-gutter) 24px;
-}
-.console-main--evaluation .eval .panel-inner {
-  animation: none;
 }
 .console-main--evaluation .eval .kicker { margin: 0; color: var(--text-3); }
 .eval .eval-summary-card { padding: 16px; gap: 14px; }
@@ -115,8 +96,8 @@
 .comparison .compare-extra summary { padding-block: 5px; }
 .eval .summary-config summary:hover,
 .comparison .compare-extra summary:hover { color: var(--text-accent); }
-.eval .run-details th { background: #f2f6fc; }
-.eval .run-details tr:hover td { background: #f7f9ff; }
+.eval .run-details th { background: var(--console-table-head); }
+.eval .run-details tr:hover td { background: var(--console-row-hover); }
 .assessment-groups { display: grid; gap: 14px; }
 .assessment-row { min-width: 0; border-top: 1px solid var(--hair); padding-top: 9px; }
 .assessment-row h3 { margin: 0 0 7px; font-size: var(--fs-sm); }
@@ -133,7 +114,7 @@
   border-radius: var(--radius-control);
   overflow-wrap: anywhere;
   cursor: help;
-  transition: border-color .16s, background-color .16s;
+  transition: border-color var(--motion-quick), background-color var(--motion-quick);
 }
 .assessment-metric:is(:hover, :focus-visible) {
   border-color: color-mix(in srgb, var(--accent) 39%, var(--hair));
@@ -154,8 +135,8 @@
 .comparison .compare-summary .compare-counts span { color: var(--console-ink-muted); background: #d4e3ff15; }
 .comparison .compare-summary .compare-counts strong { color: #f4f7ff; font-family: var(--font-mono); }
 .comparison .compare-summary .compare-counts span:last-child { background: #a0c4ff2e; }
-.comparison .compare-card thead th { background: #f2f6fc; }
-.comparison .compare-card tbody tr:is(:hover, :focus-within) :is(th, td) { background: #f7f9ff; }
+.comparison .compare-card thead th { background: var(--console-table-head); }
+.comparison .compare-card tbody tr:is(:hover, :focus-within) :is(th, td) { background: var(--console-row-hover); }
 .comparison .compare-card tbody tr[aria-current="true"] :is(th, td),
 .comparison .compare-sample-list li[aria-current="true"] { background: var(--accent-weak); }
 @media (max-width: 1060px) {
@@ -175,7 +156,6 @@
   .console-history .catalog-items .catalog-actions { grid-column: 3; grid-row: 2 / span 3; }
 }
 @media (max-width: 735px) {
-  :is(.console-main--experiments, .console-main--evaluation) .console-page-heading h1 { font-size: var(--fs-title); }
   .eval-score-hero {
     grid-template-columns: 1fr 1fr;
     gap: 12px;
@@ -191,7 +171,4 @@
   .assessment-values { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .eval .assessment-values .assessment-metric:nth-child(odd) .metric-tooltip { left: 0; right: auto; transform: none; }
   .eval .assessment-values .assessment-metric:nth-child(even) .metric-tooltip { left: auto; right: 0; transform: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .assessment-metric, .metric-tooltip { transition: none; }
 }

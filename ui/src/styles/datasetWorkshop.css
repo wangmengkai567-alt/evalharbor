@@ -128,11 +128,11 @@
 
 .dataset-primary {
   border-color: transparent;
-  background: var(--accent);
+  background: var(--console-primary-fill);
   color: var(--on-accent);
 }
 .dataset-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: var(--console-primary-hover);
 }
 
 .dataset-secondary:hover {

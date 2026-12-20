@@ -13,19 +13,19 @@ Key features:
 - Encryption: Values are encrypted before storage using the configured encryption service
 """
 
-import sqlalchemy as sa
 import strawberry
 from starlette.requests import Request
 from strawberry import Info, field
 from strawberry.relay import GlobalID
 
-from a2e.db import models
-from a2e.db.helpers import SupportedSQLDialect
-from a2e.db.insertion.helpers import OnConflict, insert_on_conflict
 from a2e.server.api.auth import IsAdminIfAuthEnabled, IsLocked, IsNotReadOnly, IsNotViewer
 from a2e.server.api.context import Context
 from a2e.server.api.exceptions import BadRequest
-from a2e.server.api.helpers.secrets import normalize_secret_key
+from a2e.server.api.helpers.secrets import (
+    apply_secret_changes,
+    normalize_secret_key,
+    normalize_secret_value,
+)
 from a2e.server.api.queries import Query
 from a2e.server.api.types.Secret import Secret
 from a2e.server.bearer_auth import A2EUser
@@ -59,13 +59,9 @@ class SecretKeyValueInput:
         """Validate and normalize the key and value fields."""
         try:
             self.key = normalize_secret_key(self.key)
+            self.value = normalize_secret_value(self.value)
         except ValueError as exc:
             raise BadRequest(str(exc)) from exc
-        if self.value is None:
-            return
-        self.value = self.value.strip()
-        if not self.value:
-            raise BadRequest("Value cannot be empty")
 
 
 @strawberry.input
@@ -160,48 +156,14 @@ class SecretMutationMixin:
         if "user" in request.scope and isinstance((user := info.context.user), A2EUser):
             user_id = int(user.identity)
 
-        dialect = SupportedSQLDialect(info.context.db.dialect.name)
-        keys_to_delete: list[str] = []
-        records_to_upsert: list[dict[str, object]] = []
-        seen: set[str] = set()
-
-        # Process in reverse order so that the last occurrence of a duplicate key wins.
-        # This allows users to override earlier values in the same request.
-        for secret_input in reversed(input.secrets):
-            if (key := secret_input.key) in seen:
-                continue
-            seen.add(key)
-            if secret_input.value is None:
-                keys_to_delete.append(key)
-            else:
-                records_to_upsert.append(
-                    dict(
-                        key=key,
-                        value=info.context.encrypt(secret_input.value.encode("utf-8")),
-                        user_id=user_id,
-                    )
-                )
-
-        # Execute database operations in a single transaction
-        async with info.context.db() as session:
-            if keys_to_delete:
-                await session.execute(
-                    sa.delete(models.Secret).where(models.Secret.key.in_(keys_to_delete))
-                )
-            if records_to_upsert:
-                await session.execute(
-                    insert_on_conflict(
-                        *records_to_upsert,
-                        dialect=dialect,
-                        table=models.Secret,
-                        unique_by=("key",),
-                        constraint_name="pk_secrets",
-                        on_conflict=OnConflict.DO_UPDATE,
-                    )
-                )
-
-        deleted_ids = [GlobalID(type_name=Secret.__name__, node_id=key) for key in keys_to_delete]
-        upserted_secrets = [Secret(id=str(record["key"])) for record in records_to_upsert]
+        upserted_keys, deleted_keys = await apply_secret_changes(
+            info.context.db,
+            [(entry.key, entry.value) for entry in input.secrets],
+            encrypt=info.context.encrypt,
+            user_id=user_id,
+        )
+        deleted_ids = [GlobalID(type_name=Secret.__name__, node_id=key) for key in deleted_keys]
+        upserted_secrets = [Secret(id=key) for key in upserted_keys]
         return UpsertOrDeleteSecretsMutationPayload(
             upserted_secrets=upserted_secrets,
             deleted_ids=deleted_ids,

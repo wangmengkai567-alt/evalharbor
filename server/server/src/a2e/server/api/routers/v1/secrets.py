@@ -8,13 +8,14 @@ Encryption/decryption is handled by Fernet (AES-128-CBC + HMAC-SHA256) derived f
 the A2E_SECRET environment variable. Secret values are never returned in responses.
 """
 
-import sqlalchemy as sa
 from fastapi import APIRouter, Depends, Request
 from pydantic import Field, field_validator
 
-from a2e.db import models
-from a2e.db.insertion.helpers import OnConflict, insert_on_conflict
-from a2e.server.api.helpers.secrets import normalize_secret_key
+from a2e.server.api.helpers.secrets import (
+    apply_secret_changes,
+    normalize_secret_key,
+    normalize_secret_value,
+)
 from a2e.server.api.routers.v1.models import V1RoutesBaseModel
 from a2e.server.api.routers.v1.utils import ResponseBody, add_errors_to_responses
 from a2e.server.authorization import is_not_locked, require_admin
@@ -44,12 +45,7 @@ class SecretKeyValue(V1RoutesBaseModel):
     @classmethod
     def validate_value(cls, v: str | None) -> str | None:
         """Values, when non-null, must be non-empty strings (after trimming)."""
-        if v is None:
-            return None
-        v = v.strip()
-        if not v:
-            raise ValueError("Value cannot be empty")
-        return v
+        return normalize_secret_value(v)
 
 
 class UpsertOrDeleteSecretsRequest(V1RoutesBaseModel):
@@ -107,54 +103,19 @@ async def upsert_or_delete_secrets(
     Returns:
         A response body containing lists of upserted and deleted keys.
     """
-    dialect = request.app.state.db.dialect
-    encrypt = request.app.state.encrypt
     user_id: int | None = None
     if request.app.state.authentication_enabled and isinstance(request.user, A2EUser):
         user_id = int(request.user.identity)
 
-    keys_to_delete: list[str] = []
-    records_to_upsert: list[dict[str, object]] = []
-    seen: set[str] = set()
-
-    # Process in reverse so the last occurrence of a duplicate key wins.
-    for entry in reversed(body.secrets):
-        key = entry.key
-        if key in seen:
-            continue
-        seen.add(key)
-        if entry.value is None:
-            keys_to_delete.append(key)
-        else:
-            records_to_upsert.append(
-                {
-                    "key": key,
-                    "value": encrypt(entry.value.encode("utf-8")),
-                    "user_id": user_id,
-                }
-            )
-
-    async with request.app.state.db() as session:
-        if keys_to_delete:
-            await session.execute(
-                sa.delete(models.Secret).where(models.Secret.key.in_(keys_to_delete))
-            )
-        if records_to_upsert:
-            await session.execute(
-                insert_on_conflict(
-                    *records_to_upsert,
-                    dialect=dialect,
-                    table=models.Secret,
-                    unique_by=("key",),
-                    constraint_name="pk_secrets",
-                    on_conflict=OnConflict.DO_UPDATE,
-                )
-            )
-
-    upserted_keys = [str(r["key"]) for r in records_to_upsert]
+    upserted_keys, deleted_keys = await apply_secret_changes(
+        request.app.state.db,
+        [(entry.key, entry.value) for entry in body.secrets],
+        encrypt=request.app.state.encrypt,
+        user_id=user_id,
+    )
     return ResponseBody(
         data=UpsertOrDeleteSecretsResult(
             upserted_keys=upserted_keys,
-            deleted_keys=keys_to_delete,
+            deleted_keys=deleted_keys,
         )
     )

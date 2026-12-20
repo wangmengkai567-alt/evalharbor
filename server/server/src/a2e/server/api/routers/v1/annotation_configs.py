@@ -28,6 +28,11 @@ from a2e.db.types.annotation_configs import (
 from a2e.db.types.annotation_configs import (
     FreeformAnnotationConfig as FreeformAnnotationConfigModel,
 )
+from a2e.server.api.helpers.annotations import (
+    insert_annotation_config,
+    replace_annotation_config,
+    validate_annotation_config_name,
+)
 from a2e.server.api.routers.v1.models import V1RoutesBaseModel
 from a2e.server.api.routers.v1.utils import PaginatedResponseBody, ResponseBody
 from a2e.server.api.types.AnnotationConfig import (
@@ -277,22 +282,16 @@ async def create_annotation_config(
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
 
-    async with request.app.state.db() as session:
-        annotation_config = models.AnnotationConfig(
-            name=input_config.name,
-            config=db_config,
+    try:
+        annotation_config = await insert_annotation_config(
+            request.app.state.db, input_config.name, db_config
         )
-        session.add(annotation_config)
-        try:
-            await session.commit()
-        except (PostgreSQLIntegrityError, SQLiteIntegrityError):
-            raise HTTPException(
-                status_code=409,
-                detail="The name of the annotation configuration is already taken",
-            )
-        return CreateAnnotationConfigResponseBody(
-            data=db_to_api_annotation_config(annotation_config)
+    except (PostgreSQLIntegrityError, SQLiteIntegrityError):
+        raise HTTPException(
+            status_code=409,
+            detail="The name of the annotation configuration is already taken",
         )
+    return CreateAnnotationConfigResponseBody(data=db_to_api_annotation_config(annotation_config))
 
 
 @router.put(
@@ -322,23 +321,18 @@ async def update_annotation_config(
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
 
-    async with request.app.state.db() as session:
-        existing_config = await session.get(models.AnnotationConfig, config_rowid)
-        if not existing_config:
-            raise HTTPException(status_code=404, detail="Annotation configuration not found")
-
-        existing_config.name = input_config.name
-        existing_config.config = db_config
-
-        try:
-            await session.commit()
-        except (PostgreSQLIntegrityError, SQLiteIntegrityError):
-            raise HTTPException(
-                status_code=409,
-                detail="The name of the annotation configuration is already taken",
-            )
-
-        return UpdateAnnotationConfigResponseBody(data=db_to_api_annotation_config(existing_config))
+    try:
+        annotation_config = await replace_annotation_config(
+            request.app.state.db, config_rowid, input_config.name, db_config
+        )
+    except (PostgreSQLIntegrityError, SQLiteIntegrityError):
+        raise HTTPException(
+            status_code=409,
+            detail="The name of the annotation configuration is already taken",
+        )
+    if annotation_config is None:
+        raise HTTPException(status_code=404, detail="Annotation configuration not found")
+    return UpdateAnnotationConfigResponseBody(data=db_to_api_annotation_config(annotation_config))
 
 
 @router.delete(
@@ -388,11 +382,11 @@ def _get_annotation_config_db_id(config_gid: str) -> int:
     return node_id
 
 
-def _reserve_note_annotation_name(data: AnnotationConfigData) -> str:
-    name = data.name
-    if name == "note":
-        raise HTTPException(status_code=409, detail="The name 'note' is reserved for span notes")
-    return name
+def _reserve_note_annotation_name(data: AnnotationConfigData) -> None:
+    try:
+        validate_annotation_config_name(data.name)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 def _to_db_annotation_config(input_config: AnnotationConfigData) -> AnnotationConfigType:

@@ -23,6 +23,11 @@ from a2e.db.types.annotation_configs import (
 from a2e.server.api.auth import IsNotReadOnly, IsNotViewer
 from a2e.server.api.context import Context
 from a2e.server.api.exceptions import BadRequest, Conflict, NotFound
+from a2e.server.api.helpers.annotations import (
+    insert_annotation_config,
+    replace_annotation_config,
+    validate_annotation_config_name,
+)
 from a2e.server.api.input_types.AnnotationConfigInput import (
     AnnotationConfigInput,
     CategoricalAnnotationConfigInput,
@@ -150,6 +155,27 @@ def _to_pydantic_freeform_annotation_config(
         raise BadRequest(str(error))
 
 
+def _annotation_config_from_input(input: AnnotationConfigInput) -> tuple[str, AnnotationConfigType]:
+    config: AnnotationConfigType
+    if categorical_input := input.categorical:
+        name = categorical_input.name
+        config = _to_pydantic_categorical_annotation_config(categorical_input)
+    elif continuous_input := input.continuous:
+        name = continuous_input.name
+        config = _to_pydantic_continuous_annotation_config(continuous_input)
+    elif freeform_input := input.freeform:
+        name = freeform_input.name
+        config = _to_pydantic_freeform_annotation_config(freeform_input)
+    else:
+        raise BadRequest("No annotation config provided")
+
+    try:
+        validate_annotation_config_name(name)
+    except ValueError as error:
+        raise BadRequest(str(error)) from error
+    return name, config
+
+
 @strawberry.type
 class AnnotationConfigMutationMixin:
     @strawberry.mutation(permission_classes=[IsNotReadOnly, IsNotViewer])  # type: ignore[untyped-decorator]
@@ -158,34 +184,12 @@ class AnnotationConfigMutationMixin:
         info: Info[Context, None],
         input: CreateAnnotationConfigInput,
     ) -> CreateAnnotationConfigPayload:
-        input_annotation_config = input.annotation_config
-        config: AnnotationConfigType
-        name: str
-        if categorical_input := input_annotation_config.categorical:
-            name = categorical_input.name
-            config = _to_pydantic_categorical_annotation_config(categorical_input)
-        elif continuous_input := input_annotation_config.continuous:
-            name = input_annotation_config.continuous.name
-            config = _to_pydantic_continuous_annotation_config(continuous_input)
-        elif freeform_input := input_annotation_config.freeform:
-            name = freeform_input.name
-            config = _to_pydantic_freeform_annotation_config(freeform_input)
-        else:
-            raise BadRequest("No annotation config provided")
+        name, config = _annotation_config_from_input(input.annotation_config)
 
-        if name == "note":
-            raise BadRequest("The name 'note' is reserved for span notes")
-
-        async with info.context.db() as session:
-            annotation_config = models.AnnotationConfig(
-                name=name,
-                config=config,
-            )
-            session.add(annotation_config)
-            try:
-                await session.commit()
-            except (PostgreSQLIntegrityError, SQLiteIntegrityError):
-                raise Conflict(f"Annotation configuration with name '{name}' already exists")
+        try:
+            annotation_config = await insert_annotation_config(info.context.db, name, config)
+        except (PostgreSQLIntegrityError, SQLiteIntegrityError):
+            raise Conflict(f"Annotation configuration with name '{name}' already exists")
         return CreateAnnotationConfigPayload(
             query=Query(),
             annotation_config=to_gql_annotation_config(annotation_config),
@@ -205,35 +209,16 @@ class AnnotationConfigMutationMixin:
         if input.id.type_name not in ANNOTATION_TYPE_NAMES:
             raise BadRequest("Invalid annotation config ID")
 
-        input_annotation_config = input.annotation_config
-        config: AnnotationConfigType
-        name: str
-        if categorical_input := input_annotation_config.categorical:
-            name = categorical_input.name
-            config = _to_pydantic_categorical_annotation_config(categorical_input)
-        elif continuous_input := input_annotation_config.continuous:
-            name = input_annotation_config.continuous.name
-            config = _to_pydantic_continuous_annotation_config(continuous_input)
-        elif freeform_input := input_annotation_config.freeform:
-            name = freeform_input.name
-            config = _to_pydantic_freeform_annotation_config(freeform_input)
-        else:
-            raise BadRequest("No annotation config provided")
+        name, config = _annotation_config_from_input(input.annotation_config)
 
-        if name == "note":
-            raise BadRequest("The name 'note' is reserved for span notes")
-
-        async with info.context.db() as session:
-            annotation_config = await session.get(models.AnnotationConfig, config_id)
-            if not annotation_config:
-                raise NotFound("Annotation config not found")
-
-            annotation_config.name = name
-            annotation_config.config = config
-            try:
-                await session.commit()
-            except (PostgreSQLIntegrityError, SQLiteIntegrityError):
-                raise Conflict(f"Annotation configuration with name '{name}' already exists")
+        try:
+            annotation_config = await replace_annotation_config(
+                info.context.db, config_id, name, config
+            )
+        except (PostgreSQLIntegrityError, SQLiteIntegrityError):
+            raise Conflict(f"Annotation configuration with name '{name}' already exists")
+        if annotation_config is None:
+            raise NotFound("Annotation config not found")
 
         return UpdateAnnotationConfigPayload(
             query=Query(),

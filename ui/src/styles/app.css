@@ -169,12 +169,6 @@ samp {
 :where(input[type="checkbox"], input[type="radio"]) { accent-color: var(--accent); }
 
 /* Use tabular figures for measurements and identifiers. */
-.dashboard-stat strong,
-.dashboard-score-summary dd,
-.dashboard-recent b,
-.dashboard-dataset-summary dd,
-.dashboard-trend-scale,
-.dashboard-trend figcaption,
 .run-stat-v,
 .eval-score-value,
 .bench-date,
@@ -182,8 +176,6 @@ samp {
 .summary-ring,
 .summary-token strong,
 .trace-node-meta,
-.dashboard-ring strong,
-.dashboard-rank,
 .catalog-num,
 .catalog-filters small,
 .console-history-count,

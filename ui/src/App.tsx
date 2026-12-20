@@ -197,7 +197,7 @@ export default function App() {
         <button type="button" className="console-link" onClick={refreshExperiments}>重试</button>
       </div>}
       {route.page === "home" && <Dashboard data={data} experiments={availableExperiments} benchmarks={benchmarks}
-        runnableCount={runState.options ? Object.keys(runState.options).length : null}
+        runnableOptions={runState.options}
         runs={runState.runs} loading={!data && !error} navigate={navigate} />}
       <div className="console-workspace" hidden={!workspacePage}>
         <Deck comparison={route.comparison} page={workspacePage} navigate={navigate} requestedId={route.targetId} runQuery={route.runs} benchmarkIntent={benchmarkIntent}

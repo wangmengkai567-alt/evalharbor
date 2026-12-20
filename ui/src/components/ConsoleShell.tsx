@@ -129,6 +129,7 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
       </aside>
       <div className={`console-main console-main--${page}`}>
         <header className="console-header">
+          {page === "home" && <span className="console-home-location"><ConsoleIcon name="home" size={16} />首页</span>}
           <button type="button" className="console-search-trigger" onClick={openSearch} aria-label="搜索基准、实验和测试集">
             <ConsoleIcon name="search" size={18} />
             <span>搜索基准、实验和测试集</span>

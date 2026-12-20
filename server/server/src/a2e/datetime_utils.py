@@ -152,17 +152,14 @@ def get_timestamp_range(
         >>> from datetime import datetime, timezone
         >>> start = datetime(2024, 1, 1, 12, 30, 45, tzinfo=timezone.utc)
         >>> end = datetime(2024, 1, 1, 12, 33, 0, tzinfo=timezone.utc)
-        >>> list(get_timestamp_range(start, end, "minute"))
-        [datetime(2024, 1, 1, 12, 30, tzinfo=timezone.utc),
-         datetime(2024, 1, 1, 12, 31, tzinfo=timezone.utc),
-         datetime(2024, 1, 1, 12, 32, tzinfo=timezone.utc)]
+        >>> [t.isoformat() for t in get_timestamp_range(start, end, "minute")]
+        ['2024-01-01T12:30:00+00:00', '2024-01-01T12:31:00+00:00', '2024-01-01T12:32:00+00:00']
 
         >>> # Week stride rounds down to Monday
         >>> start = datetime(2024, 1, 10, 12, 0, tzinfo=timezone.utc)  # Wednesday
         >>> end = datetime(2024, 1, 22, 0, 0, tzinfo=timezone.utc)
-        >>> list(get_timestamp_range(start, end, "week"))
-        [datetime(2024, 1, 8, 0, 0, tzinfo=timezone.utc),   # Monday
-         datetime(2024, 1, 15, 0, 0, tzinfo=timezone.utc)]  # Next Monday
+        >>> [t.isoformat() for t in get_timestamp_range(start, end, "week")]
+        ['2024-01-08T00:00:00+00:00', '2024-01-15T00:00:00+00:00']
 
     Note:
         - If end_time <= start_time (after rounding), returns an empty iterator

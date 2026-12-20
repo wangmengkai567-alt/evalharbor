@@ -21,7 +21,11 @@ from mistralai.models import (
     UserMessageContentTypedDict,
     UserMessageTypedDict,
 )
-from a2e.client.helpers.sdk.mistralai.chat_complete import (
+
+from a2e.client.__generated__.v1 import TextContentPart, ToolCallContentPart
+from a2e.client.helpers.sdk.chat_completions import (
+    ChatMessage,
+    ImageContentPart,
     _from_image,
     _from_message,
     _from_text,
@@ -32,14 +36,6 @@ from a2e.client.helpers.sdk.mistralai.chat_complete import (
     _to_text,
     _to_tool_call,
     _to_tools,
-)
-
-from a2e.client.__generated__.v1 import (
-    ImageContentPart,
-    PromptMessage,
-    TextContentPart,
-    TextContentValue,
-    ToolCallContentPart,
 )
 from a2e.client.utils.template_formatters import NO_OP_FORMATTER
 
@@ -155,7 +151,7 @@ class TestUserMessageTypedDict:
         ],
     )
     def test_round_trip(self, obj: UserMessageTypedDict) -> None:
-        x: PromptMessage = _from_message(obj)
+        x: ChatMessage = _from_message(obj)
         assert not DeepDiff([obj], list(_to_messages(x, {}, NO_OP_FORMATTER)))
 
 
@@ -168,7 +164,7 @@ class TestSystemMessageTypedDict:
         ],
     )
     def test_round_trip(self, obj: SystemMessageTypedDict) -> None:
-        x: PromptMessage = _from_message(obj)
+        x: ChatMessage = _from_message(obj)
         assert not DeepDiff([obj], list(_to_messages(x, {}, NO_OP_FORMATTER)))
 
 
@@ -182,7 +178,7 @@ class TestAssistantMessageTypedDict:
         ],
     )
     def test_round_trip(self, obj: AssistantMessageTypedDict) -> None:
-        x: PromptMessage = _from_message(obj)
+        x: ChatMessage = _from_message(obj)
         assert not DeepDiff([obj], list(_to_messages(x, {}, NO_OP_FORMATTER)))
 
 
@@ -195,7 +191,7 @@ class TestToolMessageTypedDict:
         ],
     )
     def test_round_trip(self, obj: ToolMessageTypedDict) -> None:
-        x: PromptMessage = _from_message(obj)
+        x: ChatMessage = _from_message(obj)
         assert not DeepDiff([obj], list(_to_messages(x, {}, NO_OP_FORMATTER)))
 
 
@@ -217,10 +213,10 @@ class TestTextChunkTypedDict:
         assert not DeepDiff(obj, new_obj)
 
     def test_formatter(self) -> None:
-        x = TextContentPart(type="text", text=TextContentValue(text=_str()))
+        x = TextContentPart(type="text", text=_str())
         formatter, variables = _MockFormatter(), _dict()
         ans: TextChunkTypedDict = _to_text(x, variables, formatter)
-        assert ans["text"] == formatter.format(x["text"]["text"], variables=variables)
+        assert ans["text"] == formatter.format(x["text"], variables=variables)
 
 
 class TestToolCallTypedDict:

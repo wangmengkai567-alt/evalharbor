@@ -30,11 +30,23 @@ def generate_aws_rds_token(
         Exception: If AWS credentials/region are not configured or token generation fails
 
     Example:
-        >>> token = generate_aws_rds_token(
-        ...     host='mydb.us-west-2.rds.amazonaws.com',
-        ...     port=5432,
-        ...     user='myuser'
+        Generate a token locally with example credentials:
+        >>> import boto3
+        >>> from unittest.mock import patch
+        >>> from urllib.parse import parse_qs, urlsplit
+        >>> aws = boto3.session.Session(
+        ...     aws_access_key_id="EXAMPLE",
+        ...     aws_secret_access_key="example-secret",
+        ...     region_name="us-west-2",
         ... )
+        >>> with patch.object(boto3, "DEFAULT_SESSION", aws):
+        ...     token = generate_aws_rds_token("mydb.us-west-2.rds.amazonaws.com", 5432, "myuser")
+        >>> endpoint = urlsplit("//" + token)
+        >>> endpoint.netloc
+        'mydb.us-west-2.rds.amazonaws.com:5432'
+        >>> query = parse_qs(endpoint.query)
+        >>> query["Action"], query["DBUser"], query["X-Amz-Expires"]
+        (['connect'], ['myuser'], ['900'])
     """
     try:
         import boto3  # type: ignore

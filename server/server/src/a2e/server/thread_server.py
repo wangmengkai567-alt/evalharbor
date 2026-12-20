@@ -2,7 +2,7 @@ import asyncio
 import logging
 from collections.abc import Generator
 from threading import Thread
-from time import sleep, time
+from time import monotonic, sleep
 
 from fastapi import FastAPI
 from uvicorn import Config, Server
@@ -19,7 +19,7 @@ def _nest_asyncio_applied() -> bool:
 
 
 class ThreadServer(Server):
-    """Server that runs in a (non-daemon) thread"""
+    """Run Uvicorn in a background thread."""
 
     def __init__(
         self,
@@ -49,17 +49,17 @@ class ThreadServer(Server):
         """A coroutine to keep the server running in a thread."""
         thread = Thread(target=self.run, daemon=True)
         thread.start()
-        time_limit = time() + 5  # 5 seconds
+        # Lifespan startup can initialize the database and tracing on a cold environment.
+        deadline = monotonic() + 60
         try:
             while (
-                time() < time_limit
+                monotonic() < deadline
                 and thread.is_alive()
                 and not self.should_exit
                 and not self.started
             ):
                 sleep(1e-3)
-            if time() >= time_limit and not self.started:
-                self.should_exit = True
+            if monotonic() >= deadline and not self.started:
                 raise RuntimeError("server took too long to start")
             yield thread
         finally:

@@ -116,11 +116,23 @@ class CostModelLookup:
               for user-defined models, uses positive ID (higher IDs win)
 
         Examples:
-            >>> lookup = CostModelLookup([model1, model2, model3])
+            >>> import re
+            >>> from datetime import timezone
+            >>> generic = models.GenerativeModel(
+            ...     id=1, name="GPT family", provider="openai",
+            ...     name_pattern=re.compile("^gpt-"), is_built_in=True,
+            ... )
+            >>> exact = models.GenerativeModel(
+            ...     id=2, name="GPT-3.5 Turbo", provider="openai",
+            ...     name_pattern=re.compile("^gpt-3[.]5-turbo$"), is_built_in=True,
+            ... )
+            >>> lookup = CostModelLookup([generic, exact])
             >>> model = lookup.find_model(
             ...     start_time=datetime(2024, 1, 1, tzinfo=timezone.utc),
-            ...     attributes={"llm": {"model_name": "gpt-3.5-turbo", "provider": "openai"}}
+            ...     attributes={"llm": {"model_name": "gpt-3.5-turbo", "provider": "openai"}},
             ... )
+            >>> model is exact
+            True
         """  # noqa: E501
         # 1. extract and validate inputs
         if not is_timezone_aware(start_time):

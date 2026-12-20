@@ -15,10 +15,10 @@ from urllib.parse import urljoin
 import pandas as pd
 
 from a2e.config import (
-    ENV_NOTEBOOK_ENV,
     ENV_A2E_COLLECTOR_ENDPOINT,
     ENV_A2E_HOST,
     ENV_A2E_PORT,
+    ENV_NOTEBOOK_ENV,
     ensure_working_dir_if_needed,
     get_env_database_connection_str,
     get_env_host,
@@ -309,7 +309,29 @@ def launch_app(
     Examples
     --------
     >>> import a2e as px
-    >>> session = px.launch_app()
+    >>> from contextlib import redirect_stdout
+    >>> from io import StringIO
+    >>> from socket import socket
+    >>> from unittest.mock import patch
+    >>> from urllib.request import urlopen
+    >>> with socket() as listener:
+    ...     listener.bind(("127.0.0.1", 0))
+    ...     port = listener.getsockname()[1]
+    >>> output = StringIO()
+    >>> with TemporaryDirectory() as working_dir:
+    ...     settings = {"A2E_HOST": "127.0.0.1", "A2E_PORT": str(port),
+    ...                 "A2E_GRPC_PORT": "0", "A2E_HOST_ROOT_PATH": "",
+    ...                 "A2E_WORKING_DIR": working_dir}
+    ...     with patch.dict(os.environ, settings), redirect_stdout(output):
+    ...         session = px.launch_app(notebook_environment="local")
+    ...         try:
+    ...             assert session is not None and session.active
+    ...             with urlopen(session.url + "healthz", timeout=5) as response:
+    ...                 assert response.read() == b"OK"
+    ...         finally:
+    ...             px.close_app()
+    >>> "To view the A2E app in your browser, visit " + session.url in output.getvalue()
+    True
     """
     global _session
 

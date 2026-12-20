@@ -18,7 +18,11 @@ from groq.types.chat import (
 from groq.types.chat.chat_completion_content_part_image_param import ImageURL
 from groq.types.chat.chat_completion_message_tool_call_param import Function
 from groq.types.shared_params import FunctionDefinition
-from a2e.client.helpers.sdk.groq.chat import (
+
+from a2e.client.__generated__.v1 import TextContentPart, ToolCallContentPart
+from a2e.client.helpers.sdk.chat_completions import (
+    ChatMessage,
+    ImageContentPart,
     _from_image,
     _from_message,
     _from_text,
@@ -29,14 +33,6 @@ from a2e.client.helpers.sdk.groq.chat import (
     _to_text,
     _to_tool_call,
     _to_tools,
-)
-
-from a2e.client.__generated__.v1 import (
-    ImageContentPart,
-    PromptMessage,
-    TextContentPart,
-    TextContentValue,
-    ToolCallContentPart,
 )
 from a2e.client.utils.template_formatters import NO_OP_FORMATTER
 
@@ -152,7 +148,7 @@ class TestChatCompletionUserMessageParam:
         ],
     )
     def test_round_trip(self, obj: ChatCompletionUserMessageParam) -> None:
-        x: PromptMessage = _from_message(obj)
+        x: ChatMessage = _from_message(obj)
         assert not DeepDiff([obj], list(_to_messages(x, {}, NO_OP_FORMATTER)))
 
 
@@ -164,7 +160,7 @@ class TestChatCompletionSystemMessageParam:
         ],
     )
     def test_round_trip(self, obj: ChatCompletionSystemMessageParam) -> None:
-        x: PromptMessage = _from_message(obj)
+        x: ChatMessage = _from_message(obj)
         assert not DeepDiff([obj], list(_to_messages(x, {}, NO_OP_FORMATTER)))
 
 
@@ -177,7 +173,7 @@ class TestChatCompletionAssistantMessageParam:
         ],
     )
     def test_round_trip(self, obj: ChatCompletionAssistantMessageParam) -> None:
-        x: PromptMessage = _from_message(obj)
+        x: ChatMessage = _from_message(obj)
         assert not DeepDiff([obj], list(_to_messages(x, {}, NO_OP_FORMATTER)))
 
 
@@ -189,7 +185,7 @@ class TestChatCompletionToolMessageParam:
         ],
     )
     def test_round_trip(self, obj: ChatCompletionToolMessageParam) -> None:
-        x: PromptMessage = _from_message(obj)
+        x: ChatMessage = _from_message(obj)
         assert not DeepDiff([obj], list(_to_messages(x, {}, NO_OP_FORMATTER)))
 
 
@@ -211,10 +207,10 @@ class TestChatCompletionContentPartTextParam:
         assert not DeepDiff(obj, new_obj)
 
     def test_formatter(self) -> None:
-        x = TextContentPart(type="text", text=TextContentValue(text=_str()))
+        x = TextContentPart(type="text", text=_str())
         formatter, variables = _MockFormatter(), _dict()
         ans: ChatCompletionContentPartTextParam = _to_text(x, variables, formatter)
-        assert ans["text"] == formatter.format(x["text"]["text"], variables=variables)
+        assert ans["text"] == formatter.format(x["text"], variables=variables)
 
 
 class TestChatCompletionMessageToolCallParam:

@@ -15,6 +15,13 @@
 
 [tool.uv]
 required-version = ">=0.10.9"
+# The legacy Google SDK needs protobuf 5; grpcio-tools requires protobuf 6.
+conflicts = [
+  [
+    { package = "a2e-server", group = "sdk-canary" },
+    { package = "a2e-server", group = "protobuf-codegen" },
+  ],
+]
 # a2e-server pins strawberry-graphql==0.314.3, which still imports
 # `ExecutionContext` from graphql.execution. That symbol was removed in
 # graphql-core 3.3.0a13 (renamed to `Executor`). A2E's own constraint

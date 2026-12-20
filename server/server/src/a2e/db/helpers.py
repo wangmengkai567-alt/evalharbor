@@ -366,11 +366,16 @@ def date_trunc(
         - The result is always returned in UTC, regardless of the input offset.
 
     Examples:
-        >>> # Truncate to hour with no offset
-        >>> date_trunc(SupportedSQLDialect.POSTGRESQL, "hour", Span.start_time)
+        >>> hourly = date_trunc(SupportedSQLDialect.POSTGRESQL, "hour", models.Span.start_time)
+        >>> hourly.name, tuple(hourly.compile().params.values())
+        ('date_trunc', ('hour', '-0:00'))
 
-        >>> # Truncate to day with UTC-5 offset (Eastern Time)
-        >>> date_trunc(SupportedSQLDialect.SQLITE, "day", Span.start_time, -300)
+        >>> timestamp = sa.literal("2024-01-02 02:15:00")
+        >>> daily = date_trunc(SupportedSQLDialect.SQLITE, "day", timestamp, -300)
+        >>> with sa.create_engine("sqlite://").connect() as db:
+        ...     truncated = db.scalar(select(daily))
+        >>> truncated
+        '2024-01-01 05:00:00'
     """
     if dialect is SupportedSQLDialect.POSTGRESQL:
         # Note: the usage of the timezone parameter in the form of e.g. "+05:00"
@@ -861,12 +866,23 @@ def get_experiment_run_annotations_query(
         - error: Error message if evaluation failed, None if successful (Optional[str])
 
     Example:
-        >>> run_ids = [1, 2, 3]
-        >>> eval_names = ["relevance", "coherence"]
-        >>> query = get_experiment_run_annotations_query(run_ids, eval_names)
-        >>> results = await session.execute(query)
-        >>> for run_id, name, error in results:
-        ...     # Process annotations...
+        >>> engine = sa.create_engine("sqlite://")
+        >>> annotations = models.ExperimentRunAnnotation.__table__
+        >>> annotations.create(engine)
+        >>> from datetime import timezone
+        >>> now = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        >>> fields = dict(annotator_kind="CODE", metadata={}, start_time=now, end_time=now)
+        >>> with engine.begin() as db:
+        ...     _ = db.execute(annotations.insert(), [
+        ...         dict(fields, experiment_run_id=1, name="relevance", error=None),
+        ...         dict(fields, experiment_run_id=1, name="other", error=None),
+        ...         dict(fields, experiment_run_id=2, name="coherence", error="timeout"),
+        ...         dict(fields, experiment_run_id=4, name="relevance", error=None),
+        ...     ])
+        ...     query = get_experiment_run_annotations_query([1, 2, 3], ["relevance", "coherence"])
+        ...     results = sorted(db.execute(query))
+        >>> results
+        [(1, 'relevance', None), (2, 'coherence', 'timeout')]
     """
     return (
         select(
@@ -1057,14 +1073,37 @@ def get_experiment_incomplete_runs_query(
         [1..repetitions] list when successful_count=0.
 
     Example:
-        >>> experiment = session.get(models.Experiment, experiment_id)
-        >>> dialect = SupportedSQLDialect(session.bind.dialect.name)
-        >>> query = get_experiment_incomplete_runs_query(
-        ...     experiment, dialect, cursor_example_rowid=100, limit=50
-        ... )
-        >>> results = await session.execute(query)
-        >>> for revision, success_count, incomplete_reps in results:
-        ...     # Process incomplete runs...
+        >>> from datetime import timezone
+        >>> engine = sa.create_engine("sqlite://")
+        >>> models.Base.metadata.create_all(engine, tables=[
+        ...     models.DatasetExampleRevision.__table__,
+        ...     models.ExperimentDatasetExample.__table__,
+        ...     models.ExperimentRun.__table__,
+        ... ])
+        >>> now = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        >>> with sa.orm.Session(engine) as session, session.begin():
+        ...     session.add_all([
+        ...         models.DatasetExampleRevision(
+        ...             id=10, dataset_example_id=100, dataset_version_id=1,
+        ...             input={}, output={}, metadata_={}, revision_kind="CREATE",
+        ...         ),
+        ...         models.ExperimentDatasetExample(
+        ...             experiment_id=1, dataset_example_id=100, dataset_example_revision_id=10,
+        ...         ),
+        ...         models.ExperimentRun(
+        ...             experiment_id=1, dataset_example_id=100, repetition_number=1,
+        ...             output={"task_output": "ok"}, start_time=now, end_time=now,
+        ...         ),
+        ...     ])
+        ...     experiment = models.Experiment(id=1, repetitions=2)
+        ...     dialect = SupportedSQLDialect(engine.dialect.name)
+        ...     query = get_experiment_incomplete_runs_query(
+        ...         experiment, dialect, cursor_example_rowid=100, limit=50,
+        ...     )
+        ...     results = [(revision.id, count, reps) for revision, count, reps
+        ...                in session.execute(query)]
+        >>> results
+        [(10, 1, '[2]')]
     """
     # Step 1: Get successful run counts for incomplete examples
     run_counts_subquery = get_successful_run_counts_subquery(experiment.id, experiment.repetitions)

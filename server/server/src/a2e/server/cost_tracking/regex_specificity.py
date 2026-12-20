@@ -22,11 +22,16 @@ Scoring Weights:
     - Alternation (|): -300 points
 
 Examples:
-    >>> score("^abc$")      # Exact match: 12002
-    >>> score("abc")        # Literal: 3002
-    >>> score(".*")         # Wildcard: -198
-    >>> score("[a-z]+")     # Class + multiple: 350
-    >>> score("\\d{3}")     # Shorthand + exact quantifier: 350
+    >>> score("^abc$")  # 10000 (anchors) + 3000 (literals) + 10 (length)
+    13010
+    >>> score("abc")
+    3006
+    >>> score(".*")  # Scores below 1 are clamped.
+    1
+    >>> score("[a-z]+")
+    362
+    >>> score(r"\\d{3}")
+    360
 """
 
 import re
@@ -75,25 +80,24 @@ def score(regex: Union[str, re.Pattern[str]]) -> int:
         An integer score where:
         - Positive scores indicate specific patterns
         - Higher scores indicate more specific patterns
-        - Negative scores indicate very general patterns
-        - Minimum score is 1 (for empty patterns)
+        - Very general and empty patterns receive the minimum score of 1
 
     Raises:
         ValueError: If the pattern is not a valid regex or is None.
 
     Examples:
         >>> score("^abc$")
-        12002
+        13010
         >>> score("abc")
-        3002
+        3006
         >>> score(".*")
-        -198
+        1
         >>> score("")
         1
         >>> score("[a-z]+")
-        350
-        >>> score("\\d{3}")
-        350
+        362
+        >>> score(r"\\d{3}")
+        360
 
     Note:
         The scoring algorithm is designed for cost tracking scenarios

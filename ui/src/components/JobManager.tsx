@@ -7,6 +7,7 @@ import {
 } from "../api/jobs";
 import { getMetricLabel } from "../utils/metricDescriptions";
 import { budgets, RunParameters } from "./ExperimentSettings";
+import { ConsoleIcon } from "./ConsoleIcon";
 import { MetricScope } from "./MetricPicker";
 import "../styles/jobs.css";
 
@@ -22,12 +23,29 @@ function title(job: Job) {
   return job.snapshot?.operation === "failed" ? "局部重试" : job.parent_id ? "重新运行" : "实验执行";
 }
 
+function processedCount({ progress }: Job): number | undefined {
+  return progress ? progress.written + progress.failed + progress.skipped : undefined;
+}
+
 function progress(job: Job) {
-  const p = job.progress;
+  const processed = processedCount(job);
   const s = job.summary;
-  if (p) return "已处理 " + (p.written + p.failed + p.skipped) + (job.planned ? " / " + job.planned : "");
+  if (processed != null) return "已处理 " + processed + (job.planned ? " / " + job.planned : "");
   if (!s) return job.status === "running" ? "准备实验" : "尚无运行统计";
   return "已记录 " + s.recorded + (s.planned ? " / " + s.planned : "") + " · 主评分 " + s.valid;
+}
+
+function JobProgress({ job }: { job: Job }) {
+  const processed = processedCount(job) ?? job.summary?.recorded;
+  const planned = job.progress ? job.planned : job.summary?.planned;
+  const share = processed != null && planned != null && planned > 0 ? 100 * Math.min(processed, planned) / planned : null;
+  return (
+    <span className="job-row-progress">
+      <span>{progress(job)}</span>
+      {share != null && <span className="console-meter" aria-hidden="true"><i style={{ width: share + "%" }} /></span>}
+      {job.integrity && <small>{outcomeLabels[job.integrity]}</small>}
+    </span>
+  );
 }
 
 function ChangesList({ config }: { config: RunSnapshot }) {
@@ -250,9 +268,9 @@ export function JobManager(props: Props & { jobId: string | null; select: (id?: 
     setPage(1);
   }
 
-  return <section className="panel benchmark-run-list job-manager">
+  return <section className="panel benchmark-run-list job-manager" aria-labelledby="job-manager-title">
     <header>
-      <h2>实验与评测任务</h2>
+      <h2 id="job-manager-title">实验与评测任务</h2>
       <select aria-label="任务类型" value={kind} onChange={(e) => applyFilters(e.target.value, status)}>
         <option value="">全部类型</option><option value="experiment">实验执行</option><option value="evaluation">评分任务</option>
       </select>
@@ -268,12 +286,15 @@ export function JobManager(props: Props & { jobId: string | null; select: (id?: 
         {filtered ? "没有符合筛选条件的任务。" : "暂无实验与评测任务。"}
         {filtered && <button type="button" className="console-link" onClick={() => applyFilters("", "")}>清除筛选</button>}
       </p>}
-      {data.jobs.map((job) => <button key={job.id} className="job-row" onClick={() => props.select(job.id)}>
+      {data.jobs.length > 0 && <div className="job-table-heading" aria-hidden="true">
+        <span>类型</span><span>任务</span><span>进度</span><span>创建时间</span><span>状态</span>
+      </div>}
+      {data.jobs.map((job) => <button key={job.id} type="button" className="job-row" onClick={() => props.select(job.id)}>
         <span>{title(job)}</span>
         <strong>{props.datasetName(job.dataset)}<small>{job.agent} · {job.id.slice(0, 8)}</small></strong>
-        <span>{progress(job)}<small>{job.integrity && outcomeLabels[job.integrity]}</small></span>
+        <JobProgress job={job} />
         <time>{new Date(job.created_at).toLocaleString("zh-CN")}</time>
-        <span data-status={job.status}>{statusLabels[job.status]} ›</span>
+        <span className="job-row-status"><span data-status={job.status}>{statusLabels[job.status]}</span><ConsoleIcon name="arrow" size={15} /></span>
       </button>)}
       <footer>
         <small>共 {data.total} 项 · 第 {page} 页</small>

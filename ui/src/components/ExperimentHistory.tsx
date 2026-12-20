@@ -51,12 +51,12 @@ export function ExperimentHistory({ selection, onSelect, runs, experiments, benc
               const s = experiment.result_summary;
               const running = runs.some((job) => job.experiment_id === experiment.id && isBenchmarkRunActive(job));
               return (
-                <li key={experiment.id} role="row" title={resultDescription(experiment)}>
+                <li key={experiment.id} role="row" data-selected={ids.includes(experiment.id) || undefined} title={resultDescription(experiment)}>
                   <label className="compare-check" role="cell">
                     <input type="checkbox" checked={ids.includes(experiment.id)} disabled={Boolean(experiment.versionError)}
                       aria-label={`选择对比 ${experiment.dataset_name} ${runLabel(experiment)}`}
                       onChange={(event) => onSelect(event.target.checked ? [...ids, experiment.id] : ids.filter((id) => id !== experiment.id))} />
-                    {ids[0] === experiment.id && <small>基准</small>}
+                    {ids[0] === experiment.id && <small className="history-baseline">基准</small>}
                   </label>
                   <div className="catalog-item-name" role="cell">
                     <strong>{benchmark ? benchmarkDisplayName(benchmark) : experiment.dataset_name}</strong>
@@ -81,7 +81,7 @@ export function ExperimentHistory({ selection, onSelect, runs, experiments, benc
                   <div className="catalog-actions" role="cell">
                     {experiment.versionError ? <span role="alert">{experiment.versionError}</span> : <>
                       <button type="button" className="console-secondary" onClick={() => navigate("trace", experiment.id)}>查看轨迹</button>
-                      <button type="button" className="console-primary" onClick={() => navigate("evaluation", experiment.id)}>查看结果</button>
+                      <button type="button" className="console-link" onClick={() => navigate("evaluation", experiment.id)}>查看结果</button>
                     </>}
                   </div>
                 </li>

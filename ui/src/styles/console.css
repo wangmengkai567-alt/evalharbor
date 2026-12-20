@@ -16,6 +16,74 @@
 }
 
 
+.console-shell[data-ink="true"] {
+  --accent: #3152c5;
+  --accent-hover: #2847b5;
+  --accent-weak: #e9efff;
+  --text-accent: var(--accent);
+  --focus-ring: var(--accent);
+  --bg: #eef2fa;
+  --hair: #dde5f2;
+  --text: #19243b;
+  --text-2: #40516d;
+  --text-3: #526380;
+  --radius: 11px;
+  --console-ink-muted: #c2d2ef;
+  --console-panel-shadow: 0 1px 3px #1b376808, 0 8px 22px -17px #28477740;
+}
+.console-shell[data-ink="true"] :is(.console-header, .console-sidebar) { background: #f8faff; }
+.console-shell[data-ink="true"] .console-header { min-height: 60px; }
+.console-shell[data-ink="true"] .console-content { background: radial-gradient(ellipse at 78% 0%, #f8faff, transparent 58%); }
+.console-shell[data-ink="true"] .console-search-trigger { border-color: var(--hair-strong); }
+.console-location {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+@media (max-width: 470px) {
+  .console-location { display: none; }
+}
+.console-meter {
+  display: block;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #e6ecf8;
+}
+.console-meter i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #7899ed, #4b6dd6);
+}
+.console-shell .console-ink-surface {
+  border: 1px solid #3b4d77;
+  color: #f4f7ff;
+  background: radial-gradient(ellipse at 96% -18%, #284a85, transparent 69%), linear-gradient(146deg, #192849, #101b34 72%);
+  box-shadow: inset 0 1px #b8d1ff20, 0 12px 26px -14px #20335d80, 0 2px 6px #15274527;
+}
+.console-ink-surface .console-meter { background: #d4e3ff36; }
+.console-ink-surface .console-meter i { background: linear-gradient(90deg, #879dff, #a4daff); }
+.console-spotlight { position: relative; isolation: isolate; }
+.console-spotlight::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(158px circle at var(--spotlight-x, 50%) var(--spotlight-y, 50%), #93b9ff55, #6e93f521 48%, transparent);
+  opacity: 0;
+  transition: opacity .16s ease-out;
+}
+.console-spotlight:is([data-pointer="mouse"], [data-pointer="pen"])::before { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .console-spotlight::before { display: none; }
+}
+
 /* ───────────────────────── sidebar ───────────────────────── */
 .console-sidebar {
   display: flex;
@@ -624,10 +692,6 @@
   display: block;
   font-size: var(--fs-xs);
   color: var(--text-2);
-}
-.eval-summary-main .summary-copy {
-  flex: 1 1 140px;
-  overflow-wrap: anywhere;
 }
 .result-breakdown {
   font-size: var(--fs-sm);

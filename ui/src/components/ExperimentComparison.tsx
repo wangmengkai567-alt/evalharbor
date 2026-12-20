@@ -8,6 +8,7 @@ import {
 } from "../utils/comparison";
 import { downloadReport } from "../utils/comparisonReport";
 import { runTarget } from "../utils/runs";
+import { clearSpotlight, trackSpotlight } from "../utils/spotlight";
 import { runLabel } from "./TraceControls";
 
 interface Props {
@@ -63,7 +64,7 @@ export function ExperimentComparison({ query, experiments, loading, loadFailed, 
 }
 
 function Matrix({ result, rows, name }: { result: Comparison; rows: string[][]; name: string }) {
-  return <div className="compare-scroll">
+  return <div className="compare-scroll" role="region" aria-label={name} tabIndex={0}>
     <table aria-label={name}>
       <thead><tr><th>{name}</th>{result.columns.map(({ exp }, i) =>
         <th key={exp.id}>{columnTitle(i)} · {runLabel(exp)}</th>)}</tr></thead>
@@ -147,7 +148,8 @@ function ComparisonDetails({ result, query, navigate }: Pick<Props, "query" | "n
   const page = Math.min(pages, query.page);
   const pageRows = visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   return <>
-    <section className="dashboard-card compare-card">
+    <section className="dashboard-card compare-card compare-summary console-ink-surface console-spotlight"
+      onPointerMove={trackSpotlight} onPointerLeave={clearSpotlight}>
       <header><h2>配对样本均分</h2>
         <label>基准实验
           <select value={query.ids[0]} onChange={(e) => update({
@@ -195,12 +197,12 @@ function ComparisonDetails({ result, query, navigate }: Pick<Props, "query" | "n
           </select></label>
         </div>
       </header>
-      <div className="compare-scroll compare-sample-table">
+      <div className="compare-scroll compare-sample-table" role="region" aria-label="样本对比表" tabIndex={0}>
         <table aria-label="样本明细">
           <thead><tr><th>样本 ID</th>{columns.map(({ exp }, i) =>
             <th key={exp.id}>{columnTitle(i)} · {runLabel(exp)}</th>)}<th>配对及异常</th></tr></thead>
           <tbody>{pageRows.map((row) => <tr key={row.id}
-            ref={isFocused(row) ? focusedRow : undefined}>
+            ref={isFocused(row) ? focusedRow : undefined} aria-current={isFocused(row) || undefined}>
             <th scope="row">{row.label}</th>
             {row.cells.map((cell, i) => <td key={i}>
               {!cell ? "缺失样本" : <>
@@ -217,7 +219,7 @@ function ComparisonDetails({ result, query, navigate }: Pick<Props, "query" | "n
         {pageRows.map((row) => {
           const issues = rowIssues(row);
           return (
-            <li key={row.id} ref={isFocused(row) ? focusedSample : undefined}>
+            <li key={row.id} ref={isFocused(row) ? focusedSample : undefined} aria-current={isFocused(row) || undefined}>
               <h3>{row.label}</h3>
               {candidates.map(({ exp }, index) => {
                 const i = index + 1;

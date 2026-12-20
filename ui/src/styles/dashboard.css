@@ -1,40 +1,5 @@
 /* Homepage layout and interactions */
-.console-shell:has(.console-main--home) {
-  --accent: #3152c5;
-  --accent-hover: #2847b5;
-  --accent-weak: #e9efff;
-  --text-accent: var(--accent);
-  --focus-ring: var(--accent);
-  --bg: #eef2fa;
-  --hair: #dde5f2;
-  --text: #19243b;
-  --text-2: #40516d;
-  --text-3: #526380;
-  --radius: 11px;
-}
-
-.console-main--home .console-header,
-.console-shell:has(.console-main--home) .console-sidebar {
-  background: #f8faff;
-}
-
-.console-main--home .console-header { min-height: 60px; }
-.console-main--home .console-content {
-  background: radial-gradient(ellipse at 78% 0%, #f8faff, transparent 58%);
-}
-.console-main--home .console-search-trigger { border-color: var(--hair-strong); }
-.console-home-location {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-3);
-  font-size: var(--fs-sm);
-  white-space: nowrap;
-}
-
 .dashboard {
-  --trend-muted: #c2d2ef;
-  --dashboard-shadow: 0 1px 3px #1b376808, 0 8px 22px -17px #28477740;
   display: grid;
   gap: 16px;
   min-width: 0;
@@ -52,7 +17,7 @@
   box-shadow: inset 0 1px #ffffff30, 0 4px 12px -6px #3959cbaf;
 }
 
-.dashboard .dashboard-card { box-shadow: var(--dashboard-shadow); }
+.dashboard .dashboard-card:not(.console-ink-surface) { box-shadow: var(--console-panel-shadow); }
 .dashboard-stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -115,20 +80,6 @@
   line-height: var(--lh-ui);
 }
 .dashboard-share-label b { color: var(--accent); font-size: var(--fs-sm); }
-.dashboard-meter {
-  display: block;
-  height: 5px;
-  overflow: hidden;
-  border-radius: 4px;
-  background: #e6ecf8;
-}
-.dashboard-meter i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #7899ed, #4b6dd6);
-}
-
 .dashboard-overview {
   display: grid;
   grid-template-columns: minmax(0, 2.28fr) minmax(260px, 1fr);
@@ -160,10 +111,6 @@
   flex-direction: column;
   min-height: 346px;
   padding: 17px 20px 13px;
-  border-color: #3b4d77;
-  color: #f4f7ff;
-  background: radial-gradient(ellipse at 96% -18%, #284a85, transparent 69%), linear-gradient(146deg, #192849, #101b34 72%);
-  box-shadow: inset 0 1px #b8d1ff20, 0 12px 26px -14px #20335d80, 0 2px 6px #15274527;
 }
 .dashboard .dashboard-trend-card[data-empty="true"] { min-height: 238px; }
 .dashboard-trend-card select {
@@ -190,7 +137,7 @@
 .dashboard-score-summary div + div { padding-inline-start: 17px; border-inline-start: 1px solid #576c91; }
 .dashboard-score-summary dd { margin: 0; font-size: 19px; font-weight: var(--fw-semibold); line-height: 1.16; overflow-wrap: anywhere; }
 .dashboard-score-summary div:first-child dd { font-size: 39px; letter-spacing: -.055em; }
-.dashboard-score-summary dt { color: var(--trend-muted); font: var(--fs-xs)/var(--lh-ui) var(--font-sans); }
+.dashboard-score-summary dt { color: var(--console-ink-muted); font: var(--fs-xs)/var(--lh-ui) var(--font-sans); }
 .dashboard-trend { margin: 0; }
 .dashboard-trend-plot {
   position: relative;
@@ -201,19 +148,8 @@
   cursor: crosshair;
 }
 .dashboard-trend-plot:focus-visible { outline-color: #a6c7ff; border-radius: 6px; }
-.dashboard-trend-plot::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(158px circle at var(--trend-pointer-x, 50%) var(--trend-pointer-y, 50%), #93b9ff55, #6e93f521 48%, transparent);
-  opacity: 0;
-  transition: opacity .16s ease-out;
-}
-.dashboard-trend-plot:is([data-pointer="mouse"], [data-pointer="pen"])::before { opacity: 1; }
 .dashboard-trend-plot > svg { display: block; width: 100%; height: 100%; }
-.dashboard-trend-plot text { fill: var(--trend-muted); font: 11px var(--font-mono); }
+.dashboard-trend-plot text { fill: var(--console-ink-muted); font: 11px var(--font-mono); }
 .dashboard-trend-grid { stroke: #b5c9ee35; }
 .dashboard-trend-line {
   fill: none;
@@ -233,7 +169,7 @@
   align-items: center;
   padding-top: 7px;
   border-top: 1px solid #afc8fc3d;
-  color: var(--trend-muted);
+  color: var(--console-ink-muted);
   font-size: var(--fs-xs);
 }
 .dashboard-trend figcaption span:first-child { display: inline-flex; align-items: center; gap: 6px; }
@@ -258,14 +194,14 @@
   font-size: var(--fs-xs);
 }
 .dashboard-trend-tip header { display: grid; gap: 1px; margin-bottom: 3px; }
-.dashboard-trend-tip header time { color: var(--trend-muted); font-size: var(--fs-2xs); }
+.dashboard-trend-tip header time { color: var(--console-ink-muted); font-size: var(--fs-2xs); }
 .dashboard-trend-tip dl { margin: 0; }
 .dashboard-trend-tip dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
-.dashboard-trend-tip dt { color: var(--trend-muted); white-space: nowrap; }
+.dashboard-trend-tip dt { color: var(--console-ink-muted); white-space: nowrap; }
 .dashboard-trend-tip dd { margin: 0; text-align: end; }
 .dashboard-trend-note,
 .dashboard-trend-empty {
-  color: var(--trend-muted);
+  color: var(--console-ink-muted);
   font-size: var(--fs-xs);
 }
 .dashboard-trend-note { margin: 4px 0 0; overflow-wrap: anywhere; }
@@ -316,7 +252,7 @@
 .dashboard-ranking button:hover { background: #f6f8ff; }
 .dashboard-ranking-name { min-width: 0; }
 .dashboard-ranking-name strong { display: block; overflow-wrap: anywhere; font-size: var(--fs-sm); }
-.dashboard-ranking-name .dashboard-meter { height: 3px; margin-top: 4px; }
+.dashboard-ranking-name .console-meter { height: 3px; margin-top: 4px; }
 .dashboard-ranking b { text-align: end; }
 .dashboard-ranking b small { display: block; color: var(--text-3); font-size: var(--fs-2xs); font-weight: var(--fw-regular); }
 .dashboard-rank { color: var(--text-3); font-size: var(--fs-2xs); }
@@ -425,7 +361,6 @@
   .dashboard-stat { padding: 11px 12px; }
 }
 @media (max-width: 470px) {
-  .console-home-location { display: none; }
   .dashboard .console-page-heading h1 { font-size: 24px; }
   .dashboard .console-primary { padding-inline: 8px; font-size: var(--fs-sm); }
   .dashboard-summary-rail { grid-template-columns: minmax(0, 1fr); }
@@ -442,6 +377,5 @@
   .dashboard-flow button { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dashboard-trend-plot::before { display: none; }
   .dashboard-stat { transition: none; }
 }

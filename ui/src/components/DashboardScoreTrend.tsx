@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEve
 import type { ExperimentSummary } from "../api/types";
 import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
 import { coverage, formatScore } from "../utils/eval";
+import { trackSpotlight } from "../utils/spotlight";
 import { runLabel } from "./TraceControls";
 
 export interface ScoredExperiment {
@@ -97,13 +98,7 @@ export function DashboardScoreTrend({ scores }: { scores: ScoredExperiment[] }) 
 
   function selectPointer(event: PointerEvent<HTMLDivElement>) {
     if (!width) return;
-    const element = event.currentTarget;
-    const rect = element.getBoundingClientRect();
-    const x = event.clientX - rect.left;
-    const y = event.clientY - rect.top;
-    element.style.setProperty("--trend-pointer-x", x + "px");
-    element.style.setProperty("--trend-pointer-y", y + "px");
-    element.dataset.pointer = event.pointerType;
+    const { x, y } = trackSpotlight(event);
     const nearest = plot.reduce((best, point) => {
       const dx = Math.abs(point.x - x);
       const bestDx = Math.abs(best.x - x);
@@ -134,7 +129,7 @@ export function DashboardScoreTrend({ scores }: { scores: ScoredExperiment[] }) 
 
   return (
     <figure className="dashboard-trend">
-      <div ref={chart} className="dashboard-trend-plot" tabIndex={0} role="group" aria-label="样本均分趋势"
+      <div ref={chart} className="dashboard-trend-plot console-spotlight" tabIndex={0} role="group" aria-label="样本均分趋势"
         aria-describedby={id + "-instructions"}
         onPointerMove={(event) => { if (event.pointerType !== "touch") selectPointer(event); }}
         onPointerUp={(event) => { if (event.pointerType === "touch") selectPointer(event); }}

@@ -171,7 +171,7 @@ export function Deck({
         <ExperimentComparison query={comparison} experiments={experiments} loading={loading} loadFailed={loadFailed} navigate={navigate} />
       )}
       {page === "experiments" && !comparison && (
-        <div className="console-page">
+        <div className="console-page experiments-page">
           <div className="console-page-heading">
             <div><h1>实验管理</h1><p>查看运行进度、执行轨迹和历史结果。</p></div>
             <button type="button" className="console-primary" onClick={() => navigate("tasks")}><ConsoleIcon name="plus" size={18} />新建评测任务</button>

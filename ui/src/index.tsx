@@ -5,6 +5,7 @@ import "./styles/fonts.css";
 import "./styles/app.css";
 import "./styles/console.css";
 import "./styles/dashboard.css";
+import "./styles/evaluation-workspace.css";
 import "./styles/motion.css";
 
 createRoot(document.getElementById("root")!).render(

@@ -44,7 +44,7 @@ function StatCard({ label, value, detail, icon, page, shareLabel, part, total, n
             {percent == null ? "—" : percent.toFixed(0) + "%"}
           </b>
         </span>
-        {percent != null && <span className="dashboard-meter" aria-hidden="true"><i style={{ width: percent + "%" }} /></span>}
+        {percent != null && <span className="console-meter" aria-hidden="true"><i style={{ width: percent + "%" }} /></span>}
       </span>
     </button>
   );
@@ -161,7 +161,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableOptions, runs
       </section>
 
       <div className="dashboard-overview">
-        <section className="dashboard-card dashboard-module dashboard-trend-card" data-empty={average === null} aria-labelledby="dashboard-trend-title">
+        <section className="dashboard-card dashboard-module dashboard-trend-card console-ink-surface" data-empty={average === null} aria-labelledby="dashboard-trend-title">
           <div className="dashboard-module-heading">
             <h2 id="dashboard-trend-title">评测趋势</h2>
             {activeGroup && <select aria-label="选择评测组" title={activeGroup.label}
@@ -201,7 +201,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableOptions, runs
                       <button type="button" title={resultDescription(experiment)} onClick={() => navigate("evaluation", experiment.id)}>
                         <span className="dashboard-rank numeric">{index + 1}</span>
                         <span className="dashboard-ranking-name"><strong>{label}</strong>
-                          <span className="dashboard-meter" aria-hidden="true"><i style={{ width: Math.max(0, score) / Math.max(1, ranked[0].score) * 100 + "%" }} /></span>
+                          <span className="console-meter" aria-hidden="true"><i style={{ width: Math.max(0, score) / Math.max(1, ranked[0].score) * 100 + "%" }} /></span>
                         </span>
                         <b className="numeric">{formatScore(score)}<small>{coverage(experiment.result_summary.valid, experiment.result_summary.planned)}</small></b>
                       </button>
@@ -217,7 +217,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableOptions, runs
               <h2 id="dashboard-dataset-title">测试集构成</h2>
               <button type="button" className="console-link" onClick={() => navigate("datasets")}>管理 <ConsoleIcon name="arrow" size={15} /></button>
             </div>
-            {generatedShare != null && <div className="dashboard-meter dashboard-dataset-meter" aria-hidden="true"><i style={{ width: generatedShare + "%" }} /></div>}
+            {generatedShare != null && <div className="console-meter dashboard-dataset-meter" aria-hidden="true"><i style={{ width: generatedShare + "%" }} /></div>}
             <dl className="dashboard-dataset-summary">
               <div><dt>生成测试集</dt><dd className="numeric">{generatedCount ?? "—"}</dd></div>
               <div><dt>其他测试集</dt><dd className="numeric">{datasetCount != null && generatedCount != null ? datasetCount - generatedCount : "—"}</dd></div>

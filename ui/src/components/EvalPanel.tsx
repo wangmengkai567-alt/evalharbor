@@ -1,4 +1,5 @@
-import { ProgressRing } from "./ProgressRing";
+import { useId } from "react";
+import { clearSpotlight, trackSpotlight } from "../utils/spotlight";
 import { datasetVersionLabel } from "../api/generatedDatasets";
 import type { AgentInfo, ExperimentRecord, ResultSummary } from "../api/types";
 import { benchmarkDisplayName, benchKey, CATS, normKey, type Benchmark } from "../data/benchmarks";
@@ -103,7 +104,8 @@ export function EvalPanel({
   }) : [];
   const totalToken = totalTokenUsage(records);
   const isTerminalBench21 = !!benchmark && normKey(benchKey(benchmark)) === "terminalbench21";
-  const pct = primaryScore == null ? 0 : Math.max(0, Math.min(100, primaryScore * 100));
+  const tooltipId = useId();
+  const scoreCoverage = summary.metric && summary.planned > 0 ? 100 * summary.valid / summary.planned : null;
   const primaryDescription = "每个样本先取有效重复评分的平均值，再对有分样本等权平均。";
   const totalTokenDescription = [
     "- 所选实验中所有样本消耗的词元总数。",
@@ -127,23 +129,26 @@ export function EvalPanel({
         <p className="kicker">评估 · {benchmarkName} 实验结果{datasetVersionId && <> · 实际运行<span className="numeric">{datasetVersionLabel(datasetVersionId)}</span></>}</p>
 
         <div className="card eval-summary-card">
-          <p className="card-label">结果概览 · 全部计划内运行</p>
-          <div className="eval-summary-main">
-            <ProgressRing className="ring summary-ring" percent={pct}>
-              {primaryScore?.toFixed(2) ?? "—"}
-            </ProgressRing>
-            <div className="summary-copy">
-              <div className="summary-title has-metric-tooltip">
-                主评分 · 样本均分
-                <MetricTooltip text={primaryDescription} />
+          <h2 className="card-label">结果概览 · 全部计划内运行</h2>
+          <div className="eval-score-hero console-ink-surface console-spotlight" onPointerMove={trackSpotlight} onPointerLeave={clearSpotlight}>
+            <div className="eval-score-primary">
+              <div className="eval-explained has-metric-tooltip" tabIndex={0} aria-describedby={tooltipId + "-score"}>
+                主评分 · 样本均分<MetricTooltip id={tooltipId + "-score"} text={primaryDescription} />
               </div>
-              <div className="summary-sub">运行均分 {formatScore(summary.primary.run_mean)}</div>
-              <p className="muted">{graderLabel(summary)}</p>
+              <strong className="eval-score-value numeric">{formatScore(primaryScore)}</strong>
+              <span>运行均分 <b className="numeric">{formatScore(summary.primary.run_mean)}</b></span>
+              <small>{graderLabel(summary)}</small>
             </div>
-            <div className="summary-token has-metric-tooltip">
-              <span>总词元数</span>
-              <strong>{formatMetricValue("total_token", totalToken)}</strong>
-              <MetricTooltip text={totalTokenDescription} />
+            <div className="eval-score-secondary">
+              <span>主评分覆盖</span>
+              <strong className="numeric">{coverage(summary.metric ? summary.valid : null, summary.planned)}</strong>
+              {scoreCoverage != null && <span className="console-meter" aria-hidden="true"><i style={{ width: scoreCoverage + "%" }} /></span>}
+            </div>
+            <div className="eval-score-secondary">
+              <div className="eval-explained has-metric-tooltip" tabIndex={0} aria-describedby={tooltipId + "-tokens"}>
+                总词元数<MetricTooltip id={tooltipId + "-tokens"} text={totalTokenDescription} />
+              </div>
+              <strong className="numeric">{formatMetricValue("total_token", totalToken)}</strong>
             </div>
           </div>
           <div className="result-stat-groups">
@@ -250,18 +255,11 @@ export function EvalPanel({
         <FishboneCard records={records} overall={primaryScore} isTerminalBench21={isTerminalBench21} />
 
         <div className="card eval-assessment-card">
-          <p className="card-label">评估明细 · 各指标按有效运行取均值</p>
-          <div className="assessment-tree">
-            <div className="assessment-root">
-              <span>评估维度</span>
-              <strong>指标</strong>
-            </div>
-            {groups.map(({ label, group, metrics }, i) => (
-              <div key={String(label)} className={`assessment-row assessment-${group}`}>
-                <div className="assessment-label">
-                  <span>{String(i + 1).padStart(2, "0")}</span>
-                  <strong>{String(label)}</strong>
-                </div>
+          <h2 className="card-label">评估明细 · 各指标按有效运行取均值</h2>
+          <div className="assessment-groups">
+            {groups.map(({ label, group, metrics }) => (
+              <section key={group} className="assessment-row" aria-labelledby={tooltipId + "-" + group}>
+                <h3 id={tooltipId + "-" + group}>{label}</h3>
                 <div className="assessment-values">
                   {metrics.map((name) => {
                     const { mean: value, count } = metricStats(records, name);
@@ -271,16 +269,17 @@ export function EvalPanel({
                       <div
                         key={name}
                         className={`assessment-metric has-metric-tooltip ${rangeClass}`}
+                        tabIndex={0} aria-describedby={tooltipId + "-" + name}
                       >
                         <span>{getMetricLabel(name)}</span>
                         <strong>{formatMetricValue(name, value)}</strong>
                         <small>有效 {count} 次</small>
-                        <MetricTooltip text={description} />
+                        <MetricTooltip id={tooltipId + "-" + name} text={description} />
                       </div>
                     );
                   })}
                 </div>
-              </div>
+              </section>
             ))}
           </div>
         </div>

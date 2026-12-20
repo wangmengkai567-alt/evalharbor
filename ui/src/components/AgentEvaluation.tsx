@@ -97,7 +97,7 @@ export function AgentEvaluation({
     <p>{connectionLabels[agent.kind]} · {agent.enabled ? "已启用" : "已停用"}</p>
     {agent.project && <p>{agent.project.description}</p>}
     {!agent.project && admin && <p>请先在「编辑智能体」填写能力、工具和规则，以便生成测试集。</p>}
-    <p>{current ? <>当前测试集：<strong>{current.name} · {datasetVersionLabel(current.version_id)}</strong></> : "尚未关联测试集。"}</p>
+    <p>{current ? <>当前测试集：<strong>{current.name} · <span className="numeric">{datasetVersionLabel(current.version_id)}</span></strong></> : "尚未关联测试集。"}</p>
     {notice && <p role="status">{notice}</p>}
     {!mode && <div className="dataset-actions">
       {current && <button type="button" className="dataset-primary" disabled={!agent.enabled}

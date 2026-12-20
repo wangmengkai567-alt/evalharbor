@@ -230,7 +230,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableCount, runs, 
               <li key={experiment.id}>
                 <button type="button" title={resultDescription(experiment)} onClick={() => navigate("evaluation", experiment.id)}>
                   <span>
-                    <strong>{experimentTitle(experiment)} {version && <span className="dashboard-recent-version">{datasetVersionLabel(version)}</span>}</strong>
+                    <strong>{experimentTitle(experiment)} {version && <span className="dashboard-recent-version numeric">{datasetVersionLabel(version)}</span>}</strong>
                     <small>{agent && agentDisplayName(agent.label) + " · "}{runLabel(experiment)}</small>
                   </span>
                   <span className="dashboard-result-status" data-running={Boolean(running)}

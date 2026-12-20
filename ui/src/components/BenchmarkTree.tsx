@@ -1,6 +1,7 @@
 import { benchExperiments, benchmarkDisplayName, normKey, benchKey, CATS, CAPS, type Benchmark } from "../data/benchmarks";
 import type { ExperimentSummary } from "../api/types";
-import { Fragment, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, type CSSProperties } from "react";
+import { useReducedMotion } from "../hooks/useReducedMotion";
 
 const YEARS = ["2020", "2021", "2022", "2023", "2024", "2025", "2026"];
 
@@ -43,46 +44,39 @@ function BenchGrid({
 }) {
   return (
     <div className="bench-wrap">
-      <div
-        className="bench-grid"
-        style={{ gridTemplateColumns: `44px repeat(${face.cols.length}, minmax(120px, 1fr))` }}
-      >
-        <div />
-        {face.cols.map((c) => (
-          <div key={c} className="bench-cat">
-            {c}
-          </div>
-        ))}
-        {years.map((y) => (
-          <Fragment key={y}>
-            <div className="bench-year">{y}</div>
-            {face.cols.map((_, ci) => (
-              <div key={`${y}-${ci}`} className="bench-cell">
-                {benchmarks.filter((b) => face.colOf(b) === ci && b.year === y).map((b) => {
-                  const experimentCount = benchExperiments(b, experiments).length;
-                  const benchmarkId = benchKey(b);
-                  const key = normKey(benchmarkId);
-                  const runnable = runnableBenchmarks?.has(benchmarkId);
+      <div className="bench-grid" style={{ "--bench-columns": face.cols.length } as CSSProperties}>
+        <div className="bench-grid-heading">
+          <span />
+          {face.cols.map((category) => <div key={category} className="bench-cat">{category}</div>)}
+        </div>
+        {years.map((year) => (
+          <section key={year} className="bench-year-group">
+            <h3 className="bench-year numeric">{year} 年</h3>
+            {face.cols.map((category, column) => {
+              const entries = benchmarks.filter((benchmark) => face.colOf(benchmark) === column && benchmark.year === year);
+              return <div key={category} className="bench-cell">
+                {entries.length > 0 && <h4 className="bench-group-label">{category}</h4>}
+                {entries.map((benchmark) => {
+                  const experimentCount = benchExperiments(benchmark, experiments).length;
+                  const id = benchKey(benchmark);
+                  const runnable = runnableBenchmarks?.has(id);
                   return (
-                    <button
-                      key={key}
-                      type="button"
-                      className={`bench-chip d-${b.diff}${experimentCount ? " avail" : ""}${selectedKey === key ? " sel" : ""}`}
+                    <button key={id} type="button"
+                      className={`bench-chip d-${benchmark.diff}${selectedKey === normKey(id) ? " sel" : ""}`}
                       aria-haspopup="dialog"
-                      onClick={() => onOpenBenchmark(benchmarkId)}
-                    >
-                      <span className="bench-name">{benchmarkDisplayName(b)}</span>
+                      onClick={() => onOpenBenchmark(id)}>
+                      <span className="bench-name">{benchmarkDisplayName(benchmark)}</span>
                       <span className="bench-run-availability">
-                        {runnableBenchmarks ? (runnable ? "可运行 · " : "暂未开放运行 · ") : "状态待确认 · "}
-                        {experimentCount ? `${experimentCount} 次实验` : "暂无实验"}
+                        <span>{runnableBenchmarks ? (runnable ? "可运行" : "暂未开放运行") : "状态待确认"}</span>
+                        <span><span className="numeric">{experimentCount}</span> 次实验</span>
                       </span>
-                      {b.date ? <span className="bench-date">{b.date}</span> : null}
+                      {benchmark.date && <span className="bench-date">{benchmark.date}</span>}
                     </button>
                   );
                 })}
-              </div>
-            ))}
-          </Fragment>
+              </div>;
+            })}
+          </section>
         ))}
       </div>
     </div>
@@ -97,7 +91,11 @@ function CubeScene({
   onOpenBenchmark,
 }: Props) {
   const [faceIdx, setFaceIdx] = useState(0);
-  const [spin, setSpin] = useState<{ from: number; to: number; key: number } | null>(null);
+  const [spin, setSpin] = useState<{ from: number; to: number } | null>(null);
+  const reduced = useReducedMotion();
+  useEffect(() => {
+    if (reduced) setSpin(null);
+  }, [reduced]);
   const years = useMemo(() => {
     const dynamic = [...new Set(benchmarks.map((b) => b.year).filter(Boolean))].sort();
     return dynamic.length ? dynamic : YEARS;
@@ -106,16 +104,16 @@ function CubeScene({
   const flip = () => {
     if (spin) return;
     const next = (faceIdx + 1) % TREE_FACES.length;
-    setSpin({ from: faceIdx, to: next, key: Date.now() });
+    if (!reduced && !window.matchMedia("(max-width: 820px)").matches) setSpin({ from: faceIdx, to: next });
     setFaceIdx(next);
   };
 
   return (
     <>
       <div className="cube-ctrl">
-        <span className="cube-face-title">{TREE_FACES[faceIdx].title}</span>
-        <button type="button" className="cube-flip" onClick={flip}>
-          切换视图 ↻
+        <span className="cube-face-title" role="status">{TREE_FACES[faceIdx].title}</span>
+        <button type="button" className="console-secondary cube-flip" onClick={flip}>
+          {faceIdx === 0 ? "切换到按能力" : "切换到按领域"}
         </button>
       </div>
       <div className={`cube-scene${spin ? " is-spinning" : ""}`}>
@@ -132,7 +130,6 @@ function CubeScene({
         </div>
         {spin ? (
           <div
-            key={spin.key}
             className="cube-anim"
             inert
             aria-hidden="true"
@@ -141,7 +138,7 @@ function CubeScene({
             }}
           >
             {[spin.from, spin.to].map((idx, i) => (
-              <div key={`${spin.key}-${idx}-${i}`} className={`cube-anim-face ${i === 0 ? "front" : "next"}`}>
+              <div key={idx} className={`cube-anim-face ${i === 0 ? "front" : "next"}`}>
               <BenchGrid
                 face={TREE_FACES[idx]}
                 benchmarks={benchmarks}
@@ -166,10 +163,10 @@ export function BenchmarkTree({ benchmarks, experiments, selectedKey, runnableBe
   return (
     <article className="panel bench">
       <div className="panel-inner">
-        <p className="kicker">任务</p>
-        <h2 className="bench-title">智能体基准测试</h2>
-        <p className="muted" style={{ margin: "-4px 0 4px", fontSize: 12 }}>
-          {experiments.length} 场实验已有结果 · 覆盖 {linkedCount}/{benchmarks.length} 项基准测试
+        <h2 className="bench-title">基准年份分布</h2>
+        <p className="bench-coverage">
+          <span><span className="numeric">{experiments.length}</span> 场实验已有结果</span>
+          <span>覆盖 <span className="numeric">{linkedCount}/{benchmarks.length}</span> 项基准</span>
         </p>
         <CubeScene
           benchmarks={benchmarks}

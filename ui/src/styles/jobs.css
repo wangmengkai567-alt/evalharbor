@@ -5,7 +5,7 @@
 .job-manager footer { margin-top: 10px; }
 .job-manager h2, .job-manager footer small { margin-right: auto !important; }
 .job-manager select, .job-dialog .job-buttons button, .job-dialog form button {
-  border: 1px solid var(--hair); color: var(--text); background: var(--card);
+  border: 1px solid var(--control-border); color: var(--text); background: var(--card);
   font-size: var(--fs-sm); padding: 6px 10px; border-radius: var(--radius-control); cursor: pointer;
 }
 .job-manager .job-row {

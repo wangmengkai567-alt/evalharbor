@@ -124,7 +124,7 @@ function PublishedDatasets({
             <li className="dataset-saved" key={item.dataset_id} ref={requestedDatasetId === item.dataset_id ? requestedDataset : undefined}>
               <button type="button" className="dataset-open" onClick={() => history(item.dataset_id)}>
                 <strong>{item.name}</strong>
-                <small>{item.project_name} · 最新{datasetVersionLabel(item.latest_version_id)} · 版本管理 ›</small>
+                <small>{item.project_name} · 最新<span className="numeric">{datasetVersionLabel(item.latest_version_id)}</span> · 版本管理</small>
               </button>
               <button type="button" className="dataset-secondary" onClick={() => onRun(item.dataset_id, item.name)}>
                 运行评测
@@ -148,8 +148,8 @@ function PublishedDatasets({
               <span>{typeof experiment.metadata?.experiment_label === "string"
                 ? experiment.metadata.experiment_label
                 : experiment.dataset_name}</span>
-              <small>{experiment.submittedVersionId ? `提交${datasetVersionLabel(experiment.submittedVersionId)}` : "提交版本未知"}</small>
-              {experiment.dataset_version_id ? <small>实际运行{datasetVersionLabel(experiment.dataset_version_id)}</small> : null}
+              <small>{experiment.submittedVersionId ? <>提交<span className="numeric">{datasetVersionLabel(experiment.submittedVersionId)}</span></> : "提交版本未知"}</small>
+              {experiment.dataset_version_id && <small>实际运行<span className="numeric">{datasetVersionLabel(experiment.dataset_version_id)}</span></small>}
             </button>
           </li>)}
         </ul>

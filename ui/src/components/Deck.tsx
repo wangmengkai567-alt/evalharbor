@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { isBenchmarkRunActive, isBenchmarkRunComplete, type BenchmarkRun } from "../api/benchmarkRuns";
-import { datasetVersionLabel } from "../api/generatedDatasets";
 import type { DatasetSummary } from "../api/experiments";
 import type { AgentInfo, ExperimentSummary } from "../api/types";
 import { benchExperiments, benchmarkDisplayName, benchKey, catalogId, normKey, type Benchmark } from "../data/benchmarks";
@@ -204,7 +203,8 @@ export function Deck({
               </div>
             </div>
             {selectedExp && <TraceControls
-              benchmarkName={selectedVersion ? `${selectedDatasetName} · 实际运行${datasetVersionLabel(selectedVersion)}` : selectedDatasetName ?? selectedExp.dataset_name}
+              benchmarkName={selectedDatasetName ?? selectedExp.dataset_name}
+              datasetVersionId={selectedVersion}
               runOptions={runOptions}
               agentOptions={agentOptions}
               selectedAgent={selectedAgent}

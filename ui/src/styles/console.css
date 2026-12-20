@@ -139,6 +139,7 @@
 /* Topbar */
 .console-header-action {
   display: grid;
+  flex-shrink: 0;
   place-items: center;
   width: var(--control-height);
   height: var(--control-height);
@@ -153,7 +154,14 @@
   color: var(--text-2);
 }
 
-.console-guide { padding: 22px; }
+.console-search-dialog.console-guide { padding: 16px 20px; }
+.console-guide ol { padding-inline-start: 24px; }
+.console-guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .console-guide li {
   margin-block: 8px;
   line-height: var(--lh-body);
@@ -196,9 +204,14 @@
 
 .console-search-trigger span {
   flex: 1;
+  min-width: 0;
   text-align: left;
   font-size: var(--fs-sm);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
+.console-search-trigger svg { flex-shrink: 0; }
 .console-search-trigger kbd {
   padding: 1px 5px;
   color: var(--text-3);
@@ -234,10 +247,10 @@
 .workspace--result .panel { flex: 1; min-height: 180px; height: auto; }
 .workspace-result-header { margin: 0 var(--console-gutter); }
 .workspace--result .console-page-heading > .catalog-actions { flex-wrap: wrap; }
-/* the dataset page centres its form, so its page title follows the same measure */
-.workspace-view > .console-page-heading {
-  max-width: var(--measure-form);
+.workspace-view > .console-page-heading:has(> #dataset-page-title) {
+  max-width: calc(var(--measure-form) + 2 * var(--panel-gutter));
   margin-inline: auto;
+  padding-inline: var(--panel-gutter);
 }
 .workspace-result-header .trace-controls {
   gap: 12px;
@@ -269,7 +282,7 @@
   font: inherit;
   color: var(--text-2);
   background: var(--card);
-  border: 1px solid var(--hair);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   padding: 6px 10px;
   min-height: 34px;
@@ -569,7 +582,7 @@
   padding: 4px 6px;
   color: var(--text-2);
   background: var(--card-2);
-  border: 1px solid var(--console-border);
+  border: 1px solid var(--control-border);
   border-radius: 6px;
   font: inherit;
   font-size: var(--fs-xs);
@@ -969,9 +982,11 @@
   border-radius: var(--radius-control);
   background: var(--card);
 }
-.catalog-search:focus-within,
-.console-search-field:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
-.catalog-search input:focus-visible { outline: none; }
+:is(.catalog-search, .console-search-field):has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+:is(.catalog-search, .console-search-field) input:focus-visible { outline: none; }
 .catalog-search input,
 .console-search-field input {
   flex: 1;
@@ -1192,11 +1207,11 @@
 .console-search-dialog::backdrop { background: rgb(23 33 43 / 0.28); }
 .console-search-field {
   margin-bottom: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--console-border);
+  padding-block: 2px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-control);
 }
 .console-search-field input { min-height: 36px; font-size: var(--fs-body); }
-.console-search-field input:focus-visible { outline: none; }
 .console-search-results button {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -1250,7 +1265,7 @@
 
 @media (max-width: 735px) {
   .console-quick-eval,
-  .console-header-action { display: none; }
+  .console-activity-trigger { display: none; }
   .dashboard-stat small { display: block; margin-left: 0; }
   .console-shell {
     grid-template-columns: minmax(0, 1fr);
@@ -1276,11 +1291,14 @@
   }
   .console-nav button svg { width: 16px; height: 16px; }
   .console-header { min-height: 50px; }
-  .console-search-trigger { width: auto; min-height: 32px; }
+  .console-search-trigger { flex: 1; min-width: 0; width: auto; }
   .console-search-trigger kbd { display: none; }
   .dashboard-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .workspace--result .console-page-heading { flex-direction: column; align-items: flex-start; gap: 8px; }
-  .workspace--result .console-page-heading > .catalog-actions { justify-content: flex-start; }
+  :is(.workspace--result, .benchmark-catalog) .console-page-heading { flex-direction: column; align-items: flex-start; gap: 8px; }
+  :is(.workspace--result, .benchmark-catalog) .console-page-heading > .catalog-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
   .catalog-head { display: none; }
   .benchmark-catalog .catalog-table { --catalog-columns: minmax(0, 1fr) minmax(0, 2fr); }
   .benchmark-catalog .catalog-items li { gap: 6px 10px; }
@@ -1305,6 +1323,13 @@
     row-gap: 5px;
   }
   .dashboard-recent b { grid-area: 1 / 2; text-align: right; }
+  .dashboard-score-summary > div {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: space-between;
+    padding-inline: 8px;
+  }
+  .dashboard-score-summary svg { display: none; }
+  .dashboard-score-summary dd { font-size: var(--fs-subtitle); }
   .dashboard-recent .dashboard-result-status {
     grid-column: 1 / -1;
     justify-self: start;

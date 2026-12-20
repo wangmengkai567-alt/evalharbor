@@ -74,23 +74,27 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const matches = (label: string) => label.toLocaleLowerCase().includes(term);
+  const tokens = term.split(/\s+/);
+  const matches = (...fields: (string | undefined)[]) => {
+    const searchable = fields.filter(Boolean).join(" ").toLocaleLowerCase();
+    return tokens.every((token) => searchable.includes(token));
+  };
   const results = [
-    ...benchmarks.filter((item) => matches(`${benchmarkDisplayName(item)} ${benchKey(item)} ${item.name}`)).slice(0, 5).map((item) => ({
+    ...benchmarks.filter((item) => matches(benchmarkDisplayName(item), benchKey(item), item.name, ...(item.aliases ?? []))).slice(0, 5).map((item) => ({
       id: `benchmark-${benchKey(item)}`,
       icon: "tasks" as const,
       label: benchmarkDisplayName(item),
       detail: "基准测试",
       open: () => onOpenBenchmark(benchKey(item)),
     })),
-    ...experiments.filter((item) => matches(`${item.dataset_name} ${item.name ?? ""} ${runLabel(item)}`)).slice(0, 4).map((item) => ({
+    ...experiments.filter((item) => matches(item.dataset_name, item.name, item.id, runLabel(item))).slice(0, 4).map((item) => ({
       id: `experiment-${item.id}`,
       icon: "experiments" as const,
       label: item.name || item.dataset_name,
       detail: runLabel(item),
       open: () => navigate("evaluation", item.id),
     })),
-    ...datasets.filter((item) => item.metadata?.source === "generated" && matches(item.name ?? "")).slice(0, 3).map((item) => ({
+    ...datasets.filter((item) => item.metadata?.source === "generated" && matches(item.name, item.id)).slice(0, 3).map((item) => ({
       id: `dataset-${item.id}`,
       icon: "datasets" as const,
       label: item.name ?? item.id,
@@ -98,6 +102,11 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
       open: () => navigate("datasets", item.id),
     })),
   ];
+
+  function selectResult(item: (typeof results)[number]) {
+    dialog.current?.close();
+    item.open();
+  }
 
   return (
     <div className="console-shell">
@@ -125,7 +134,7 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
             <span>搜索基准、实验和测试集</span>
             <kbd>Ctrl K</kbd>
           </button>
-          <button type="button" className="console-header-action" aria-label="查看实验动态" title="实验动态" onClick={() => navigate("experiments")}><ConsoleIcon name="activity" /></button>
+          <button type="button" className="console-header-action console-activity-trigger" aria-label="查看实验动态" title="实验动态" onClick={() => navigate("experiments")}><ConsoleIcon name="activity" /></button>
           <button type="button" className="console-header-action" aria-label="查看使用指南" title="使用指南" onClick={() => guide.current?.showModal()}><ConsoleIcon name="help" /></button>
         </header>
         <div ref={contentRef} className="console-content">{children}</div>
@@ -133,18 +142,30 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
       <dialog ref={guide} className="console-search-dialog console-guide" aria-labelledby="console-guide-title">
         <h2 id="console-guide-title">开始第一次评测</h2>
         <ol><li>进入「评测任务」，选一项可运行的基准。</li><li>点击「运行测试」，选择框架和样本数，再开始实验。</li><li>在「实验管理」打开这场实验，查看结果和执行轨迹。</li></ol>
-        <button type="button" className="console-secondary" onClick={() => guide.current?.close()}>关闭</button>
+        <div className="console-guide-actions">
+          <button type="button" className="console-secondary" onClick={() => guide.current?.close()}>关闭</button>
+          <button type="button" className="console-primary" onClick={() => {
+            guide.current?.close();
+            navigate("tasks");
+          }}>前往评测任务</button>
+        </div>
       </dialog>
       <dialog ref={dialog} className="console-search-dialog" aria-label="搜索评测工作台">
         <div className="console-search-field">
           <ConsoleIcon name="search" size={20} />
-          <input ref={search} aria-label="搜索基准、实验和测试集" value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="搜索基准、实验和测试集" />
+          <input ref={search} aria-label="搜索基准、实验和测试集" value={query}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing || !term || !results.length) return;
+              event.preventDefault();
+              selectResult(results[0]);
+            }} placeholder="搜索基准、实验和测试集" />
           <button type="button" className="console-icon-button" aria-label="关闭搜索" onClick={() => dialog.current?.close()}><ConsoleIcon name="close" size={18} /></button>
         </div>
         <ul className="console-search-results">
           {results.map((item) => (
             <li key={item.id}>
-              <button type="button" onClick={() => { dialog.current?.close(); item.open(); }}>
+              <button type="button" onClick={() => selectResult(item)}>
                 <ConsoleIcon name={item.icon} size={18} />
                 <span><strong>{item.label}</strong><small>{item.detail}</small></span>
                 <ConsoleIcon name="arrow" size={16} />
@@ -152,7 +173,13 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
             </li>
           ))}
         </ul>
-        {!results.length && <p className="console-empty">没有找到匹配的项目。</p>}
+        {!results.length && <p className="console-empty" role="status">
+          没有找到匹配的项目。
+          {query && <button type="button" className="console-link" onClick={() => {
+            setQuery("");
+            search.current?.focus();
+          }}>清空搜索</button>}
+        </p>}
       </dialog>
     </div>
   );

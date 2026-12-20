@@ -1,3 +1,4 @@
+import { datasetVersionLabel } from "../api/generatedDatasets";
 import type { AgentInfo, ExperimentSummary } from "../api/types";
 import { RUN_FILTERS, type RunQuery, type RunFilter } from "../navigation";
 import { agentDisplayName } from "../utils/dbIdentity";
@@ -28,6 +29,7 @@ export function runLabel(experiment: ExperimentSummary): string {
 
 interface Props {
   benchmarkName: string;
+  datasetVersionId?: string;
   runOptions: ExperimentSummary[];
   agentOptions: { agent: AgentInfo; exp: ExperimentSummary }[];
   selectedAgent: AgentInfo | null;
@@ -37,6 +39,7 @@ interface Props {
 
 export function TraceControls({
   benchmarkName,
+  datasetVersionId,
   runOptions,
   agentOptions,
   selectedAgent,
@@ -47,7 +50,9 @@ export function TraceControls({
     <div className="trace-controls">
       <div className="trace-select-field trace-bench">
         <span>基准测试</span>
-        <strong>{benchmarkName}</strong>
+        <strong title={datasetVersionId ? `${benchmarkName} · 实际运行${datasetVersionLabel(datasetVersionId)}` : benchmarkName}>
+          {benchmarkName}{datasetVersionId && <> · 实际运行<span className="numeric">{datasetVersionLabel(datasetVersionId)}</span></>}
+        </strong>
       </div>
       <label className="trace-select-field">
         <span>智能体框架</span>

@@ -145,8 +145,8 @@ function JobDetails({ id, datasetName, versionError, onView, onRefresh, open, cl
           运行 #{issue.run} · {getMetricLabel(issue.name)} · {issue.reason}
         </small>)}
       </div>}
-      {job.version_id && <p>提交 · {datasetVersionLabel(job.version_id)}</p>}
-      {job.actual_version_id && <p>实际运行 · {datasetVersionLabel(job.actual_version_id)}</p>}
+      {job.version_id && <p>提交 <span className="numeric">{datasetVersionLabel(job.version_id)}</span></p>}
+      {job.actual_version_id && <p>实际运行 <span className="numeric">{datasetVersionLabel(job.actual_version_id)}</span></p>}
       {job.snapshot && <details><summary>运行参数与变更</summary>
         <ChangesList config={job.snapshot} /><RunParameters data={job.snapshot} />
       </details>}

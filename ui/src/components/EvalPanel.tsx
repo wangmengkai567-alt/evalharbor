@@ -124,7 +124,7 @@ export function EvalPanel({
   return (
     <article className="panel eval">
       <div className="panel-inner" id="eval-body">
-        <p className="kicker">评估 · {benchmarkName} 实验结果{datasetVersionId ? ` · 实际运行${datasetVersionLabel(datasetVersionId)}` : ""}</p>
+        <p className="kicker">评估 · {benchmarkName} 实验结果{datasetVersionId && <> · 实际运行<span className="numeric">{datasetVersionLabel(datasetVersionId)}</span></>}</p>
 
         <div className="card eval-summary-card">
           <p className="card-label">结果概览 · 全部计划内运行</p>

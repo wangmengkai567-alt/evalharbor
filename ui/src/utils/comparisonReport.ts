@@ -50,10 +50,12 @@ function escapeHtml(value: unknown) {
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
-function table(headers: string[], rows: string[][]) {
-  const head = headers.map((v) => `<th>${escapeHtml(v)}</th>`).join("");
-  const body = rows.map((row) => "<tr>" + row.map((v) => `<td>${escapeHtml(v)}</td>`).join("") + "</tr>").join("");
-  return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+function table(label: string, headers: string[], rows: string[][]) {
+  const head = headers.map((value) => `<th scope="col">${escapeHtml(value)}</th>`).join("");
+  const body = rows.map(([title, ...values]) =>
+    `<tr><th scope="row">${escapeHtml(title)}</th>${values.map((value) => `<td>${escapeHtml(value)}</td>`).join("")}</tr>`).join("");
+  return `<div class="table-region" role="region" aria-label="${escapeHtml(label)}" tabindex="0">
+<table style="--columns:${headers.length}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 function htmlReport(result: Comparison, generated: string) {
@@ -70,21 +72,51 @@ function htmlReport(result: Comparison, generated: string) {
     }), row.exclusion || "有效配对",
   ]);
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>实验对比报告</title><style>
-@page{size:A4 landscape;margin:14mm}body{margin:32px auto;max-width:1150px;color:#182436;font:14px/1.6 system-ui,sans-serif}
-h1,h2{break-after:avoid}h2{font-size:18px;margin-top:26px}table{width:100%;border-collapse:collapse;table-layout:fixed}
-td,th{padding:7px 10px;border:1px solid #cdd5e4;text-align:left;overflow-wrap:anywhere;vertical-align:top}
-th{background:#edf1ff}tr{break-inside:avoid}p{color:#44516a}strong{color:#423da2}
-@media print{body{margin:0;font-size:10pt}thead{display:table-header-group}td,th{padding:4px}}
+:root {
+  color-scheme: light;
+  --card: #fff;
+  --card-2: #f2f4f7;
+  --text: #17212b;
+  --text-2: #475467;
+  --hair: #d0d5dd;
+  --accent: #0f766e;
+  --accent-weak: #eaf6f4;
+}
+@page { size: A4 landscape; margin: 14mm; }
+* { box-sizing: border-box; }
+body { margin: 24px auto; padding-inline: 16px; max-width: 1150px; color: var(--text); font: 14px/1.6 system-ui, sans-serif; }
+h1, h2 { break-after: avoid; }
+h1 { margin: 0; font-size: 24px; }
+h2 { font-size: 18px; margin: 24px 0 8px; }
+p { color: var(--text-2); }
+.report-counts { display: inline-block; padding: 6px 10px; color: var(--accent); background: var(--accent-weak); border-radius: 6px; }
+.table-region { overflow-x: auto; }
+.table-region:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+table { width: 100%; min-width: calc(var(--columns) * 6rem); border-collapse: collapse; table-layout: fixed; }
+td, th { padding: 7px 10px; border: 1px solid var(--hair); text-align: left; overflow-wrap: anywhere; vertical-align: top; font-variant-numeric: tabular-nums; }
+th { font-weight: 600; }
+thead th { background: var(--card-2); }
+tbody th { background: var(--card); }
+tr { break-inside: avoid; }
+@media (max-width: 480px) { body { margin-block: 16px; } td, th { padding: 6px 8px; } }
+@media print {
+  body { margin: 0; padding: 0; font-size: 10pt; }
+  .table-region { overflow: visible; }
+  table { min-width: 0; }
+  thead { display: table-header-group; }
+  td, th { padding: 4px; }
+}
 </style></head><body><h1>实验对比报告</h1><p>生成时间 ${generated} · 全部 ${columns.length} 场实验 · 全部计划样本</p>
-<strong>样本并集 ${rows.length}　共有样本 ${common}　有效配对 ${paired}</strong>
+<strong class="report-counts">样本并集 ${rows.length}　共有样本 ${common}　有效配对 ${paired}</strong>
 <p>${method} 资源覆盖以计划运行数为分母。— 表示无可用值。</p>
 ${reasons.length ? "<p>仅展示原始统计 · " + escapeHtml(reasons.join("、")) + "</p>" : ""}
-<h2>配置与样本范围</h2>${table(["配置", ...headers], tables.config)}
-<h2>全量与配对统计</h2>${table(["指标", ...headers], tables.stats)}
-<h2>异常清单</h2>${issues.length ? table(["样本 ID", "原因"], issues) : "<p>未发现样本异常</p>"}
-<h2>样本与重复评分</h2>${table(["样本 ID", ...headers, "配对状态"], details)}
+<h2>配置与样本范围</h2>${table("配置与样本范围", ["配置", ...headers], tables.config)}
+<h2>全量与配对统计</h2>${table("全量与配对统计", ["指标", ...headers], tables.stats)}
+<h2>异常清单</h2>${issues.length ? table("异常清单", ["样本 ID", "原因"], issues) : "<p>未发现样本异常</p>"}
+<h2>样本与重复评分</h2>${table("样本与重复评分", ["样本 ID", ...headers, "配对状态"], details)}
 </body></html>`;
 }
 

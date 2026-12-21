@@ -6,6 +6,7 @@ import queue
 import sys
 from pathlib import Path
 
+import pytest
 from ageneval.model.gateway import ModelProfile, ResolvedModel
 from ageneval.task.orchestrator.concurrency import PermitBroker
 from ageneval.task.orchestrator.executor import run_cell_worker
@@ -26,12 +27,29 @@ def _resolved_model() -> ResolvedModel:
     return ResolvedModel(profile=profile, api_key="secret")
 
 
+@pytest.mark.parametrize(
+    ("cancel_before_start_ack", "expected_lifecycle"),
+    [
+        pytest.param(True, ["START", "AGENT_START", "CANCEL", "END"], id="before-start-ack"),
+        pytest.param(
+            False,
+            ["START", "AGENT_START", "AGENT_END", "CANCEL", "END"],
+            id="after-child-start",
+        ),
+    ],
+)
 def test_spawned_worker_cancels_cleanly_and_releases_controller_permits(
     tmp_path: Path,
+    cancel_before_start_ack: bool,
+    expected_lifecycle: list[str],
 ) -> None:
     child = tmp_path / "slow_child.py"
+    child_started = tmp_path / "child-started"
     child.write_text(
-        "import time\ntime.sleep(60)\n",
+        "import time\n"
+        "from pathlib import Path\n"
+        "Path(__file__).with_name('child-started').touch()\n"
+        "time.sleep(60)\n",
         encoding="utf-8",
     )
     context = multiprocessing.get_context("spawn")
@@ -60,7 +78,6 @@ def test_spawned_worker_cancels_cleanly_and_releases_controller_permits(
         broker = PermitBroker({"global": 1, "model:ipc": 1})
         lifecycle: list[str] = []
         final: TrialResult | None = None
-        cancelled = False
         commands.put(
             {
                 "type": "run_trial",
@@ -94,6 +111,11 @@ def test_spawned_worker_cancels_cleanly_and_releases_controller_permits(
                     await broker.acquire(owner, "global")
                 elif event == LifecycleEvent.AGENT_START:
                     await broker.acquire(owner, "model:ipc")
+                    if cancel_before_start_ack:
+                        # Leave the permit acquired but unacknowledged so CANCEL
+                        # must release it without an AGENT_END event.
+                        commands.put({"type": "cancel"})
+                        continue
                 elif event == LifecycleEvent.AGENT_END:
                     broker.release(owner, "model:ipc")
                 elif event in {LifecycleEvent.CANCEL, LifecycleEvent.END}:
@@ -105,8 +127,10 @@ def test_spawned_worker_cancels_cleanly_and_releases_controller_permits(
                         "ok": True,
                     }
                 )
-                if event == LifecycleEvent.AGENT_START and not cancelled:
-                    cancelled = True
+                if event == LifecycleEvent.AGENT_START:
+                    async with asyncio.timeout(5):
+                        while not child_started.exists():
+                            await asyncio.sleep(0.005)
                     commands.put({"type": "cancel"})
             elif kind == "trial_result" and message["final"]:
                 final = TrialResult.model_validate(message["result"])
@@ -116,17 +140,18 @@ def test_spawned_worker_cancels_cleanly_and_releases_controller_permits(
         assert all(item["active"] == 0 for item in broker.snapshot().values())
         return lifecycle, final
 
-    lifecycle, final = asyncio.run(scenario())
-    process.join(timeout=5)
-    if process.is_alive():
-        process.terminate()
+    try:
+        lifecycle, final = asyncio.run(scenario())
+    finally:
         process.join(timeout=5)
-    commands.close()
-    events.close()
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=5)
+        commands.close()
+        events.close()
 
     assert process.exitcode == 0
     assert final.status == "cancelled"
-    # Cancellation can land immediately after AGENT_START is granted, before
-    # the attempt records AGENT_END. CANCEL/END are therefore the mandatory
-    # Harbor-style backstop that releases the model lease.
-    assert lifecycle == ["START", "AGENT_START", "CANCEL", "END"]
+    assert lifecycle == expected_lifecycle
+    assert [record.event.value for record in final.lifecycle] == expected_lifecycle
+    assert child_started.exists() == (not cancel_before_start_ack)

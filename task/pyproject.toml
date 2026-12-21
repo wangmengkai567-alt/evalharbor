@@ -178,6 +178,7 @@ strict_optional = true
 exclude = ["vendor/", "_generated/", "__generated__/"]
 
 [tool.pytest.ini_options]
+addopts = ["--import-mode=importlib"]
 testpaths = ["../monitor", "../eval", ".", "../test/mingxuan"]
 asyncio_mode = "auto"
 filterwarnings = [

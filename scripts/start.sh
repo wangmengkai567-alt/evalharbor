@@ -2,7 +2,7 @@
 # Install deps, build UI, and start EvalHarbor.
 #
 # Prerequisites:
-#   - Python 3.10–3.14
+#   - Python 3.12 or 3.13
 #   - uv          https://docs.astral.sh/uv/
 #   - Node.js 18+ and pnpm   https://pnpm.io/
 #   - Docker      only for sandbox datasets (swe-bench, terminal-bench)

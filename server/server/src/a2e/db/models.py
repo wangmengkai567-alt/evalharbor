@@ -88,6 +88,7 @@ from a2e.db.types.token_price_customization import (
     TokenPriceCustomizationParser,
 )
 from a2e.db.types.trace_retention import TraceRetentionCronExpression, TraceRetentionRule
+from a2e.db.workspace_revision import WORKSPACE_SOURCES, define_workspace_revision
 from a2e.server.encryption import is_encrypted
 from a2e.trace.attributes import get_attribute_value
 
@@ -1729,6 +1730,11 @@ class ExperimentRunAnnotation(HasId):
             "name",
         ),
     )
+
+
+workspace_revision = define_workspace_revision(Base.metadata)
+for _workspace_source in WORKSPACE_SOURCES:
+    workspace_revision.add_is_dependent_on(Base.metadata.tables[_workspace_source])
 
 
 class ExperimentTag(HasId):

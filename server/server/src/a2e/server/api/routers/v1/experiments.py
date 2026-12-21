@@ -115,6 +115,19 @@ async def workspace_summary(request: Request) -> Response:
     dataset = models.Dataset
     experiment = models.Experiment
     async with request.app.state.db() as session:
+        # Read the revision and catalog from the same database snapshot.
+        if session.get_bind().dialect.name == "sqlite":
+            await session.execute(sa.text("BEGIN"))
+        else:
+            await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+
+        revision = models.workspace_revision
+        epoch, version = (await session.execute(select(revision.c.epoch, revision.c.version))).one()
+        tag = f'W/"workspace-v1-{epoch}-{version}"'
+        headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
+        if request.headers.get("if-none-match") == tag:
+            return Response(status_code=304, headers=headers)
+
         datasets = [
             WorkspaceDataset(
                 id=str(GlobalID("Dataset", str(row.id))),
@@ -142,12 +155,7 @@ async def workspace_summary(request: Request) -> Response:
             stats = await experiment_stats(session, batch)
             experiments.extend(_experiment_response(exp, stats[exp.id]) for exp in batch)
 
-    # Hash the actual response: annotation-only edits need not touch Experiment.updated_at.
     body = WorkspaceSummary(datasets=datasets, experiments=experiments).model_dump_json().encode()
-    tag = f'"{sha256(body).hexdigest()}"'
-    headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
-    if request.headers.get("if-none-match") == tag:
-        return Response(status_code=304, headers=headers)
     return Response(body, media_type="application/json", headers=headers)
 
 

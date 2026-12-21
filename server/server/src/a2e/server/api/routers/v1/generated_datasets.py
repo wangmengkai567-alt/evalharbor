@@ -299,6 +299,10 @@ def _examples(body: DatasetFile) -> list[ExampleContent]:
                 "answer_mode": case.answer_mode,
                 "required_tools": case.required_tools,
                 "forbidden_tools": case.forbidden_tools,
+                **(
+                    {"relevant_document_ids": case.relevant_document_ids}
+                    if case.relevant_document_ids else {}
+                ),
             },
             metadata={
                 "task_id": case.task_id,

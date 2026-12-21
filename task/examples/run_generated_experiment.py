@@ -10,14 +10,16 @@ from pathlib import Path
 from typing import Any
 
 from a2e.client import AsyncClient
-from a2e.client.resources.experiments.types import Experiment
+from a2e.client.resources.experiments.types import Experiment, ExperimentEvaluator
 from a2e.client.utils.config import get_base_url, get_env_client_headers
 from a2e.evals.llm import LLM
 from ageneval.task.core import AgentRunner, TaskInput, TaskTrace, setup_instrumentation
 from ageneval.task.core.instrumentation import shutdown
 from configured_agent import AgentExecutionError, configured_agent
 from experiment_result import finish_experiment, record_creation, redact_credentials
+from kb_mywmk_agent import RAG_TOP_K, KnowledgeBaseAgent
 from openinference.instrumentation import suppress_tracing
+from rag_metrics import rag_end_to_end_latency_ms, rag_recall_at_k, rag_ttft_ms
 
 RUN_SETTINGS = {
     "concurrency": 1, "timeout": 120, "judge_timeout": 60,
@@ -217,12 +219,20 @@ async def _run(
             "grade_report": grade_report,
             **{
                 field: trace.raw[field]
-                for field in ("execution_events", "total_token_usage", "model_activity")
+                for field in ("execution_events", "total_token_usage", "model_activity", "rag_measurements")
                 if field in trace.raw
             },
         }, *credentials)
 
     experiment_name = args.name or f"{dataset.name} · {project_name}"
+    is_rag = isinstance(agent, KnowledgeBaseAgent)
+    evaluators: dict[str, ExperimentEvaluator] = {PRIMARY_METRIC: _correctness}
+    if is_rag:
+        evaluators.update(
+            rag_recall_at_k=rag_recall_at_k,
+            rag_ttft_ms=rag_ttft_ms,
+            rag_end_to_end_latency_ms=rag_end_to_end_latency_ms,
+        )
     with ExitStack() as tracing:
         def start_tracing(created: Experiment) -> None:
             record_creation(args.result_file, created)
@@ -245,7 +255,7 @@ async def _run(
         experiment = await client.experiments.run_experiment(
             dataset=dataset,
             task=run_case,
-            evaluators={PRIMARY_METRIC: _correctness},
+            evaluators=evaluators,
             experiment_name=experiment_name,
             experiment_metadata=redact_credentials({
                 **snapshot,
@@ -266,6 +276,7 @@ async def _run(
                 "primary_metric": PRIMARY_METRIC,
                 "generator_model": dataset.metadata.get("generator_model"),
                 "experiment_label": experiment_name,
+                **({"rag_recall_k": RAG_TOP_K} if is_rag else {}),
             }, *credentials),
             concurrency=RUN_SETTINGS["concurrency"],
             timeout=_AGENT_SECONDS + _JUDGE_SECONDS + _CLEANUP_SECONDS,

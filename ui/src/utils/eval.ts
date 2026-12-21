@@ -2,6 +2,8 @@ import type { Annotation, ExperimentRecord, ExperimentSummary, ResultSummary } f
 import { benchExperiments, type Benchmark } from "../data/benchmarks";
 import { dbAgentFromExperiment } from "./dbIdentity";
 
+export const RAG_METRICS = ["rag_recall_at_k", "rag_ttft_ms", "rag_end_to_end_latency_ms"];
+
 export function experimentRunCount(experiment: ExperimentSummary): number {
   const { recorded, duplicates, unexpected } = experiment.result_summary;
   return recorded + duplicates + unexpected;
@@ -117,6 +119,10 @@ export function formatMetricValue(name: string, value: number | null | undefined
   }
   if (name === "cost") return formatUsd(value);
   if (name === "wall_time") return `${value.toFixed(2)}s`;
+  if (name === "rag_recall_at_k") return value.toLocaleString("zh-CN", { style: "percent", maximumFractionDigits: 1 });
+  if (name === "rag_ttft_ms" || name === "rag_end_to_end_latency_ms") {
+    return `${value.toLocaleString("zh-CN", { maximumFractionDigits: 1 })} ms`;
+  }
   if (
     [
       "tool_call_count",

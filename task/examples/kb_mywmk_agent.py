@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import dataclass, field
-from time import time_ns
+from time import perf_counter_ns, time_ns
 from typing import Any
 
 import httpx
@@ -17,6 +17,7 @@ from opentelemetry import trace
 from opentelemetry.trace import StatusCode
 
 API_BASE = "https://kb.mywmk.website/api"
+RAG_TOP_K = 8
 _STREAM_INTERRUPTED = "知识库问答连接在结束事件前断开。"
 _tracer = trace.get_tracer(__name__)
 
@@ -26,8 +27,12 @@ class _RagStreamError(ValueError):
 
 
 async def _read_rag_result(
-    response: httpx.Response, events: list[tuple[int, dict[str, Any]]], access_token: str,
-) -> tuple[dict[str, Any], int]:
+    response: httpx.Response,
+    events: list[tuple[int, dict[str, Any]]],
+    access_token: str,
+    request_started_ns: int,
+) -> tuple[dict[str, Any], int, dict[str, Any]]:
+    measurements: dict[str, Any] = {"top_k": RAG_TOP_K}
     data: list[str] = []
     result = None
     result_received_at = 0
@@ -35,12 +40,13 @@ async def _read_rag_result(
         if line.startswith("data:"):
             data.append(line[5:].lstrip())
         elif not line and data:
+            latency_ms = (perf_counter_ns() - request_started_ns) / 1_000_000
             payload = "\n".join(data)
             data.clear()
             if payload == "[DONE]":
                 if result is None:
                     raise _RagStreamError("知识库响应没有返回最终结果。")
-                return result, result_received_at
+                return result, result_received_at, measurements
             message = json.loads(payload)
             if message["type"] == "error":
                 raise _RagStreamError("知识库服务返回问答错误。")
@@ -52,14 +58,25 @@ async def _read_rag_result(
                     "kind": message["kind"],
                     "elapsed_ms": message["elapsed_ms"],
                 }
+                event_data = message["data"]
                 details = {
                     key: value for key in ("final", "tool", "status")
-                    if isinstance(value := message["data"].get(key), (str, bool))
+                    if isinstance(value := event_data.get(key), (str, bool))
                 }
                 event.update(redact_credentials(details, access_token))
                 events.append((time_ns(), event))
-            if message["type"] == "result":
+                if event["kind"] == "tool_finished" and event_data.get("origin") == "program":
+                    ids = event_data.get("retrieval_document_ids")
+                    if isinstance(ids, list) and len(ids) <= RAG_TOP_K and all(
+                        type(item) is int and item > 0 for item in ids
+                    ):
+                        measurements["retrieved_document_ids"] = [str(item) for item in ids]
+            elif message["type"] == "answer_chunk":
+                if isinstance(text := message.get("text"), str) and text.strip():
+                    measurements.setdefault("ttft_ms", latency_ms)
+            elif message["type"] == "result":
                 result_received_at = time_ns()
+                measurements["end_to_end_ms"] = latency_ms
                 result = message
     raise _RagStreamError(_STREAM_INTERRUPTED)
 
@@ -75,7 +92,7 @@ class KnowledgeBaseAgent(AgentRunner):
             raise ValueError("该站点评测只支持固定知识库状态与关闭 rerank。")
         payload = {
             "query": task.instruction,
-            "top_k": 8,
+            "top_k": RAG_TOP_K,
             "knowledge_base_ids": list(self.knowledge_base_ids),
             "allow_web": False,
             "rerank": False,
@@ -101,13 +118,14 @@ class KnowledgeBaseAgent(AgentRunner):
             },
         ) as span:
             async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=10)) as client:
+                request_started_ns = perf_counter_ns()
                 async with client.stream("POST", url, json=payload, headers=headers) as response:
                     if response.status_code in (401, 403):
                         raise PermissionError("知识库令牌无效或账号没有该知识库的访问权限。")
                     response.raise_for_status()
                     try:
-                        result, result_received_at = await _read_rag_result(
-                            response, events, self.access_token,
+                        result, result_received_at, measurements = await _read_rag_result(
+                            response, events, self.access_token, request_started_ns,
                         )
                     except (_RagStreamError, httpx.ReadError, httpx.RemoteProtocolError) as exc:
                         reason = str(exc) if isinstance(exc, _RagStreamError) else _STREAM_INTERRUPTED
@@ -196,6 +214,7 @@ class KnowledgeBaseAgent(AgentRunner):
                 "tool_observation": observation,
                 "model_activity": activity,
                 "execution_events": [event for _, event in events],
+                "rag_measurements": measurements,
                 **({"total_token_usage": actual_tokens} if actual_tokens is not None else {}),
             },
         )

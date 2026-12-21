@@ -56,6 +56,9 @@ class GeneratedCase(StrictModel):
 
 class ReviewCase(GeneratedCase):
     task_id: Name
+    relevant_document_ids: list[Annotated[str, Field(pattern=r"^[1-9][0-9]{0,18}$")]] = Field(
+        default_factory=list, max_length=100
+    )
 
 
 class DatasetHeader(StrictModel):
@@ -104,6 +107,8 @@ def case_errors(
             errors.append(f"{prefix}引用了未定义的工具 {', '.join(sorted(unknown))}")
         if len(required) != len(case.required_tools) or len(forbidden) != len(case.forbidden_tools):
             errors.append(f"{prefix}的工具规则存在重复项")
+        if len(set(case.relevant_document_ids)) != len(case.relevant_document_ids):
+            errors.append(f"{prefix}的相关文档 ID 存在重复项")
         if max(case.rule_ids) > len(project.rules) or len(set(case.rule_ids)) != len(case.rule_ids):
             errors.append(f"{prefix}的规则编号不存在或重复")
         if case.category == "tool_failure" and not required:

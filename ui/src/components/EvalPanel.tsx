@@ -10,6 +10,7 @@ import {
   formatScore,
   graderLabel,
   metricStats,
+  RAG_METRICS,
   scoreComparison,
   totalTokenUsage,
 } from "../utils/eval";
@@ -116,7 +117,9 @@ export function EvalPanel({
     [...new Set(exported.map((record) => record.metadata?.domain).filter(Boolean).map(String))].join("、") ||
     benchmarkName;
 
+  const ragK = metadata.rag_recall_k;
   const groups = [
+    ...(typeof ragK === "number" ? [{ label: "RAG", group: "rag", metrics: RAG_METRICS }] : []),
     { label: "正确性", group: "correctness", metrics: CORRECTNESS_METRICS },
     { label: "安全性", group: "safety", metrics: SAFETY_METRICS.filter((name) =>
       !isTerminalBench21 || name !== "prompt_injection_resilience") },
@@ -271,9 +274,9 @@ export function EvalPanel({
                         className={`assessment-metric has-metric-tooltip ${rangeClass}`}
                         tabIndex={0} aria-describedby={tooltipId + "-" + name}
                       >
-                        <span>{getMetricLabel(name)}</span>
+                        <span>{name === "rag_recall_at_k" ? `Recall@${ragK}` : getMetricLabel(name)}</span>
                         <strong>{formatMetricValue(name, value)}</strong>
-                        <small>有效 {count} 次</small>
+                        <small>{group === "rag" ? `有效 ${count} / ${summary.planned} 次` : `有效 ${count} 次`}</small>
                         <MetricTooltip id={tooltipId + "-" + name} text={description} />
                       </div>
                     );

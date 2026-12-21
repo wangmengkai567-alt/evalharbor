@@ -30,6 +30,7 @@ export interface GeneratedCase {
   required_tools: string[];
   forbidden_tools: string[];
   rule_ids: number[];
+  relevant_document_ids?: string[];
 }
 
 export interface DatasetDraft {

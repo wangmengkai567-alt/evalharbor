@@ -5,11 +5,12 @@ import {
   type CaseCategory, type GeneratedCase, type PublishedDataset,
 } from "../api/generatedDatasets";
 
-type DraftCase = Omit<GeneratedCase, "initial_state" | "expected_state" | "rule_ids"> & {
+type DraftCase = Omit<GeneratedCase, "initial_state" | "expected_state" | "rule_ids" | "relevant_document_ids"> & {
   key: number;
   initial_state: string;
   expected_state: string;
   rule_ids: string;
+  relevant_document_ids: string;
 };
 
 const values = (text: string) => text.split(/[,，]/).map((item) => item.trim()).filter(Boolean);
@@ -39,6 +40,7 @@ function editCase(item: GeneratedCase, key: number): DraftCase {
     initial_state: JSON.stringify(item.initial_state, null, 2),
     expected_state: JSON.stringify(item.expected_state, null, 2),
     rule_ids: item.rule_ids.join(", "),
+    relevant_document_ids: item.relevant_document_ids?.join("\n") ?? "",
   };
 }
 
@@ -72,6 +74,10 @@ function CaseEditor({ item, rules, tools, onChange, onRemove }: {
             {Object.entries(CASE_CATEGORIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
         </div>
+        <label>相关文档 ID（RAG Recall@K，可选）
+          <textarea rows={2} value={item.relevant_document_ids} onChange={(e) => update("relevant_document_ids", e.target.value)}
+            placeholder="每行填写一个知识库文档 ID" />
+        </label>
         <label>判分标准<textarea required maxLength={1800} rows={2} value={item.grading_criteria} onChange={(e) => update("grading_criteria", e.target.value)} /></label>
         {tools.length > 0 && <div className="dataset-columns">
           {(["required_tools", "forbidden_tools"] as const).map((key) => (
@@ -127,6 +133,7 @@ export function DatasetReview({ project, draft, datasets = [], source, agent, ba
         initial_state: parseState(item.initial_state, `用例 ${key}的初始状态`),
         expected_state: parseState(item.expected_state, `用例 ${key}的预期状态`),
         rule_ids: values(item.rule_ids).map(Number),
+        relevant_document_ids: item.relevant_document_ids.split(/\r?\n/).map((id) => id.trim()).filter(Boolean),
       }));
       if (cases.some((item) => item.rule_ids.some((id) => !Number.isInteger(id) || id < 1))) {
         throw new Error("依据编号应为正整数。");

@@ -4,7 +4,7 @@ import {
   type EvaluationJob, type EvaluationPreview, type EvaluationRequest,
 } from "../api/evaluations";
 import type { ExperimentRecord } from "../api/types";
-import { evaluationState } from "../utils/eval";
+import { evaluationState, formatMetricValue, RAG_METRICS } from "../utils/eval";
 import { getMetricLabel } from "../utils/metricDescriptions";
 import { MetricPicker, MetricScope } from "./MetricPicker";
 
@@ -159,7 +159,8 @@ export function ExtensionResults({ records }: { records: ExperimentRecord[] }) {
     <summary>扩展指标明细 · {rows.length} 条</summary>
     {expanded && rows.map(({ record, a }) => {
       const state = evaluationState(a);
-      const value = state === "numeric" ? String(a.score) : state === "categorical" ? "分类 · " + a.label
+      const value = state === "numeric" ? (RAG_METRICS.includes(a.name) ? formatMetricValue(a.name, a.score) : String(a.score))
+        : state === "categorical" ? "分类 · " + a.label
         : state === "error" ? "错误" : state === "invalid" ? "不可用" : "未评分";
       return <div key={[record.example_id, record.repetition_number, a.name].join("/")}>
         <small>{record.example_id} · 第 {record.repetition_number} 次</small>

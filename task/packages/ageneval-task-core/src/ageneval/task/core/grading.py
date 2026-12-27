@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from math import isfinite
 from typing import Any, Literal
 
+from ageneval.task.core.result import FAILED_STATUSES
+
 GraderMode = Literal["posthoc", "inline"]
 GradeCallable = Callable[..., Any]
 GraderFactory = Callable[[Any], GradeCallable]
@@ -180,6 +182,20 @@ def _call_kwargs(
     return {name: available[name] for name in signature.parameters if name in available}
 
 
+def execution_failed(output: Mapping[str, Any]) -> bool:
+    return bool(output.get("error")) or output.get("status") in FAILED_STATUSES
+
+
+def _unscored(spec: GraderSpec) -> GradeReport:
+    return GradeReport(
+        label="unscored",
+        explanation="Agent execution failed",
+        official=spec.official,
+        source=spec.source,
+        version=spec.version,
+    )
+
+
 async def run_grader(
     spec: GraderSpec,
     *,
@@ -191,6 +207,8 @@ async def run_grader(
     runtime: Any | None = None,
 ) -> GradeReport:
     """Invoke a benchmark grader with the context parameters it declares."""
+    if execution_failed(output):
+        return _unscored(spec)
     grader = spec.resolve(runtime)
     value = grader(
         **_call_kwargs(
@@ -217,7 +235,9 @@ def platform_evaluator(spec: GraderSpec, runtime: Any | None = None) -> GradeCal
         metadata: dict,
     ) -> dict[str, Any]:
         embedded = (output or {}).get("grade_report")
-        if isinstance(embedded, Mapping):
+        if execution_failed(output or {}):
+            report = _unscored(spec)
+        elif isinstance(embedded, Mapping):
             report = normalize_grade(embedded, spec)
         elif spec.mode == "inline" and spec.summarize is not None:
             report = spec.summarize_inline(output or {})

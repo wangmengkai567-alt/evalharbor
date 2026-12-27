@@ -28,7 +28,13 @@ from a2e.server.api.routers.v1.datasets import DatasetExample
 from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.authorization import is_not_locked
 from a2e.server.bearer_auth import A2EUser
-from a2e.server.benchmark_outcomes import ExperimentStats, ResultSummary, experiment_stats
+from a2e.server.benchmark_outcomes import (
+    ExperimentStats,
+    ResultSummary,
+    experiment_stats,
+    export_output,
+    run_failed,
+)
 from a2e.server.dml_event import ExperimentInsertEvent
 from a2e.server.experiments.utils import generate_experiment_project_name
 
@@ -71,7 +77,7 @@ class Experiment(V1RoutesBaseModel):
     updated_at: datetime = Field(description="The last update timestamp of the experiment")
     example_count: int = Field(description="Number of examples in the experiment")
     result_summary: ResultSummary
-    successful_run_count: int = Field(description="Legacy count of runs without run-level errors")
+    successful_run_count: int = Field(description="Recorded runs without execution failures")
     failed_run_count: int = Field(description="Number of failed runs in the experiment")
     missing_run_count: int = Field(
         description="Number of missing (not yet executed) runs in the experiment"
@@ -90,9 +96,9 @@ def _experiment_response(exp: models.Experiment, stats: ExperimentStats) -> Expe
         created_at=exp.created_at,
         updated_at=exp.updated_at,
         example_count=summary.example_count,
-        successful_run_count=stats.legacy_successful,
-        failed_run_count=stats.legacy_failed,
-        missing_run_count=summary.planned - stats.legacy_successful - stats.legacy_failed,
+        successful_run_count=summary.succeeded + summary.unknown,
+        failed_run_count=summary.failed,
+        missing_run_count=summary.missing,
         result_summary=summary,
     )
 
@@ -871,6 +877,11 @@ async def get_experiment_json(
             trace = traces.get(run.trace_id) if run.trace_id else None
             annotations: list[dict[str, Any]] = []
             for annotation in run.annotations:
+                if (
+                    run_failed(run)
+                    and annotation.name == experiment.metadata_.get("primary_metric")
+                ):
+                    continue
                 if comparison:
                     annotations.append(_comparison_annotation(annotation))
                     continue
@@ -915,7 +926,7 @@ async def get_experiment_json(
                     input=revision.input,
                     reference_output=revision.output,
                     metadata=revision.metadata_,
-                    output=run.output["task_output"],
+                    output=export_output(run),
                     error=run.error,
                 )
             records.append(record)
@@ -974,11 +985,8 @@ async def get_experiment_csv(
         experiment, rows = await _get_experiment_runs_and_revisions(session, experiment_rowid)
         records = []
         for run, revision, in_plan in rows:
-            serialized_run_output = (
-                json.dumps(run.output["task_output"])
-                if isinstance(run.output["task_output"], dict)
-                else run.output["task_output"]
-            )
+            output = export_output(run)
+            serialized_run_output = json.dumps(output) if isinstance(output, dict) else output
             record = {
                 "experiment_id": experiment_id,
                 "primary_metric": experiment.metadata_.get("primary_metric"),
@@ -998,6 +1006,11 @@ async def get_experiment_csv(
                 "completion_token_count": run.completion_token_count,
             }
             for annotation in run.annotations:
+                if (
+                    run_failed(run)
+                    and annotation.name == experiment.metadata_.get("primary_metric")
+                ):
+                    continue
                 prefix = f"annotation_{annotation.name}"
                 record.update(
                     {

@@ -32,6 +32,26 @@ MESSAGES = {
 }
 
 
+def execution_failed(error: str | None, status: str | None, task_error: str | None) -> bool:
+    return bool(error or task_error) or status in (
+        "error", "failed", "timeout", "max_turns", "cancelled",
+    )
+
+
+def run_failed(run: ExperimentRun) -> bool:
+    output = run.output.get("task_output")
+    if not isinstance(output, dict):
+        return bool(run.error)
+    return execution_failed(run.error, output.get("status"), output.get("error"))
+
+
+def export_output(run: ExperimentRun) -> Any:
+    output = run.output["task_output"]
+    if run_failed(run) and isinstance(output, dict) and "grade_report" in output:
+        return {key: value for key, value in output.items() if key != "grade_report"}
+    return output
+
+
 def _valid(score: float | None, label: str | None, error: str | None, metadata: dict) -> bool:
     return (
         isinstance(score, (float, int))
@@ -165,7 +185,6 @@ class ExperimentStats:
             planned=len(examples) * self.repetitions,
             snapshot=snapshot,
         )
-        self.legacy_successful = self.legacy_failed = 0
         self.seen: set[tuple[int, int]] = set()
         self.runs: dict[int, _Run] = {}
         self.versions: set[str] = set()
@@ -185,8 +204,6 @@ class ExperimentStats:
         end_time: datetime,
         trace_id: str | None,
     ) -> None:
-        self.legacy_successful += int(error is None)
-        self.legacy_failed += int(error is not None)
         self.revision.update(
             str((uid, example, rep, end_time, trace_id, status, error, task_error)).encode()
         )
@@ -198,18 +215,12 @@ class ExperimentStats:
             result.duplicates += 1
             return
         self.seen.add((example, rep))
-        failed = bool(error or task_error) or status in (
-            "error",
-            "failed",
-            "timeout",
-            "max_turns",
-            "cancelled",
-        )
+        failed = execution_failed(error, status, task_error)
         succeeded = status == "ok" and not failed
         result.failed += int(failed)
         result.succeeded += int(succeeded)
         embedded = None
-        if isinstance(report, dict):
+        if not failed and isinstance(report, dict):
             embedded = self.reports.add(
                 example,
                 report.get("score"),
@@ -261,6 +272,8 @@ class ExperimentStats:
                 result.version_mismatches += 1
                 self.metrics[name].errors += 1
                 return
+        if run.failed:
+            return
         meta = {"grader_error": grader_error}
         if invalid is not None:
             meta["invalid_score"] = invalid

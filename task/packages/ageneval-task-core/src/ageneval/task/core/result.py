@@ -6,7 +6,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-Status = Literal["ok", "error", "max_turns"]
+Status = Literal["ok", "error", "max_turns", "timeout"]
+FAILED_STATUSES = ("error", "failed", "timeout", "max_turns", "cancelled")
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,14 @@ class ToolCall:
     arguments: Mapping[str, Any]
     result: Any = None
     error: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.error:
+            return
+        if isinstance(self.result, Mapping) and self.result.get("error"):
+            object.__setattr__(self, "error", str(self.result["error"]))
+        elif isinstance(self.result, str) and self.result.lstrip().lower().startswith("error:"):
+            object.__setattr__(self, "error", self.result.strip())
 
 
 @dataclass(frozen=True)
@@ -39,6 +48,10 @@ class TaskTrace:
     trace_id: str | None = None
     error: str | None = None
     raw: Mapping[str, Any] = field(default_factory=dict)
+
+    @property
+    def execution_error(self) -> str | None:
+        return self.error or (self.status if self.status in FAILED_STATUSES else None)
 
     @property
     def tool_observation(self) -> Mapping[str, Any]:

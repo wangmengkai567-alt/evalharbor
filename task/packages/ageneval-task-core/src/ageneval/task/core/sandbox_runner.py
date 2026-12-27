@@ -118,6 +118,8 @@ class SandboxScoringRunner(AgentRunner):
                         error=f"agent timed out after {agent_timeout}s",
                         raw={"agent_timed_out": True},
                     )
+                if trace.execution_error:
+                    return trace
                 model_patch = sb.exec(list(self.patch_cmd)).stdout
                 try:
                     if self.lifecycle_hook is not None:

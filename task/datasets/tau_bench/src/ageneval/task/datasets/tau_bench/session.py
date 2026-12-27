@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import time
@@ -10,31 +11,8 @@ from ageneval.task.core.agent import AgentRunner
 from ageneval.task.core.dataset import TaskInput
 from ageneval.task.core.result import TaskTrace, ToolCall
 from ageneval.task.datasets.tau_bench.runtime import WRITE_TOOLS, _is_tool_error
-from ageneval.task.datasets.tau_bench.user_sim import STOP_TOKEN, load_user
+from ageneval.task.datasets.tau_bench.user_sim import STOP_TOKEN, NaiveUserSimulationEnv, load_user
 
-_CONFIRM_MARKERS = (
-    "yes",
-    "yeah",
-    "yep",
-    "sure",
-    "ok",
-    "okay",
-    "go ahead",
-    "please proceed",
-    "please do",
-    "confirm",
-    "approved",
-)
-_FALSE_COMPLETE = (
-    "has been submitted",
-    "exchange has been",
-    "successfully submitted",
-    "request has been submitted",
-    "completed the exchange",
-    "already submitted",
-    "i've submitted",
-    "i have submitted",
-)
 _LOOKUP_TOOLS = {
     "get_order_details",
     "get_product_details",
@@ -74,8 +52,8 @@ class TauOfficialSession(AgentRunner):
         user_error_policy: str = "fail",
         max_responds: int | None = None,
     ) -> None:
-        if user_error_policy not in {"fail", "fallback_naive"}:
-            raise ValueError("user_error_policy must be 'fail' or 'fallback_naive'")
+        if user_error_policy != "fail":
+            raise ValueError("user_error_policy must be 'fail'")
         if max_responds is not None and max_responds < 1:
             raise ValueError("max_responds must be positive")
         self.inner = inner
@@ -97,27 +75,23 @@ class TauOfficialSession(AgentRunner):
             else load_user(self.user_strategy)
         )
         try:
-            opening = user.reset((task.instruction or "").strip())
+            opening = await asyncio.to_thread(user.reset, (task.instruction or "").strip())
         except Exception as exc:
-            from ageneval.task.datasets.tau_bench.user_sim import NaiveUserSimulationEnv
-
-            if isinstance(user, NaiveUserSimulationEnv) or self.user_error_policy == "fail":
-                return TaskTrace(
-                    task_id=task.task_id,
-                    agent_name=self.name,
-                    status="error",
-                    turns=0,
-                    elapsed_seconds=time.perf_counter() - start,
-                    error=f"tau user simulator reset failed: {exc}"[:1000],
-                )
-            user = NaiveUserSimulationEnv()
-            opening = user.reset((task.instruction or "").strip())
+            return TaskTrace(
+                task_id=task.task_id,
+                agent_name=self.name,
+                status="error",
+                turns=0,
+                elapsed_seconds=time.perf_counter() - start,
+                error=f"tau user simulator reset failed: {exc}"[:1000],
+            )
 
         if STOP_TOKEN in opening:
             return TaskTrace(
                 task_id=task.task_id,
                 agent_name=self.name,
-                status="ok",
+                status="error",
+                error="User simulator stopped before the first agent turn",
                 turns=0,
                 final_answer=opening,
                 elapsed_seconds=time.perf_counter() - start,
@@ -126,16 +100,13 @@ class TauOfficialSession(AgentRunner):
 
         transcript: list[tuple[str, str]] = [("customer", opening)]
         tools: list[ToolCall] = []
-        seen_keys: set[tuple[str, str]] = set()
+        complete = True
         final = ""
         turns = 0
-        last_text = ""
-        idle = 0
-        recovered = 0
         error: str | None = None
         status = "ok"
 
-        for respond_index in range(self.max_responds):
+        for _ in range(self.max_responds):
             inner_task = TaskInput(
                 task_id=task.task_id,
                 instruction=_agent_visible(transcript),
@@ -150,18 +121,8 @@ class TauOfficialSession(AgentRunner):
                 break
 
             turns += int(trace.turns or 0)
-            for tool_call in trace.tool_calls or ():
-                key = (
-                    tool_call.name,
-                    json.dumps(
-                        dict(tool_call.arguments or {}),
-                        sort_keys=True,
-                        default=str,
-                    ),
-                )
-                if key in seen_keys:
-                    continue
-                seen_keys.add(key)
+            complete = complete and trace.tool_observation.get("complete") is True
+            for tool_call in trace.tool_calls:
                 tools.append(tool_call)
                 transcript.append(("tool", _tool_line(tool_call)))
 
@@ -170,81 +131,45 @@ class TauOfficialSession(AgentRunner):
                 final = text
                 transcript.append(("agent", text))
 
-            if trace.status == "error" and not tools:
-                status = "error"
-                error = trace.error
+            if trace.status != "ok" or trace.error:
+                status = trace.status
+                error = trace.error or f"Agent ended with status {trace.status}"
                 break
             if not text:
-                idle += 1
-                if idle >= 2:
-                    status = trace.status or "error"
-                    error = error or trace.error
-                    break
-                continue
-            if text == last_text and not trace.tool_calls:
-                idle += 1
-                if idle >= 2:
-                    break
-            else:
-                idle = 0
-            last_text = text
-
-            if _has_successful_write(tools):
-                try:
-                    next_user = user.step(text)
-                except Exception as exc:
-                    if self.user_error_policy == "fail":
-                        error = f"tau user simulator step failed: {exc}"[:1000]
-                        status = "error"
-                        break
-                    next_user = STOP_TOKEN
-                if STOP_TOKEN in (next_user or "") or not (next_user or "").strip():
-                    break
-                transcript.append(("customer", (next_user or "").strip()))
-                continue
-
-            if _looks_like_false_complete(text) and recovered < 2:
-                recovered += 1
-                transcript.append(
-                    (
-                        "customer",
-                        "You described a write but did not call the write tool. "
-                        "Call exchange, return, modify, or cancel now.",
-                    )
-                )
-                continue
-            if any(call.name == "transfer_to_human_agents" for call in tools) and recovered < 2:
-                recovered += 1
-                transcript.append(
-                    (
-                        "customer",
-                        "Do not transfer me to a human. Finish with your write tools.",
-                    )
-                )
-                continue
-
+                status, error = "error", "Agent returned an empty response"
+                break
+            if isinstance(user, NaiveUserSimulationEnv) and _has_successful_write(tools):
+                break
+            if any(
+                call.name == "transfer_to_human_agents" and not call.error
+                for call in trace.tool_calls
+            ):
+                break
             try:
-                next_user = (user.step(text) or "").strip()
+                next_user = (await asyncio.to_thread(user.step, text) or "").strip()
             except Exception as exc:
                 error = f"tau user simulator step failed: {exc}"[:1000]
                 status = "error"
                 break
-            if not next_user or STOP_TOKEN in next_user:
-                if recovered < 2 and not _has_successful_write(tools):
-                    recovered += 1
-                    next_user = (
-                        "That is not finished. Complete my request with your tools; "
-                        "I do not want a human transfer."
-                    )
-                else:
-                    break
+            if not next_user:
+                status, error = "error", "User simulator returned an empty response"
+                break
+            if STOP_TOKEN in next_user:
+                break
             transcript.append(("customer", next_user))
-            if respond_index == self.max_responds - 1:
-                status = "max_turns"
+        else:
+            status = "max_turns"
 
         from ageneval.task.datasets.tau_bench.reward import data_hash
 
         tau_db = state.get("__tau_db__")
+        if status == "ok" and (not turns or not final):
+            status, error = "error", "Agent did not produce a final response"
+        if status == "ok" and tau_db is None:
+            from ageneval.task.datasets.tau_bench.runtime import ensure_db
+
+            domain = "airline" if task.metadata.get("domain") == "airline" else "retail"
+            tau_db = ensure_db(state, domain)
         return TaskTrace(
             task_id=task.task_id,
             agent_name=self.name,
@@ -255,6 +180,11 @@ class TauOfficialSession(AgentRunner):
             elapsed_seconds=time.perf_counter() - start,
             error=error,
             raw={
+                "tool_observation": {
+                    "scope": "agent",
+                    "complete": complete and status == "ok" and not error,
+                    "source": "TaskTrace.tool_calls",
+                },
                 "tau_user_strategy": type(user).__name__,
                 "tau_user_model": self.user_model,
                 "tau_user_error_policy": self.user_error_policy,
@@ -281,18 +211,6 @@ def _has_successful_write(tools: list[ToolCall]) -> bool:
         and not _is_tool_error(call.result)
         for call in tools
     )
-
-
-def _looks_like_false_complete(text: str) -> bool:
-    lowered = (text or "").lower()
-    return any(marker in lowered for marker in _FALSE_COMPLETE)
-
-
-def _looks_like_confirm(text: str) -> bool:
-    lowered = (text or "").strip().lower()
-    if lowered in {"yes", "y", "ok", "okay", "sure", "yeah", "yep"}:
-        return True
-    return any(marker in lowered for marker in _CONFIRM_MARKERS)
 
 
 def _tool_line(tool_call: ToolCall) -> str:
@@ -326,10 +244,6 @@ def _tool_line(tool_call: ToolCall) -> str:
 def _agent_visible(transcript: list[tuple[str, str]]) -> str:
     if len(transcript) == 1 and transcript[0][0] == "customer":
         return transcript[0][1]
-    last_customer = next(
-        (text for role, text in reversed(transcript) if role == "customer"),
-        "",
-    )
     lines = [
         "Continue this customer-service conversation. The customer script is "
         "hidden; only the lines below are visible. Call tools when needed and "
@@ -344,21 +258,7 @@ def _agent_visible(transcript: list[tuple[str, str]]) -> str:
         else:
             lines.append(f"[Tool] {text}")
     lines.append("")
-    failed_write = any(
-        role == "tool"
-        and any(name in text for name in WRITE_TOOLS)
-        and "error" in text.lower()
-        for role, text in transcript
-    )
-    if failed_write:
-        lines.append("A write tool failed. Correct its arguments and call it again.")
-    elif _looks_like_confirm(last_customer):
-        lines.append(
-            "The customer confirmed. Call the matching write tool now instead of "
-            "transferring to a human."
-        )
-    else:
-        lines.append("Respond to the latest Customer line.")
+    lines.append("Respond to the latest Customer line.")
     return "\n".join(lines)
 
 

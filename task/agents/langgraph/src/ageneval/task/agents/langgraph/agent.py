@@ -72,28 +72,21 @@ class LangGraphAgent(AgentRunner):
         graph = build_tau_graph(llm=llm, binding=self.binding, max_turns=self.max_turns)
 
         start = time.perf_counter()
+        final_state: dict[str, Any] = {}
+        error = None
         try:
             async with asyncio.timeout(run_deadline()):
-                final_state = await graph.ainvoke(
-                    {
-                        "task": task,
-                        "messages": [],
-                        "tool_calls": [],
-                        "final_answer": None,
-                        "turns": 0,
-                    }
-                )
+                # Keep completed nodes even if a later model request fails.
+                async for state in graph.astream(
+                    {"task": task, "tool_calls": [], "turns": 0},
+                    stream_mode="values",
+                    config={"recursion_limit": 2 * self.max_turns + 2},
+                ):
+                    final_state = state
         except Exception as exc:
-            elapsed = time.perf_counter() - start
             logger.exception("langgraph run failed on %s", task.task_id)
-            return TaskTrace(
-                task_id=task.task_id,
-                agent_name=self.name,
-                status="timeout" if isinstance(exc, TimeoutError) else "error",
-                turns=0,
-                elapsed_seconds=elapsed,
-                error=str(exc),
-            )
+            error = str(exc) or type(exc).__name__
+            status = "timeout" if isinstance(exc, TimeoutError) else "error"
         elapsed = time.perf_counter() - start
 
         tool_calls = tuple(
@@ -101,23 +94,33 @@ class LangGraphAgent(AgentRunner):
                 name=tc["name"],
                 arguments=tc.get("arguments", {}),
                 result=tc.get("result"),
+                error=tc.get("error"),
             )
             for tc in final_state.get("tool_calls", [])
         )
         final_answer = final_state.get("final_answer")
         turns = int(final_state.get("turns", 0))
-        status = (
-            "ok"
-            if final_answer is not None
-            else ("max_turns" if turns >= self.max_turns else "error")
-        )
+        if not error:
+            if final_answer:
+                status = "ok"
+            else:
+                status = "max_turns" if turns >= self.max_turns else "error"
+                error = "Agent returned no final answer"
         return TaskTrace(
             task_id=task.task_id,
             agent_name=self.name,
             status=status,
+            error=error,
             turns=turns,
             tool_calls=tool_calls,
             final_answer=final_answer,
+            raw={
+                "tool_observation": {
+                    "scope": "agent",
+                    "complete": status == "ok",
+                    "source": "TaskTrace.tool_calls",
+                },
+            },
             elapsed_seconds=elapsed,
         )
 

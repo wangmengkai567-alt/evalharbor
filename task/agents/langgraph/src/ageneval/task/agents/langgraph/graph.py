@@ -22,10 +22,9 @@ from ageneval.task.core import AgentBinding, TaskInput, ToolCall
 
 class TauGraphState(TypedDict, total=False):
     task: TaskInput
-    messages: list[Any]
     tool_calls: list[dict[str, Any]]
     final_answer: str | None
-    next_action: dict[str, Any] | None
+    actions: list[dict[str, Any]]
     turns: int
 
 
@@ -34,7 +33,8 @@ def build_tau_graph(*, llm: Any, binding: AgentBinding, max_turns: int = 8) -> A
     from langgraph.graph import END, START, StateGraph
 
     def _router(state: TauGraphState) -> dict[str, Any]:
-        return router_node(state=state, llm=llm, binding=binding)
+        result = router_node(state=state, llm=llm, binding=binding)
+        return {**result, "turns": state.get("turns", 0) + 1}
 
     def _executor(state: TauGraphState) -> dict[str, Any]:
         return executor_run(state=state, binding=binding)
@@ -43,13 +43,14 @@ def build_tau_graph(*, llm: Any, binding: AgentBinding, max_turns: int = 8) -> A
         return responder_node(state=state, llm=llm)
 
     def _branch_after_router(state: TauGraphState) -> str:
-        if state.get("final_answer") is not None:
-            return "responder"
-        if state.get("next_action"):
-            if int(state.get("turns", 0)) >= max_turns:
-                return "responder"
+        if state.get("actions"):
             return "executor"
+        if state["turns"] >= max_turns:
+            return END
         return "responder"
+
+    def _branch_after_executor(state: TauGraphState) -> str:
+        return END if state["turns"] >= max_turns else "router"
 
     graph = StateGraph(TauGraphState)
     graph.add_node("router", _router)
@@ -59,9 +60,9 @@ def build_tau_graph(*, llm: Any, binding: AgentBinding, max_turns: int = 8) -> A
     graph.add_conditional_edges(
         "router",
         _branch_after_router,
-        {"executor": "executor", "responder": "responder"},
+        ["executor", "responder", END],
     )
-    graph.add_edge("executor", "router")
+    graph.add_conditional_edges("executor", _branch_after_executor, ["router", END])
     graph.add_edge("responder", END)
     return graph.compile()
 

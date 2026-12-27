@@ -125,22 +125,9 @@ def official_tau_reward(
     domain: str | None = None,
 ) -> float:
     """Return the official binary pass^1 outcome."""
-    out = output or {}
-    exp = expected or {}
-    resolved = _resolve_domain(out, input or {}, domain)
-    gold_actions = list(exp.get("expected_actions") or ())
-    gold_outputs = list(exp.get("expected_outputs") or ())
-
-    gold_db = apply_gold_actions(resolved, gold_actions)
-    agent_hash = out.get("tau_data_hash")
-    if not agent_hash:
-        from ageneval.task.datasets.tau_bench.runtime import load_domain_data
-
-        agent_hash = data_hash(load_domain_data(resolved))
-
-    actions_ok = str(agent_hash) == data_hash(gold_db)
-    outputs_ok = _outputs_ok(gold_outputs, _agent_respond_text(out))
-    return 1.0 if actions_ok and outputs_ok else 0.0
+    return official_tau_reward_detail(
+        output=output, expected=expected, input=input, domain=domain
+    )["reward"]
 
 
 def official_tau_reward_detail(
@@ -153,14 +140,14 @@ def official_tau_reward_detail(
     """Return the official score with its database and response checks."""
     out = output or {}
     exp = expected or {}
+    agent_hash = out.get("tau_data_hash")
+    if out.get("error") or out.get("status", "ok") != "ok" or out.get("turns") == 0:
+        raise ValueError("Cannot grade an unsuccessful tau session")
+    if not agent_hash:
+        raise ValueError("Missing final tau database state")
     resolved = _resolve_domain(out, input or {}, domain)
     gold_db = apply_gold_actions(resolved, list(exp.get("expected_actions") or ()))
     gold_hash = data_hash(gold_db)
-    agent_hash = out.get("tau_data_hash")
-    if not agent_hash:
-        from ageneval.task.datasets.tau_bench.runtime import load_domain_data
-
-        agent_hash = data_hash(load_domain_data(resolved))
     actions_ok = str(agent_hash) == gold_hash
     outputs_ok = _outputs_ok(
         list(exp.get("expected_outputs") or ()),

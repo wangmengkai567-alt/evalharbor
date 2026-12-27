@@ -10,9 +10,12 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from ageneval.task.core.grading import GraderSpec
+
+_VERSION = "unofficial-combined-v2"
 
 
 def _field(value: Any, name: str, default: Any = None) -> Any:
@@ -22,7 +25,7 @@ def _field(value: Any, name: str, default: Any = None) -> Any:
 def _answer(value: Any) -> str:
     if isinstance(value, Mapping):
         value = value.get("final_answer", value.get("answer", ""))
-    text = str(value or "").strip()
+    text = str(value if value is not None else "").strip()
     if text.startswith("{"):
         try:
             decoded = json.loads(text)
@@ -63,7 +66,18 @@ def _tool_call(value: Any) -> tuple[str, Mapping[str, Any]]:
 
 def _arguments_match(actual: Mapping[str, Any], expected: Mapping[str, Any]) -> bool:
     """Treat expected arguments as required fields while allowing trace extras."""
-    return all(key in actual and actual[key] == value for key, value in expected.items())
+    for key, value in expected.items():
+        if key not in actual:
+            return False
+        observed = actual[key]
+        if isinstance(observed, str) and isinstance(value, str):
+            if key in {"topic", "city", "from_unit", "to_unit", "from_currency", "to_currency"}:
+                observed, value = observed.strip().casefold(), value.strip().casefold()
+            elif key == "expression":
+                observed, value = re.sub(r"\s+", "", observed), re.sub(r"\s+", "", value)
+        if isinstance(observed, bool) != isinstance(value, bool) or observed != value:
+            return False
+    return True
 
 
 def _action_metrics(output: Any, expected: Any) -> dict[str, float] | None:
@@ -76,7 +90,10 @@ def _action_metrics(output: Any, expected: Any) -> dict[str, float] | None:
     expected_calls = [_tool_call(value) for value in expected_values]
     actual_calls = [_tool_call(value) for value in actual_values]
 
-    unmatched = set(range(len(actual_calls)))
+    unmatched = {
+        i for i, call in enumerate(actual_values)
+        if not _field(call, "error") and not _field(_field(call, "result"), "error")
+    }
     matches = 0
     for expected_name, expected_arguments in expected_calls:
         for index in tuple(unmatched):
@@ -96,20 +113,40 @@ def _action_metrics(output: Any, expected: Any) -> dict[str, float] | None:
     }
 
 
+_NUMBER = re.compile(
+    r"(?<![\w.+-])(?<!\d,)[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:e[+-]?\d+)?"
+    r"(?!\w|[.,]\d)"
+)
+
+
+def _matches_reference(predicted: str, reference: str, conversion: bool) -> bool:
+    if not reference:
+        return False
+    if not _NUMBER.fullmatch(reference):
+        return re.search(r"(?<!\w)" + re.escape(reference) + r"(?!\w)", predicted) is not None
+    try:
+        target = Decimal(reference.replace(",", ""))
+        for match in _NUMBER.finditer(predicted):
+            value = Decimal(match.group().replace(",", ""))
+            if conversion:
+                # Conversion references specify their own display precision.
+                value = value.quantize(target, rounding=ROUND_HALF_UP)
+            if value == target:
+                return True
+    except InvalidOperation:
+        return False
+    return False
+
+
 def _answer_metric(output: Any, expected: Any) -> float | None:
     references = _as_sequence(_field(expected, "expected_outputs", ()))
-    references = [reference for reference in references if str(reference or "").strip()]
-    if not references:
+    answers = [text for reference in references if (text := _answer(reference))]
+    if not answers:
         return None
     predicted = _answer(output)
-    return float(
-        any(
-            (reference_text := _answer(reference))
-            and predicted
-            and (predicted == reference_text or reference_text in predicted)
-            for reference in references
-        )
-    )
+    actions = _as_sequence(_field(expected, "expected_actions", ()))
+    conversion = bool(actions) and _tool_call(actions[-1])[0] in {"convert_units", "convert_currency"}
+    return float(any(_matches_reference(predicted, ref, conversion) for ref in answers))
 
 
 def grade_traject_bench(
@@ -142,7 +179,7 @@ def grade_traject_bench(
             "explanation": "No expected actions or answer are available for local grading.",
             "official": False,
             "source": source,
-            "version": "unofficial-combined-v1",
+            "version": _VERSION,
         }
 
     score = sum(components) / len(components)
@@ -157,7 +194,7 @@ def grade_traject_bench(
         ),
         "official": False,
         "source": source,
-        "version": "unofficial-combined-v1",
+        "version": _VERSION,
     }
 
 
@@ -167,7 +204,7 @@ GRADER = GraderSpec(
     grade=grade_traject_bench,
     official=False,
     source="bigboss24/TRAJECT-Bench",
-    version="unofficial-combined-v1",
+    version=_VERSION,
     aliases=("tool_recall",),
 )
 

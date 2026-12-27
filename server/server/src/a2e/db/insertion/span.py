@@ -22,6 +22,30 @@ class ClearProjectSpansEvent(NamedTuple):
     project_rowid: int
 
 
+async def sync_run_tokens(session: AsyncSession, trace_ids: set[str]) -> None:
+    """Recompute from individual LLM spans, independent of upload order or retries."""
+    if not trace_ids:
+        return
+    span, trace, run = models.Span, models.Trace, models.ExperimentRun
+    totals = (
+        select(
+            trace.trace_id,
+            func.sum(span.llm_token_count_prompt).label("prompt"),
+            func.sum(span.llm_token_count_completion).label("completion"),
+        )
+        .join(span, span.trace_rowid == trace.id)
+        .where(trace.trace_id.in_(trace_ids), span.span_kind == "LLM")
+        .group_by(trace.trace_id)
+        .subquery()
+    )
+    await session.execute(
+        update(run)
+        .where(run.trace_id == totals.c.trace_id)
+        .values(prompt_token_count=totals.c.prompt, completion_token_count=totals.c.completion)
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def insert_span(
     session: AsyncSession,
     span: Span,

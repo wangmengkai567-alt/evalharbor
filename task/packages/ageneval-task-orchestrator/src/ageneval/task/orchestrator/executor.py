@@ -468,7 +468,7 @@ async def _execute_attempt(
                 output = _trace_output(trace)
                 grades: list[GradeResult] = []
                 graders = [GraderConfig.model_validate(item) for item in benchmark["graders"]]
-                if graders:
+                if graders and not trace.execution_error:
                     await hook("VERIFICATION_START")
                     try:
                         for grader in graders:
@@ -485,8 +485,8 @@ async def _execute_attempt(
                             )
                     finally:
                         await hook("VERIFICATION_END")
-                if trace.error:
-                    span.set_status(Status(StatusCode.ERROR, trace.error))
+                if trace.execution_error:
+                    span.set_status(Status(StatusCode.ERROR, trace.execution_error))
                 return trace, grades
 
         if timeout_seconds is None:
@@ -501,8 +501,9 @@ async def _execute_attempt(
         required_grade_error = next(
             (grade.error for grade in grades if grade.required and grade.error), None
         )
-        error = trace.error or required_grade_error
-        error_type = _classify_trace_error(trace.error) or (
+        execution_error = trace.execution_error
+        error = execution_error or required_grade_error
+        error_type = _classify_trace_error(execution_error) or (
             "GraderError" if required_grade_error else None
         )
         return TrialResult(

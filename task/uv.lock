@@ -995,10 +995,14 @@ version = "0.1.0"
 source = { editable = "datasets/tau_bench" }
 dependencies = [
     { name = "ageneval-task-core" },
+    { name = "openai" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "ageneval-task-core", editable = "packages/ageneval-task-core" }]
+requires-dist = [
+    { name = "ageneval-task-core", editable = "packages/ageneval-task-core" },
+    { name = "openai", specifier = ">=1.0" },
+]
 
 [[package]]
 name = "ageneval-task-tau2"

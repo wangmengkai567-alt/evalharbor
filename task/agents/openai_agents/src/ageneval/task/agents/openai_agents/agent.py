@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -64,12 +65,22 @@ class OpenAIAgentsAgent(AgentRunner):
     async def run(self, task: TaskInput) -> TaskTrace:
         start = time.perf_counter()
         recorder: list[ToolCall] = []
+        turns = 0
+        requested: Counter[str] = Counter()
         try:
             from agents.exceptions import MaxTurnsExceeded
             from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
             from openai import AsyncOpenAI
 
-            from agents import Agent, ModelSettings, Runner, function_tool
+            from agents import Agent, ModelSettings, RunHooks, Runner, function_tool
+
+            class TraceHooks(RunHooks):
+                async def on_llm_end(self, context: Any, agent: Any, response: Any) -> None:
+                    nonlocal turns
+                    turns += 1
+                    requested.update(
+                        item.name for item in response.output if item.type == "function_call"
+                    )
 
             api_key = self.api_key or os.environ.get("OPENAI_API_KEY")
             api_base = self.api_base or os.environ.get("OPENAI_API_BASE")
@@ -95,9 +106,13 @@ class OpenAIAgentsAgent(AgentRunner):
                 tools=tools,
             )
             async with asyncio.timeout(run_deadline()):
-                result = await Runner.run(agent, task.instruction, max_turns=self.max_turns)
-            final = str(getattr(result, "final_output", "") or "")
-            turns = len(getattr(result, "raw_responses", []) or []) or len(recorder)
+                result = await Runner.run(
+                    agent, task.instruction, max_turns=self.max_turns, hooks=TraceHooks()
+                )
+            final = str(result.final_output or "").strip()
+            complete = turns == len(result.raw_responses) and requested == Counter(
+                call.name for call in recorder
+            )
             return TaskTrace(
                 task_id=task.task_id,
                 agent_name=self.name,
@@ -105,6 +120,14 @@ class OpenAIAgentsAgent(AgentRunner):
                 turns=turns,
                 tool_calls=tuple(recorder),
                 final_answer=final or None,
+                error=None if final else "Agent returned no final answer",
+                raw={
+                    "tool_observation": {
+                        "scope": "agent",
+                        "complete": bool(final) and complete,
+                        "source": "TaskTrace.tool_calls",
+                    },
+                },
                 elapsed_seconds=time.perf_counter() - start,
             )
         except MaxTurnsExceeded:
@@ -112,7 +135,7 @@ class OpenAIAgentsAgent(AgentRunner):
                 task_id=task.task_id,
                 agent_name=self.name,
                 status="max_turns",
-                turns=self.max_turns,
+                turns=turns,
                 tool_calls=tuple(recorder),
                 elapsed_seconds=time.perf_counter() - start,
             )
@@ -123,7 +146,7 @@ class OpenAIAgentsAgent(AgentRunner):
                 task_id=task.task_id,
                 agent_name=self.name,
                 status="timeout" if isinstance(exc, TimeoutError) else "error",
-                turns=0,
+                turns=turns,
                 tool_calls=tuple(recorder),
                 elapsed_seconds=time.perf_counter() - start,
                 error=(str(exc) or type(exc).__name__)[:1000],

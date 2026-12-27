@@ -58,25 +58,28 @@ def router_node(*, state: dict[str, Any], llm: Any, binding: AgentBinding) -> di
 
         reply_text, native_calls = _invoke_llm_native(llm, system, user, tool_dicts, span)
         if native_calls:
-            tc = native_calls[0]
-            name = str(tc.get("name") or "")
-            args = unwrap_tool_kwargs(tc.get("args") if isinstance(tc.get("args"), dict) else {})
-            if name:
-                return {"next_action": {"name": name, "arguments": args}}
+            return {
+                "actions": [
+                    {"name": tc["name"], "arguments": unwrap_tool_kwargs(tc.get("args") or {})}
+                    for tc in native_calls
+                ]
+            }
         parsed = _parse_json(reply_text)
         if "action" in parsed:
             return {
-                "next_action": {
-                    "name": str(parsed["action"]),
-                    "arguments": unwrap_tool_kwargs(parsed.get("arguments") or {}),
-                },
+                "actions": [
+                    {
+                        "name": str(parsed["action"]),
+                        "arguments": unwrap_tool_kwargs(parsed.get("arguments") or {}),
+                    }
+                ],
             }
         if "final_answer" in parsed:
-            return {"final_answer": str(parsed["final_answer"]), "next_action": None}
+            return {"final_answer": str(parsed["final_answer"]), "actions": []}
         if reply_text.strip():
-            return {"final_answer": reply_text.strip(), "next_action": None}
+            return {"final_answer": reply_text.strip(), "actions": []}
         logger.warning("router got unstructured reply, terminating")
-        return {"final_answer": "(no answer)", "next_action": None}
+        return {"final_answer": None, "actions": []}
 
 
 def executor_run(*, state: dict[str, Any], binding: AgentBinding) -> dict[str, Any]:
@@ -86,10 +89,20 @@ def executor_run(*, state: dict[str, Any], binding: AgentBinding) -> dict[str, A
     in this graph. Wrapped in its own AGENT span so the trace clearly
     shows when each tool ran.
     """
-    action = state.get("next_action") or {}
+    tool_calls = list(state.get("tool_calls", []))
+    for action in state["actions"]:
+        tool_calls.append(_execute_action(state["task"], action, tool_calls, binding))
+    return {"tool_calls": tool_calls, "actions": []}
+
+
+def _execute_action(
+    task: TaskInput,
+    action: dict[str, Any],
+    history: list[dict[str, Any]],
+    binding: AgentBinding,
+) -> dict[str, Any]:
     name = str(action.get("name") or "noop")
     args = action.get("arguments", {}) or {}
-    task: TaskInput = state["task"]
 
     args_json = json.dumps(args, default=str)
     with _tracer.start_as_current_span("agent.executor") as span:
@@ -113,14 +126,14 @@ def executor_run(*, state: dict[str, Any], binding: AgentBinding) -> dict[str, A
                         arguments=dict(tc.get("arguments") or {}),
                         result=tc.get("result"),
                     )
-                    for tc in (state.get("tool_calls") or [])
+                    for tc in history
                 ]
                 available = [
                     str(openai_function(s).get("name") or "")
                     for s in (binding.tool_schemas or [])
                     if openai_function(s).get("name")
                 ]
-                text = execute_recorded_tool(
+                execute_recorded_tool(
                     tool_name=name,
                     kwargs=args if isinstance(args, dict) else {},
                     executor=binding.tool_executor,
@@ -128,31 +141,23 @@ def executor_run(*, state: dict[str, Any], binding: AgentBinding) -> dict[str, A
                     recorder=tmp,
                     available=available,
                 )
-                last = tmp[-1] if tmp else None
-                result = (
-                    last.result
-                    if last is not None and last.error is None
-                    else (last.result if last is not None else {"error": text})
-                )
-                if last is not None and last.error:
-                    result = last.result or {"error": last.error}
+                result, error = tmp[-1].result, tmp[-1].error
             except Exception as exc:
                 tool_span.record_exception(exc)
                 span.record_exception(exc)
-                result = {"error": str(exc)}
+                error = str(exc) or type(exc).__name__
+                result = {"error": error}
+            if error:
+                tool_span.set_status(trace_api.StatusCode.ERROR, "Tool returned an error")
+                if result is None:
+                    result = {"error": error}
             result_json = json.dumps(result, default=str)
             tool_span.set_attribute(SpanAttributes.OUTPUT_VALUE, result_json)
         span.set_attribute("tool.name", name)
         span.set_attribute("tool.parameters", args_json)
         span.set_attribute("tool.result", result_json)
 
-    tool_calls = list(state.get("tool_calls", []))
-    tool_calls.append({"name": name, "arguments": args, "result": result})
-    return {
-        "tool_calls": tool_calls,
-        "next_action": None,
-        "turns": int(state.get("turns", 0)) + 1,
-    }
+    return {"name": name, "arguments": args, "result": result, "error": error}
 
 
 def responder_node(*, state: dict[str, Any], llm: Any) -> dict[str, Any]:
@@ -177,7 +182,7 @@ def responder_node(*, state: dict[str, Any], llm: Any) -> dict[str, Any]:
             "Write the final answer only."
         )
         text = _invoke_llm(llm, system, user, span)
-        return {"final_answer": text.strip() or "(no answer)"}
+        return {"final_answer": text.strip() or None, "turns": state["turns"] + 1}
 
 
 # ─── helpers ──────────────────────────────────────────────────────────────────
@@ -210,23 +215,18 @@ def _invoke_llm_native(
     messages = [SystemMessage(content=system), HumanMessage(content=user)]
     try:
         ai_msg = llm.bind_tools(tool_dicts).invoke(messages)
+        if ai_msg.invalid_tool_calls:
+            raise ValueError("Model returned invalid tool calls")
     except Exception as exc:
         span.record_exception(exc)
         raise
     text = _message_text(ai_msg)
     calls = list(getattr(ai_msg, "tool_calls", None) or [])
-    if not text and not calls:
-        text = _complete_plain(llm, system, user)
     return text, calls
 
 
 def _complete_plain(llm: Any, system: str, user: str) -> str:
-    """Chat completion that keeps kimi-k3 ``reasoning_content``.
-
-    ``langchain_openai.ChatOpenAI`` drops hidden reasoning and can return
-    ``content=""`` with ``finish_reason=length`` after 4096 thinking tokens.
-    The official OpenAI client still exposes that text on the message.
-    """
+    """Only a visible assistant message can serve as the final answer."""
     from ageneval.task.core.budget import llm_timeout, max_tokens
     from openai import OpenAI
 
@@ -252,48 +252,19 @@ def _complete_plain(llm: Any, system: str, user: str) -> str:
         ],
         max_tokens=max_tokens(),
     )
-    msg = resp.choices[0].message
-    text = (msg.content or "").strip()
-    if text:
-        return text
-    dump = msg.model_dump() if hasattr(msg, "model_dump") else {}
-    for key_name in ("reasoning_content", "reasoning", "thinking"):
-        extra = dump.get(key_name)
-        if extra:
-            return str(extra).strip()
-    nested = dump.get("model_extra") or {}
-    if isinstance(nested, dict):
-        for key_name in ("reasoning_content", "reasoning", "thinking"):
-            extra = nested.get(key_name)
-            if extra:
-                return str(extra).strip()
-    return ""
+    return (resp.choices[0].message.content or "").strip()
 
 
 def _message_text(msg: Any) -> str:
-    """Visible reply, or kimi-k3 thinking if ``content`` is empty."""
-    content = getattr(msg, "content", "") or ""
+    """Read visible assistant text without using hidden reasoning as an answer."""
+    content = msg.content
     if isinstance(content, list):
-        parts: list[str] = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, dict):
-                text = block.get("text") or block.get("thinking") or block.get("reasoning_content")
-                if text:
-                    parts.append(str(text))
-        joined = "".join(parts).strip()
-        if joined:
-            return joined
-    elif str(content).strip():
-        return str(content)
-    extra = getattr(msg, "additional_kwargs", None) or {}
-    if isinstance(extra, dict):
-        for key in ("reasoning_content", "thinking", "text"):
-            text = extra.get(key)
-            if text:
-                return str(text).strip()
-    return str(content or "")
+        return "".join(
+            block if isinstance(block, str) else str(block.get("text") or "")
+            for block in content
+            if isinstance(block, (dict, str))
+        ).strip()
+    return str(content or "").strip()
 
 
 def _router_user_prompt(

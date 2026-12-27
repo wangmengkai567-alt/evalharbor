@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from collections import OrderedDict
 from datetime import datetime, timezone
@@ -773,8 +774,18 @@ def _get_span_status(obj: Span[Any]) -> Status:
         return Status(
             status_code=StatusCode.ERROR, description=f"{error.get('message')}: {error.get('data')}"
         )
-    else:
-        return Status(StatusCode.OK)
+    if isinstance(obj.span_data, FunctionSpanData):
+        output: Any = obj.span_data.output
+        if isinstance(output, str):
+            if output.lstrip().lower().startswith("error:"):
+                return Status(StatusCode.ERROR, description="Tool returned an error")
+            try:
+                output = json.loads(output)
+            except ValueError:
+                output = None
+        if isinstance(output, Mapping) and output.get("error"):
+            return Status(StatusCode.ERROR, description="Tool returned an error")
+    return Status(StatusCode.OK)
 
 
 def _flatten(

@@ -84,26 +84,20 @@ class LLMUserSimulationEnv:
         return self._generate()
 
     def _generate(self) -> str:
-        from ageneval.task.core.openai_compat import (
-            install_openai_compat,
-            rewrite_token_kwargs,
-        )
         from openai import OpenAI
 
-        install_openai_compat()
-        client = OpenAI(
+        with OpenAI(
             api_key=os.environ.get("OPENAI_API_KEY"),
             base_url=os.environ.get("OPENAI_API_BASE") or None,
-        )
-        kwargs = rewrite_token_kwargs(
-            {"model": self.model, "messages": self.messages, "max_tokens": 256}
-        )
-        response = client.chat.completions.create(**kwargs)
-        text = ""
-        if response.choices:
-            text = str(getattr(response.choices[0].message, "content", None) or "")
+        ) as client:
+            response = client.chat.completions.create(
+                model=self.model, messages=self.messages, max_tokens=256
+            )
+        text = response.choices[0].message.content if response.choices else None
+        if not text or not text.strip():
+            raise ValueError("User simulator returned no message")
         self.messages.append({"role": "assistant", "content": text})
-        return text.strip() or STOP_TOKEN
+        return text.strip()
 
 
 def load_user(

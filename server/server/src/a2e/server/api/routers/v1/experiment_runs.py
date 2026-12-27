@@ -11,10 +11,12 @@ from strawberry.relay import GlobalID
 from a2e.db import models
 from a2e.db.helpers import get_runs_with_incomplete_evaluations_query
 from a2e.db.insertion.helpers import OnConflict, insert_on_conflict
+from a2e.db.insertion.span import sync_run_tokens
 from a2e.db.models import ExperimentRunOutput
 from a2e.server.api.routers.v1.datasets import DatasetExample
 from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.authorization import is_not_locked
+from a2e.server.benchmark_outcomes import export_output
 from a2e.server.dml_event import ExperimentRunInsertEvent
 
 from .models import V1RoutesBaseModel
@@ -117,6 +119,7 @@ async def create_experiment_run(
                 trace_id and trace_id == existing_run.trace_id
                 and error is None and existing_run.output["task_output"] == task_output
             ):
+                await sync_run_tokens(session, {trace_id})
                 return CreateExperimentRunResponseBody(
                     data=CreateExperimentRunResponseBodyData(id=str(run_gid))
                 )
@@ -133,6 +136,8 @@ async def create_experiment_run(
                 "experiment_id": experiment_rowid,
                 "dataset_example_id": dataset_example_id,
                 "trace_id": trace_id,
+                "prompt_token_count": None,
+                "completion_token_count": None,
                 "output": ExperimentRunOutput(task_output=task_output),
                 "repetition_number": repetition_number,
                 "start_time": start_time,
@@ -145,6 +150,12 @@ async def create_experiment_run(
             on_conflict=OnConflict.DO_UPDATE,
         ).returning(models.ExperimentRun.id)
         id_ = await session.scalar(stmt)
+
+    # Both writers reconcile after commit so concurrent trace and run uploads
+    # cannot miss each other under read committed isolation.
+    if trace_id:
+        async with request.app.state.db() as session:
+            await sync_run_tokens(session, {trace_id})
 
     request.state.event_queue.put(ExperimentRunInsertEvent((id_,)))
     run_gid = GlobalID("ExperimentRun", str(id_))
@@ -265,7 +276,7 @@ async def list_experiment_runs(
                 experiment_id=str(experiment_gid),
                 dataset_example_id=str(example_gid),
                 repetition_number=exp_run.repetition_number,
-                output=exp_run.output.get("task_output"),
+                output=export_output(exp_run),
                 error=exp_run.error,
                 id=str(run_gid),
                 trace_id=exp_run.trace_id,
@@ -435,7 +446,7 @@ async def get_incomplete_evaluations(
                         id=str(run_globalid),
                         experiment_id=str(experiment_globalid),
                         dataset_example_id=str(example_globalid),
-                        output=run.output.get("task_output"),
+                        output=export_output(run),
                         repetition_number=run.repetition_number,
                         start_time=run.start_time,
                         end_time=run.end_time,

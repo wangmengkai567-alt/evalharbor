@@ -19,7 +19,7 @@ from a2e.db.insertion.helpers import (
     should_calculate_span_cost,
 )
 from a2e.db.insertion.session_annotation import SessionAnnotationQueueInserter
-from a2e.db.insertion.span import SpanInsertionEvent, insert_span
+from a2e.db.insertion.span import SpanInsertionEvent, insert_span, sync_run_tokens
 from a2e.db.insertion.span_annotation import SpanAnnotationQueueInserter
 from a2e.db.insertion.trace_annotation import TraceAnnotationQueueInserter
 from a2e.db.insertion.types import Insertables, Precursors
@@ -158,6 +158,7 @@ class BulkInserter:
         if not num_spans_to_insert or not self._spans:
             return
         project_ids = set()
+        usage_traces: set[str] = set()
         span_costs: list[models.SpanCost] = []
         try:
             start = perf_counter()
@@ -179,6 +180,8 @@ class BulkInserter:
                     if result is None:
                         continue
                     project_ids.add(result.project_rowid)
+                    if span.span_kind.value == "LLM":
+                        usage_traces.add(span.context.trace_id)
                     try:
                         if not should_calculate_span_cost(span.attributes):
                             continue
@@ -197,6 +200,9 @@ class BulkInserter:
                         span_cost.span_rowid = result.span_rowid
                         span_cost.trace_rowid = result.trace_rowid
                         span_costs.append(span_cost)
+            if usage_traces:
+                async with self._db() as session:
+                    await sync_run_tokens(session, usage_traces)
             BULK_LOADER_SPAN_INSERTION_TIME.observe(perf_counter() - start)
         except Exception:
             BULK_LOADER_SPAN_EXCEPTIONS.inc()

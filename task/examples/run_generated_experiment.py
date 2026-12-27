@@ -33,6 +33,25 @@ GRADE_VERSION = RUN_SETTINGS["grading_version"]
 PRIMARY_METRIC = RUN_SETTINGS["primary_metric"]
 
 
+def _same_json_value(actual: Any, expected: Any) -> bool:
+    """JSON numbers compare by value, but booleans are a distinct type."""
+    if isinstance(expected, dict):
+        return (
+            isinstance(actual, dict)
+            and actual.keys() == expected.keys()
+            and all(_same_json_value(actual[key], value) for key, value in expected.items())
+        )
+    if isinstance(expected, list):
+        return (
+            isinstance(actual, list)
+            and len(actual) == len(expected)
+            and all(_same_json_value(a, b) for a, b in zip(actual, expected, strict=True))
+        )
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return actual is expected
+    return actual == expected
+
+
 async def _grade(
     task: TaskInput,
     trace: TaskTrace,
@@ -58,7 +77,7 @@ async def _grade(
     if expected_state and isinstance(final_state, dict):
         different = [
             key for key, value in expected_state.items()
-            if key not in final_state or final_state[key] != value
+            if key not in final_state or not _same_json_value(final_state[key], value)
         ]
         if different:
             problems.append(f"最终状态不符合预期的字段 {', '.join(different)}")

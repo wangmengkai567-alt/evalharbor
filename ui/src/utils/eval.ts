@@ -153,10 +153,11 @@ export function totalTokenUsage(records: ExperimentRecord[]): number | null {
 }
 
 export function recordTokenUsage(record: ExperimentRecord): number | null {
+  const total = record.output?.total_token_usage;
+  if (typeof total === "number" && Number.isSafeInteger(total) && total >= 0) return total;
   const activity = record.output?.model_activity;
   if (activity && typeof activity === "object" && "aggregate" in activity && activity.aggregate === true) {
-    const total = record.output?.total_token_usage;
-    return typeof total === "number" && Number.isFinite(total) ? total : null;
+    return null;
   }
   const evaluated = annotationScore(record, "total_token_usage");
   if (evaluated != null) return evaluated;

@@ -36,10 +36,14 @@ def _trace(task: TaskInput, name: str, response: bytes | bytearray) -> TaskTrace
         if not isinstance(calls, list):
             raise ValueError
         tools = tuple(
-            ToolCall(name=call["name"], arguments=call.get("arguments", {}), result=call.get("result"))
+            ToolCall(
+                name=call["name"], arguments=call.get("arguments", {}),
+                result=call.get("result"), error=call.get("error"),
+            )
             for call in calls
             if isinstance(call, dict) and isinstance(call.get("name"), str)
             and isinstance(call.get("arguments", {}), dict)
+            and (call.get("error") is None or isinstance(call["error"], str))
         )
         if len(tools) != len(calls):
             raise ValueError

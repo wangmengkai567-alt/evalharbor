@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from strawberry.relay import GlobalID
 
+from a2e.db.helpers import FAILED_RUN_STATUSES
 from a2e.db.models import (
     Experiment,
     ExperimentDatasetExample,
@@ -33,9 +34,7 @@ MESSAGES = {
 
 
 def execution_failed(error: str | None, status: str | None, task_error: str | None) -> bool:
-    return bool(error or task_error) or status in (
-        "error", "failed", "timeout", "max_turns", "cancelled",
-    )
+    return bool(error or task_error) or status in FAILED_RUN_STATUSES
 
 
 def run_failed(run: ExperimentRun) -> bool:

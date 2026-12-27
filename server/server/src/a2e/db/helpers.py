@@ -519,6 +519,21 @@ def truncate_name(name: str, max_len: int = 63) -> str:
     return name
 
 
+FAILED_RUN_STATUSES = ("error", "failed", "timeout", "max_turns", "cancelled")
+
+
+def _run_without_execution_failure() -> sa.ColumnElement[bool]:
+    """Match execution_failed, including SDK outputs without a status field."""
+    run = models.ExperimentRun
+    return and_(
+        func.coalesce(run.error, "") == "",
+        func.coalesce(run.output[("task_output", "error")].as_string(), "") == "",
+        func.coalesce(run.output[("task_output", "status")].as_string(), "").not_in(
+            FAILED_RUN_STATUSES
+        ),
+    )
+
+
 def get_successful_run_counts_subquery(
     experiment_id: int,
     repetitions: int,
@@ -540,14 +555,13 @@ def get_successful_run_counts_subquery(
         - dataset_example_id: ID of the dataset example
         - successful_count: Count of successful runs for this example
     """
-    # Use CASE to count only successful runs (run exists AND error IS NULL)
     # Important: Must check that run exists (id IS NOT NULL) to distinguish
     # "no run" from "successful run" in the outer join
     successful_run_case = case(
         (
             and_(
                 models.ExperimentRun.id.is_not(None),  # Run exists
-                models.ExperimentRun.error.is_(None),  # No error (successful)
+                _run_without_execution_failure(),
             ),
             1,
         ),
@@ -565,6 +579,7 @@ def get_successful_run_counts_subquery(
             models.ExperimentRun,
             and_(
                 models.ExperimentRun.experiment_id == experiment_id,
+                models.ExperimentRun.repetition_number.between(1, repetitions),
                 models.ExperimentRun.dataset_example_id
                 == models.ExperimentDatasetExample.dataset_example_id,
             ),
@@ -710,7 +725,7 @@ def get_incomplete_repetitions_query(
                 models.ExperimentRun.dataset_example_id == expected_runs_cte.c.dataset_example_id,
                 models.ExperimentRun.repetition_number == expected_runs_cte.c.repetition_number,
                 # Only join successful runs
-                models.ExperimentRun.error.is_(None),
+                _run_without_execution_failure(),
             ),
         )
         .where(
@@ -792,7 +807,7 @@ def get_successful_experiment_runs_query(
     """
     Build a query for successful experiment runs with their dataset example revision IDs.
 
-    This query retrieves all experiment runs that completed successfully (error IS NULL)
+    This query retrieves experiment runs without top-level or task execution failures
     and joins them with the ExperimentDatasetExample table to get the revision IDs.
     Results are ordered by run ID ascending for consistent pagination.
 
@@ -809,7 +824,6 @@ def get_successful_experiment_runs_query(
         - dataset_example_revision_id: ID of the dataset example revision (int)
 
     Note:
-        - Only includes successful runs (error IS NULL)
         - Results ordered by run ID ascending for consistent pagination
         - When using limit, fetch one extra row to check if there's a next page
     """
@@ -829,7 +843,7 @@ def get_successful_experiment_runs_query(
         .where(
             and_(
                 models.ExperimentRun.experiment_id == experiment_id,
-                models.ExperimentRun.error.is_(None),  # Only successful task runs
+                _run_without_execution_failure(),
             )
         )
         .order_by(models.ExperimentRun.id.asc())
@@ -968,7 +982,7 @@ def get_runs_with_incomplete_evaluations_query(
         )
         .where(
             models.ExperimentRun.experiment_id == experiment_id,
-            models.ExperimentRun.error.is_(None),  # Only successful task runs
+            _run_without_execution_failure(),
             func.coalesce(successful_annotations_count.c.successful_count, 0)
             < len(evaluation_names),
         )

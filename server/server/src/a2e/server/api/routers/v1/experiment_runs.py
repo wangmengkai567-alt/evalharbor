@@ -4,7 +4,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from starlette.requests import Request
 from strawberry.relay import GlobalID
 
@@ -16,7 +16,7 @@ from a2e.db.models import ExperimentRunOutput
 from a2e.server.api.routers.v1.datasets import DatasetExample
 from a2e.server.api.types.node import from_global_id_with_expected_type
 from a2e.server.authorization import is_not_locked
-from a2e.server.benchmark_outcomes import export_output
+from a2e.server.benchmark_outcomes import export_output, run_failed
 from a2e.server.dml_event import ExperimentRunInsertEvent
 
 from .models import V1RoutesBaseModel
@@ -97,59 +97,65 @@ async def create_experiment_run(
         )
 
     trace_id = request_body.trace_id
-    task_output = request_body.output
-    repetition_number = request_body.repetition_number
-    start_time = request_body.start_time
-    end_time = request_body.end_time
-    error = request_body.error
-
+    run_key = {
+        "experiment_id": experiment_rowid,
+        "dataset_example_id": dataset_example_id,
+        "repetition_number": request_body.repetition_number,
+    }
+    values = {
+        "trace_id": trace_id,
+        "prompt_token_count": None,
+        "completion_token_count": None,
+        "output": ExperimentRunOutput(task_output=request_body.output),
+        "start_time": request_body.start_time,
+        "end_time": request_body.end_time,
+        "error": request_body.error,
+    }
     async with request.app.state.db() as session:
-        # Check if a record already exists
-        existing_run = await session.scalar(
-            select(models.ExperimentRun)
-            .where(models.ExperimentRun.experiment_id == experiment_rowid)
-            .where(models.ExperimentRun.dataset_example_id == dataset_example_id)
-            .where(models.ExperimentRun.repetition_number == repetition_number)
-        )
-
-        if existing_run is not None and existing_run.error is None:
-            run_gid = GlobalID("ExperimentRun", str(existing_run.id))
-            # The original response may have been lost after commit.
+        # Never overwrite a concurrent success. SQLite serializes the insert;
+        # PostgreSQL locks the conflicting row before the retry decision.
+        stmt = insert_on_conflict(
+            {**run_key, **values},
+            table=models.ExperimentRun,
+            dialect=request.app.state.db.dialect,
+            unique_by=list(run_key),
+            on_conflict=OnConflict.DO_NOTHING,
+        ).returning(models.ExperimentRun.id)
+        id_ = await session.scalar(stmt)
+        if id_ is None:
+            existing = await session.scalar(
+                select(models.ExperimentRun).filter_by(**run_key).with_for_update()
+            )
+            if existing is None:
+                raise HTTPException(409, "Experiment run was removed during submission")
+            id_ = existing.id
+            run_gid = GlobalID("ExperimentRun", str(id_))
             if (
-                trace_id and trace_id == existing_run.trace_id
-                and error is None and existing_run.output["task_output"] == task_output
+                trace_id and trace_id == existing.trace_id
+                and request_body.error == existing.error
+                and existing.output["task_output"] == request_body.output
             ):
                 await sync_run_tokens(session, {trace_id})
                 return CreateExperimentRunResponseBody(
                     data=CreateExperimentRunResponseBodyData(id=str(run_gid))
                 )
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"Experiment run {run_gid} already exists with a successful result "
-                    "and cannot be updated"
-                ),
+            if not run_failed(existing):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Experiment run {run_gid} already exists with a successful result "
+                        "and cannot be updated"
+                    ),
+                )
+            # The previous attempt's annotations cannot grade the new output.
+            await session.execute(
+                delete(models.ExperimentRunAnnotation).where(
+                    models.ExperimentRunAnnotation.experiment_run_id == id_
+                )
             )
-        # Either no record exists, or existing record has an error - proceed with upsert
-        stmt = insert_on_conflict(
-            {
-                "experiment_id": experiment_rowid,
-                "dataset_example_id": dataset_example_id,
-                "trace_id": trace_id,
-                "prompt_token_count": None,
-                "completion_token_count": None,
-                "output": ExperimentRunOutput(task_output=task_output),
-                "repetition_number": repetition_number,
-                "start_time": start_time,
-                "end_time": end_time,
-                "error": error,
-            },
-            table=models.ExperimentRun,
-            dialect=request.app.state.db.dialect,
-            unique_by=["experiment_id", "dataset_example_id", "repetition_number"],
-            on_conflict=OnConflict.DO_UPDATE,
-        ).returning(models.ExperimentRun.id)
-        id_ = await session.scalar(stmt)
+            await session.execute(
+                update(models.ExperimentRun).where(models.ExperimentRun.id == id_).values(values)
+            )
 
     # Both writers reconcile after commit so concurrent trace and run uploads
     # cannot miss each other under read committed isolation.

@@ -63,8 +63,8 @@ async def primary_plan(
         async with db() as session:
             experiment = await session.get_one(Experiment, eid)
             generator = experiment.metadata_.get("generator_model")
-        if not generator:
-            raise HTTPException(422, "无法确认原测试集生成模型。")
+            if not generator and experiment.metadata_.get("generator_profile"):
+                raise HTTPException(422, "无法确认原测试集生成模型。")
         judge = await resolve_profile(
             db,
             ProfileChoice(id=saved["id"], version=saved["version"]),

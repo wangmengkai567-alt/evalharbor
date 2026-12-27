@@ -846,6 +846,8 @@ def _classify_execution_result(value: Any) -> str | None:
     Follows BFCL (ICML 2025) Executable Function Evaluation: the environment must
     complete the invocation. ToolSandbox-style exceptions are typed from the observation.
     """
+    if isinstance(value, str) and value.lstrip().lower().startswith("error:"):
+        value = {"error": value}
     blobs = _walk_result_dicts(value)
     for blob in blobs:
         err = blob.get("error")
@@ -904,6 +906,10 @@ def make_tool_execution_error_rate(
         calls = [_as_dict(call) for call in (enriched.get("tool_calls_full") or [])]
         results: list[Any] = []
         for call in calls:
+            error = call.get("error")
+            if isinstance(error, str) and error.strip():
+                results.append({"error": error})
+                continue
             result = call.get("result")
             if result is None:
                 result = call.get("output")

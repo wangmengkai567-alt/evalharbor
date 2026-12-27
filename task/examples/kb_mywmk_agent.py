@@ -70,7 +70,7 @@ async def _read_rag_result(
                     if isinstance(ids, list) and len(ids) <= RAG_TOP_K and all(
                         type(item) is int and item > 0 for item in ids
                     ):
-                        measurements["retrieved_document_ids"] = [str(item) for item in ids]
+                        measurements.setdefault("retrieved_document_ids", [str(item) for item in ids])
             elif message["type"] == "answer_chunk":
                 if isinstance(text := message.get("text"), str) and text.strip():
                     measurements.setdefault("ttft_ms", latency_ms)

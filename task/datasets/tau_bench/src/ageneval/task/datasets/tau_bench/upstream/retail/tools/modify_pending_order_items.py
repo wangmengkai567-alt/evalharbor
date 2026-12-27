@@ -1,17 +1,18 @@
 # Copyright Sierra
 
 import json
-from typing import Any, Dict, List
+from typing import Any
+
 from ageneval.task.datasets.tau_bench.upstream.tool import Tool
 
 
 class ModifyPendingOrderItems(Tool):
     @staticmethod
     def invoke(
-        data: Dict[str, Any],
+        data: dict[str, Any],
         order_id: str,
-        item_ids: List[str],
-        new_item_ids: List[str],
+        item_ids: list[str],
+        new_item_ids: list[str],
         payment_method_id: str,
     ) -> str:
         products, orders, users = data["products"], data["orders"], data["users"]
@@ -34,8 +35,8 @@ class ModifyPendingOrderItems(Tool):
             return "Error: the number of items to be exchanged should match"
 
         diff_price = 0
-        for item_id, new_item_id in zip(item_ids, new_item_ids):
-            item = [item for item in order["items"] if item["item_id"] == item_id][0]
+        for item_id, new_item_id in zip(item_ids, new_item_ids, strict=True):
+            item = next(item for item in order["items"] if item["item_id"] == item_id)
             product_id = item["product_id"]
             if not (
                 new_item_id in products[product_id]["variants"]
@@ -72,8 +73,8 @@ class ModifyPendingOrderItems(Tool):
             payment_method["balance"] = round(payment_method["balance"], 2)
 
         # Modify the order
-        for item_id, new_item_id in zip(item_ids, new_item_ids):
-            item = [item for item in order["items"] if item["item_id"] == item_id][0]
+        for item_id, new_item_id in zip(item_ids, new_item_ids, strict=True):
+            item = next(item for item in order["items"] if item["item_id"] == item_id)
             item["item_id"] = new_item_id
             item["price"] = products[item["product_id"]]["variants"][new_item_id][
                 "price"
@@ -86,7 +87,7 @@ class ModifyPendingOrderItems(Tool):
         return json.dumps(order)
 
     @staticmethod
-    def get_info() -> Dict[str, Any]:
+    def get_info() -> dict[str, Any]:
         return {
             "type": "function",
             "function": {

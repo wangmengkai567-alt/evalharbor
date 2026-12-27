@@ -12,13 +12,12 @@ from __future__ import annotations
 
 from typing import Any, TypedDict
 
-from ageneval.task.core import AgentBinding, TaskInput, ToolCall
-
 from ageneval.task.agents.langgraph.nodes import (
     executor_run,
     responder_node,
     router_node,
 )
+from ageneval.task.core import AgentBinding, TaskInput, ToolCall
 
 
 class TauGraphState(TypedDict, total=False):
@@ -67,4 +66,4 @@ def build_tau_graph(*, llm: Any, binding: AgentBinding, max_turns: int = 8) -> A
     return graph.compile()
 
 
-__all__ = ["build_tau_graph", "TauGraphState", "ToolCall"]
+__all__ = ["TauGraphState", "ToolCall", "build_tau_graph"]

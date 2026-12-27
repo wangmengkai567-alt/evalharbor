@@ -10,10 +10,10 @@ accessor. The agent works directly inside the task's container; the dataset's
 from __future__ import annotations
 
 import logging
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from ageneval.task.core import AgentBinding
-
 from ageneval.task.datasets.terminal_bench_2.tools import get_tool_schemas
 
 logger = logging.getLogger(__name__)
@@ -67,7 +67,7 @@ def _editor(sb, args: Mapping[str, Any]) -> dict[str, Any]:
     if cmd == "view":
         try:
             content = sb.read_file(path, text=True)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return {"error": f"cannot read {path}: {exc}"}
         rng = args.get("view_range")
         lines = str(content).splitlines()
@@ -84,7 +84,7 @@ def _editor(sb, args: Mapping[str, Any]) -> dict[str, Any]:
         try:
             sb.write_file(path, str(args.get("file_text", "")))
             return {"ok": True, "created": path}
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return {"error": f"cannot create {path}: {exc}"}
 
     if cmd == "str_replace":
@@ -92,7 +92,7 @@ def _editor(sb, args: Mapping[str, Any]) -> dict[str, Any]:
         new = str(args.get("new_str", ""))
         try:
             content = str(sb.read_file(path, text=True))
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return {"error": f"cannot read {path}: {exc}"}
         count = content.count(old)
         if count == 0:
@@ -107,7 +107,7 @@ def _editor(sb, args: Mapping[str, Any]) -> dict[str, Any]:
         new = str(args.get("new_str", ""))
         try:
             content = str(sb.read_file(path, text=True))
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return {"error": f"cannot read {path}: {exc}"}
         lines = content.splitlines()
         lines[line:line] = new.splitlines()

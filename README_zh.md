@@ -77,6 +77,20 @@ HTTP 和本地命令收到的数据包含 `instruction`（问题）、`task_id`�
 - `monitor/` 采集 OpenTelemetry 和 OpenInference 轨迹。[观测埋点](monitor/README.md)
 - `eval/` 提供针对已保存运行与轨迹的评测器。[评测命令行](eval/README.md)
 
+### 本地检查
+
+从仓库根目录运行下列命令，使用 Python 3.12 和锁定的依赖。`task` 默认覆盖任务、`eval/test` 和根目录 `tests`。`monitor` 和 `eval/packages` 的集成测试按各包的依赖单独运行。Terminal-Bench 的验证脚本只在任务容器中运行。
+
+```sh
+uv sync --project task --locked --all-packages --python 3.12
+uv run --directory task --frozen --no-sync python -m pytest -q
+uv run --directory eval/packages/a2e-evals --project ../../../task --frozen --no-sync python -m pytest -q
+uv sync --project server --locked --package a2e-server --group sdk-canary --python 3.12
+uv run --directory server/server --project .. --frozen --no-sync python -m pytest -q
+uv run --directory server/packages/a2e-client --project ../.. --frozen --no-sync python -m pytest -q
+uv run --directory server/packages/a2e-client --project ../.. --frozen --no-sync python -m pytest -q tests/canary
+```
+
 ## 许可证与致谢
 
 EvalHarbor 使用 [MIT 许可证](LICENSE)。项目基于 [A²E](https://github.com/datamllab/A2E)，并借鉴了 [OpenInference](https://github.com/Arize-ai/openinference) 和 [Phoenix](https://github.com/Arize-ai/phoenix)。使用原始评测引擎开展研究时，可引用 [A²E 论文](https://arxiv.org/abs/2608.07346)。

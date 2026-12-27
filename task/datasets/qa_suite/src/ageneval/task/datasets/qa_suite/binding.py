@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from ageneval.task.core import AgentBinding
-
 from ageneval.task.datasets.qa_suite.benchmarks import BENCHMARKS
 
 _PROMPTS = {

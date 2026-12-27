@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any, Iterator, Sequence
+from typing import Any
 
 from ageneval.task.core.dataset import Dataset, TaskInput
-
 from ageneval.task.datasets.qa_suite.benchmarks import BBH_CONFIGS, BENCHMARKS, QABenchmark
 
 logger = logging.getLogger(__name__)
@@ -45,7 +45,7 @@ def _load_hf(hf_id: str, hf_config: str | None, split: str):
 
     try:
         return load_dataset(hf_id, hf_config, split=split, streaming=False)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         # Older script-based datasets demand trust_remote_code; retry once.
         if "trust_remote_code" in str(exc).lower():
             return load_dataset(
@@ -153,7 +153,7 @@ def load_qa_tasks(
                 break
             try:
                 ds = _load_hf(cfg.hf_id, cfg_name, use_split)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("bbh config %s unavailable (%s)", cfg_name, str(exc)[:120])
                 continue
             take = per_cfg if per_cfg is not None else None
@@ -195,7 +195,7 @@ def _bbh_configs_to_load() -> list[str]:
     for name in BBH_CONFIGS:
         try:
             _load_hf("lukaemon/bbh", name, "test")
-        except Exception:  # noqa: BLE001
+        except Exception:
             continue
         available.append(name)
     return available or ["boolean_expressions"]

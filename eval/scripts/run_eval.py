@@ -1,9 +1,8 @@
 """Top-level A2E evaluation runner.
 
-Run from `/home/yuchenyue/A2E/server` so the A2E server package environment
-is active, for example:
+Run from the repository root with the server environment.
 
-    uv run python /home/yuchenyue/A2E/eval/scripts/run_eval.py --part all --experiment-id EXP_ID
+    uv run --project server python eval/scripts/run_eval.py --part all --experiment-id EXP_ID
 """
 
 from __future__ import annotations

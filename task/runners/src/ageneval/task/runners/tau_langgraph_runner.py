@@ -1,9 +1,10 @@
-"""One-shot runner for τ-bench × langgraph multi-agent."""
+"""One-shot runner for τ-bench with langgraph multi-agent."""
 
 from __future__ import annotations
 
 import asyncio
-from typing import Literal, Sequence
+from collections.abc import Sequence
+from typing import Literal
 
 from ageneval.task.core import (
     ExperimentRunner,

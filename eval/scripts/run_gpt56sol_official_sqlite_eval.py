@@ -4,10 +4,7 @@
 Reads experiment_runs/spans from a local SQLite copy, runs AEP evaluators in-process,
 and upserts experiment_run_annotations directly (without starting the EvalHarbor HTTP server).
 
-Typical layout:
-  - Source (read-only): .../zhangmingxuan/gpt-5.6-sol/trajectories/*.db
-  - Working copy:       .../yuchenyue/AEP/gpt56sol-eval/gpt56sol-full-writable.db
-  - GPFS output:        .../yuchenyue/gpt-5.6-sol-eval/trajectories/*-evaluated.db
+Use a writable copy of the exported database and keep the source read-only.
 """
 
 from __future__ import annotations
@@ -51,8 +48,8 @@ LOGGER = logging.getLogger("gpt56sol_sqlite_eval")
 
 
 def _load_env_file(path: str | None) -> None:
-    env_path = path or os.getenv("AEP_EVAL_ENV_FILE") or "/home/yuchenyue/AE2-prep-e2e-latest/.env"
-    if not os.path.isfile(env_path):
+    env_path = path or os.getenv("AEP_EVAL_ENV_FILE")
+    if not env_path:
         return
     for line in Path(env_path).read_text(encoding="utf-8").splitlines():
         line = line.strip()

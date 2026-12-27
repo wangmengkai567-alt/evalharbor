@@ -34,10 +34,10 @@ def _cmd_spec(instance: dict) -> dict:
 
 def _cmd_parse(instance: dict, log_file: str) -> dict:
     from swebench.harness.grading import (
+        ResolvedStatus,
         get_eval_tests_report,
         get_logs_eval,
         get_resolution_status,
-        ResolvedStatus,
     )
 
     spec = _make_spec(instance)
@@ -52,9 +52,9 @@ def _cmd_parse(instance: dict, log_file: str) -> dict:
     report = get_eval_tests_report(status_map, gold)
     try:
         status = get_resolution_status(report)
-    except Exception:  # noqa: BLE001 — defensive: treat unscoreable report as unresolved
+    except Exception:
         status = "NO"
-    full = getattr(ResolvedStatus, "FULL")
+    full = ResolvedStatus.FULL
     full_val = getattr(full, "value", full)
     # Per-category pass counts: FAIL_TO_PASS = the bug's target tests that must
     # flip fail->pass; PASS_TO_PASS = regression tests that must stay passing.

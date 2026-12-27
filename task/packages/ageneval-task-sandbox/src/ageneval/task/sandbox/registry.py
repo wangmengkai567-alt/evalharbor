@@ -8,20 +8,20 @@ Mirrors inspect_ai's ``@sandboxenv`` decorator + ``registry_find_sandboxenv``
 from __future__ import annotations
 
 import logging
-from typing import Callable, Type
+from collections.abc import Callable
 
 from ageneval.task.sandbox.environment import SandboxEnvironment
 from ageneval.task.sandbox.spec import SandboxSpec
 
 logger = logging.getLogger(__name__)
 
-_REGISTRY: dict[str, Type[SandboxEnvironment]] = {}
+_REGISTRY: dict[str, type[SandboxEnvironment]] = {}
 
 
-def sandboxenv(name: str) -> Callable[[Type[SandboxEnvironment]], Type[SandboxEnvironment]]:
+def sandboxenv(name: str) -> Callable[[type[SandboxEnvironment]], type[SandboxEnvironment]]:
     """Class decorator: register a SandboxEnvironment subclass under ``name``."""
 
-    def wrapper(cls: Type[SandboxEnvironment]) -> Type[SandboxEnvironment]:
+    def wrapper(cls: type[SandboxEnvironment]) -> type[SandboxEnvironment]:
         cls.type = name
         _REGISTRY[name] = cls
         return cls
@@ -29,12 +29,12 @@ def sandboxenv(name: str) -> Callable[[Type[SandboxEnvironment]], Type[SandboxEn
     return wrapper
 
 
-def find_sandboxenv(type: str) -> Type[SandboxEnvironment]:
+def find_sandboxenv(type: str) -> type[SandboxEnvironment]:
     """Look up a registered provider class by name, else raise a clear error."""
     # Import side-effect: ensure built-in providers are registered. Done lazily
     # to avoid an import cycle (providers import this module).
     if not _REGISTRY:
-        from ageneval.task.sandbox import local, docker  # noqa: F401
+        from ageneval.task.sandbox import docker, local  # noqa: F401
 
     cls = _REGISTRY.get(type)
     if cls is None:

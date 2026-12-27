@@ -1,4 +1,4 @@
-"""End-to-end τ-bench × langgraph multi-agent smoke runner.
+"""End-to-end τ-bench with langgraph multi-agent smoke runner.
 
 Run with a2e already serving and an OpenAI-compatible endpoint:
 

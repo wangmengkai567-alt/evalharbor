@@ -84,12 +84,11 @@ class LLMUserSimulationEnv:
         return self._generate()
 
     def _generate(self) -> str:
-        from openai import OpenAI
-
         from ageneval.task.core.openai_compat import (
             install_openai_compat,
             rewrite_token_kwargs,
         )
+        from openai import OpenAI
 
         install_openai_compat()
         client = OpenAI(
@@ -121,9 +120,9 @@ def load_user(
 
 
 __all__ = [
+    "STOP_TOKEN",
     "LLMUserSimulationEnv",
     "NaiveUserSimulationEnv",
-    "STOP_TOKEN",
     "UserSimulationEnv",
     "load_user",
 ]

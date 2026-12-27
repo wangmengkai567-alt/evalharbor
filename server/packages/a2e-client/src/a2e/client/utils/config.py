@@ -4,13 +4,13 @@ from typing import Optional, overload
 import httpx
 
 from a2e.client.constants import (
-    ENV_OTEL_EXPORTER_OTLP_ENDPOINT,
     ENV_A2E_API_KEY,
     ENV_A2E_CLIENT_HEADERS,
     ENV_A2E_COLLECTOR_ENDPOINT,
     ENV_A2E_HOST,
     ENV_A2E_HOST_ROOT_PATH,
     ENV_A2E_PORT,
+    ENV_OTEL_EXPORTER_OTLP_ENDPOINT,
     HOST,
     PORT,
 )

@@ -9,15 +9,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Iterable
 from dataclasses import replace
-from typing import Iterable
-
-from opentelemetry.sdk.trace import TracerProvider
 
 from ageneval.task.core.agent import AgentRunner
 from ageneval.task.core.dataset import Dataset, TaskInput
 from ageneval.task.core.instrumentation import shutdown
 from ageneval.task.core.result import TaskTrace
+from opentelemetry.sdk.trace import TracerProvider
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +64,7 @@ class ExperimentRunner:
             trace_id = f"{span.get_span_context().trace_id:032x}"
             try:
                 trace = await self.agent.run(task)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.exception("agent crashed on %s", task.task_id)
                 span.record_exception(exc)
                 elapsed = time.perf_counter() - start
@@ -85,7 +84,7 @@ class ExperimentRunner:
     def close(self) -> None:
         shutdown(self.tracer_provider)
 
-    def __enter__(self) -> "ExperimentRunner":
+    def __enter__(self) -> ExperimentRunner:
         return self
 
     def __exit__(self, *_exc_info) -> None:

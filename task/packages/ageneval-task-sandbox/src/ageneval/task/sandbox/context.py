@@ -9,9 +9,9 @@ contextvar is the fallback / the channel a grader uses directly.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Iterator
 
 from ageneval.task.sandbox.environment import SandboxEnvironment
 from ageneval.task.sandbox.registry import create_sandbox
@@ -53,5 +53,5 @@ def sandbox_session(spec: SandboxSpec) -> Iterator[SandboxEnvironment]:
         _active.reset(token)
         try:
             sb.cleanup()
-        except Exception as exc:  # noqa: BLE001 — cleanup must never mask the body
+        except Exception as exc:
             logger.warning("sandbox cleanup failed: %s", exc)

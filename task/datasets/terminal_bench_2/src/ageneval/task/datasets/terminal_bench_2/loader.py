@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator, Sequence
+from typing import Any
 
 from ageneval.task.core.dataset import Dataset, TaskInput
 
@@ -69,7 +70,7 @@ def _local_images() -> set[str]:
             ["docker", "images", "--format", "{{.Repository}}:{{.Tag}}"],
             capture_output=True, text=True, timeout=30,
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
         return set()
     return {ln.strip() for ln in out.stdout.splitlines() if ln.strip()}
 
@@ -130,7 +131,7 @@ def _build_task(task_dir: Path) -> TaskInput | None:
 def _safe_build(task_dir: Path) -> TaskInput | None:
     try:
         return _build_task(task_dir)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("terminal-bench-2: failed to load task %s: %s", task_dir.name, exc)
         return None
 

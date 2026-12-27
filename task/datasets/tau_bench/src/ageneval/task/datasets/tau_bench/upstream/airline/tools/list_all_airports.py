@@ -1,13 +1,14 @@
 # Copyright Sierra
 
 import json
-from typing import Any, Dict
+from typing import Any
+
 from ageneval.task.datasets.tau_bench.upstream.tool import Tool
 
 
 class ListAllAirports(Tool):
     @staticmethod
-    def invoke(data: Dict[str, Any]) -> str:
+    def invoke(data: dict[str, Any]) -> str:
         airports = [
             "SFO",
             "JFK",
@@ -52,10 +53,10 @@ class ListAllAirports(Tool):
             "Philadelphia",
             "LaGuardia",
         ]
-        return json.dumps({airport: city for airport, city in zip(airports, cities)})
+        return json.dumps({airport: city for airport, city in zip(airports, cities, strict=True)})
 
     @staticmethod
-    def get_info() -> Dict[str, Any]:
+    def get_info() -> dict[str, Any]:
         return {
             "type": "function",
             "function": {

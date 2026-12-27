@@ -15,11 +15,11 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any, Iterator, Sequence
+from typing import Any
 
 from ageneval.task.core.dataset import Dataset, TaskInput
-
 from ageneval.task.datasets.swe_bench.benchmarks import VARIANTS
 
 logger = logging.getLogger(__name__)
@@ -63,7 +63,7 @@ def _local_swebench_images() -> set[str]:
             text=True,
             timeout=30,
         )
-    except Exception:  # noqa: BLE001 - docker missing / daemon down -> no local images
+    except Exception:
         return set()
     return {
         ln.strip().lower()

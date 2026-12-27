@@ -55,7 +55,7 @@ test = [
   "vertexai",
   "respx",
   "nest_asyncio",
-  "pandas-stubs==2.0.3.230814",
+  "pandas-stubs>=2.3,<3",
   "types-tqdm",
 ]
 

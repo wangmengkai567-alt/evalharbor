@@ -12,8 +12,8 @@ Migrated and simplified from inspect_ai's ``util/_sandbox/environment.py``
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping
 
 
 @dataclass(frozen=True)
@@ -72,9 +72,11 @@ class SandboxEnvironment(ABC):
 
     def start(self) -> None:
         """Provision the environment (temp dir / container). Default: no-op."""
+        return None
 
     def cleanup(self) -> None:
         """Tear the environment down. Default: no-op. Must never raise."""
+        return None
 
     def connection(self) -> str:
         """Human-facing shell command to attach to this sandbox (debugging)."""

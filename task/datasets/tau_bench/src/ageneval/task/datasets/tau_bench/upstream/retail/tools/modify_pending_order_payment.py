@@ -1,14 +1,15 @@
 # Copyright Sierra
 
 import json
-from typing import Any, Dict
+from typing import Any
+
 from ageneval.task.datasets.tau_bench.upstream.tool import Tool
 
 
 class ModifyPendingOrderPayment(Tool):
     @staticmethod
     def invoke(
-        data: Dict[str, Any],
+        data: dict[str, Any],
         order_id: str,
         payment_method_id: str,
     ) -> str:
@@ -84,7 +85,7 @@ class ModifyPendingOrderPayment(Tool):
         return json.dumps(order)
 
     @staticmethod
-    def get_info() -> Dict[str, Any]:
+    def get_info() -> dict[str, Any]:
         return {
             "type": "function",
             "function": {

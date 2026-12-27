@@ -9,9 +9,10 @@ retail/airline tools and databases so each call mutates a per-task deepcopy.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from copy import deepcopy
 from functools import lru_cache
-from typing import Any, Literal, Mapping
+from typing import Any, Literal
 
 Domain = Literal["retail", "airline"]
 
@@ -149,7 +150,7 @@ def execute_tool(
         result = tools[name].invoke(data=db, **args)
     except TypeError as exc:
         return {"error": f"invalid arguments for {name}: {exc}"}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {"error": str(exc)}
     if isinstance(result, str):
         text = result.strip()

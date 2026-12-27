@@ -619,7 +619,7 @@ def _summarize(run_reports: Sequence[Mapping[str, Any]], metrics: Sequence[str])
 
 def _default_output_path() -> Path:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return Path("/home/yuchenyue/A2E/eval/comparision_results") / f"comparision_{timestamp}.json"
+    return Path(__file__).resolve().parents[1] / "comparision_results" / f"comparision_{timestamp}.json"
 
 
 def parse_args() -> argparse.Namespace:

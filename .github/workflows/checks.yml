@@ -1,0 +1,54 @@
+name: Python checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  UV_PYTHON: "3.12"
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.11.26"
+      - run: uv sync --project server --locked --package a2e-server
+      - name: Lint
+        run: >-
+          uv run --project server --frozen --no-sync ruff check server task
+          monitor/instrumentation/openinference-instrumentation-openai-agents/src/openinference/instrumentation/openai_agents/_processor.py
+      - name: Client
+        working-directory: server/packages/a2e-client
+        run: uv run --project ../.. --frozen --no-sync python -m pytest -q
+      - name: Server doctests
+        working-directory: server/server
+        run: uv run --project .. --frozen --no-sync python -m pytest -q
+
+  sdk-canary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.11.26"
+      - run: uv sync --project server --locked --package a2e-server --group sdk-canary
+      - working-directory: server/packages/a2e-client
+        run: uv run --project ../.. --frozen --no-sync python -m pytest -q tests/canary
+
+  task:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.11.26"
+      - run: uv sync --project task --locked --all-packages
+      - working-directory: task
+        run: uv run --frozen --no-sync python -m pytest -q
+      - name: Evaluator package
+        working-directory: eval/packages/a2e-evals
+        run: uv run --project ../../../task --frozen --no-sync python -m pytest -q

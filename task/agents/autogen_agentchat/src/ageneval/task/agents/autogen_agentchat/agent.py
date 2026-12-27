@@ -72,8 +72,9 @@ class AutogenAgentChatAgent(AgentRunner):
         start = time.perf_counter()
         recorder: list[ToolCall] = []
         try:
-            from autogen_agentchat.agents import AssistantAgent
             from autogen_ext.models.openai import OpenAIChatCompletionClient
+
+            from autogen_agentchat.agents import AssistantAgent
 
             api_key = self.api_key or os.environ.get("OPENAI_API_KEY")
             api_base = self.api_base or os.environ.get("OPENAI_API_BASE")
@@ -115,7 +116,7 @@ class AutogenAgentChatAgent(AgentRunner):
             result = await agent.run(task=task.instruction)
             try:
                 await model_client.close()
-            except Exception:  # noqa: BLE001 — best-effort cleanup
+            except Exception:
                 pass
 
             final = _extract_final(result)

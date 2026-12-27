@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import math
 import os
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 DEFAULT_CONCURRENCY = 3
 DEFAULT_TASK_TIMEOUT = 60

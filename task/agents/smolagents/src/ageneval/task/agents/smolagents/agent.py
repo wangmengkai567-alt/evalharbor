@@ -236,7 +236,7 @@ class SmolAgentsAgent(AgentRunner):
             # which forces a tool call each step. Non-reasoning instruct models
             # (e.g. qwen-plus) support this natively. Reasoning models reject
             # tool_choice — for those, switch the unified model in .env to a
-            # non-reasoning instruct model (see test/mingxuan/README.md).
+            # non-reasoning instruct model.
             model = OpenAIServerModel(
                 model_id=self.model,
                 api_base=api_base,

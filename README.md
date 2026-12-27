@@ -76,6 +76,20 @@ Which benchmarks can run in the Web console depends on the model, data, and exec
 - `monitor/` captures OpenTelemetry and OpenInference traces. [Instrumentation](monitor/README.md)
 - `eval/` provides evaluators for saved runs and traces. [Evaluation CLI](eval/README.md)
 
+### Local checks
+
+Run these commands from the repository root with Python 3.12. The task suite includes task tests, `eval/test` and the root `tests` directory. Run `monitor` and `eval/packages` integration suites separately with their package dependencies. Terminal-Bench verifiers run inside task containers.
+
+```sh
+uv sync --project task --locked --all-packages --python 3.12
+uv run --directory task --frozen --no-sync python -m pytest -q
+uv run --directory eval/packages/a2e-evals --project ../../../task --frozen --no-sync python -m pytest -q
+uv sync --project server --locked --package a2e-server --group sdk-canary --python 3.12
+uv run --directory server/server --project .. --frozen --no-sync python -m pytest -q
+uv run --directory server/packages/a2e-client --project ../.. --frozen --no-sync python -m pytest -q
+uv run --directory server/packages/a2e-client --project ../.. --frozen --no-sync python -m pytest -q tests/canary
+```
+
 ## License and acknowledgements
 
 EvalHarbor is distributed under the [MIT License](LICENSE). The project builds on [A²E](https://github.com/datamllab/A2E) and draws on [OpenInference](https://github.com/Arize-ai/openinference) and [Phoenix](https://github.com/Arize-ai/phoenix). For research using the original evaluation engine, see the [A²E paper](https://arxiv.org/abs/2608.07346).

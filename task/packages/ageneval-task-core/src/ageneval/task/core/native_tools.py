@@ -16,17 +16,17 @@ import json
 import os
 import typing
 import urllib.parse
-from collections.abc import Mapping, Sequence
-from typing import Any, Callable
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+from ageneval.task.core.binding import AgentBinding
+from ageneval.task.core.dataset import TaskInput
+from ageneval.task.core.result import ToolCall
 
 # Tool results go back into the next native model turn. Unbounded pages
 # (DeepSearchQA open_url) blow the gateway context and look like a schema
 # failure. Recorder keeps the full object; only the model-facing string is cut.
 _MODEL_RESULT_CHARS = int(os.environ.get("A2E_TOOL_RESULT_CHARS", "2500"))
-
-from ageneval.task.core.binding import AgentBinding
-from ageneval.task.core.dataset import TaskInput
-from ageneval.task.core.result import ToolCall
 
 _JSON_TO_PY: dict[str, type] = {
     "string": str,
@@ -75,7 +75,7 @@ def clip_for_model(value: Any, *, max_chars: int | None = None) -> str:
     else:
         try:
             text = json.dumps(value, default=str)
-        except Exception:  # noqa: BLE001
+        except Exception:
             text = str(value)
     if len(text) <= limit:
         return text
@@ -176,7 +176,7 @@ def execute_recorded_tool(
 
     try:
         result = executor(tool_name, args, initial_state)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         recorder.append(ToolCall(name=tool_name, arguments=args, result=None, error=str(exc)))
         return clip_for_model({"error": str(exc)})
     recorder.append(ToolCall(name=tool_name, arguments=args, result=result))
@@ -267,7 +267,7 @@ def attach_json_schema_signature(
             is_required = pname in required
             # Google ADK 1.x only recognizes ``typing.Optional`` here; its
             # function parser rejects the equivalent PEP 604 ``T | None``.
-            parameter_annotation = anno if is_required else typing.Optional[anno]
+            parameter_annotation = anno if is_required else typing.Optional[anno]  # noqa: UP045
             default = inspect.Parameter.empty if is_required else None
             params.append(
                 inspect.Parameter(

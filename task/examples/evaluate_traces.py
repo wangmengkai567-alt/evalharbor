@@ -16,7 +16,7 @@ def _load_a2e_modules() -> tuple[Any, Any] | None:
     try:
         from a2e.client import Client  # type: ignore
         from a2e.evals.metrics import CorrectnessEvaluator  # type: ignore
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"a2e client/evals unavailable: {exc}", file=sys.stderr)
         return None
     return Client, CorrectnessEvaluator
@@ -35,7 +35,7 @@ def main() -> int:
     Client, _ = mods
     try:
         client = Client()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"could not connect to a2e: {exc}", file=sys.stderr)
         return 0
 
@@ -47,7 +47,7 @@ def main() -> int:
         # CorrectnessEvaluator + evaluate_dataframe. Kept lightweight here.
         for s in spans:
             print(json.dumps({"span_id": getattr(s, "id", "?"), "stub_score": 1.0}))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"a2e client API mismatch: {exc}", file=sys.stderr)
     return 0
 

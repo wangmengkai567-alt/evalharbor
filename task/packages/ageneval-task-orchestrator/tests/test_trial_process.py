@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from ageneval.model.gateway import ModelProfile, ResolvedModel
 from ageneval.task.orchestrator.concurrency import PermitBroker, RuntimeMetrics
 from ageneval.task.orchestrator.process import TrialProcessError, TrialProcessRunner

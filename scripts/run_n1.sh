@@ -5,28 +5,16 @@ set -euo pipefail
 agent="${1:?agent}"
 dataset="${2:?dataset}"
 shift 2
-# shellcheck disable=SC1091
-# Machine-local network (institutional proxy). Keep the scripts; uncomment on this host.
-# if [ "$agent" = "autogen-agentchat" ]; then
-#   source /root/A2E/scripts/autogen_env.sh
-# else
-#   source /root/A2E/scripts/a2e_net.sh
-# fi
-# source <(curl -fsSL http://deploy.i.h.pjlab.org.cn/infra/scripts/setup_proxy.sh)
-# : "${http_proxy:?setup_proxy.sh did not set http_proxy}"
-# export no_proxy="127.0.0.1,localhost,10.0.0.0/8,.pjlab.org.cn,35.220.164.252,${no_proxy:-}"
-# export NO_PROXY="$no_proxy"
-source /root/A2E/scripts/tau_env.sh
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 if [ "$agent" = "autogen-agentchat" ]; then
-  _ISO_SITE="/root/A2E/task/agents/autogen_agentchat/.venv/lib/python3.13/site-packages"
-  if [ ! -d "$_ISO_SITE" ]; then
-    echo "autogen isolated venv missing; create it with:" >&2
-    echo "  cd /root/A2E/task/agents/autogen_agentchat && uv sync --index-strategy unsafe-best-match" >&2
-    exit 1
-  fi
-  export PYTHONPATH="${_ISO_SITE}:${PYTHONPATH}"
+  export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
+  export HF_DATASETS_OFFLINE="${HF_DATASETS_OFFLINE:-1}"
+  export TRANSFORMERS_OFFLINE="${TRANSFORMERS_OFFLINE:-1}"
+  source "$script_dir/autogen_env.sh"
+else
+  source "$script_dir/tau_env.sh"
 fi
-cd /root/A2E/task
+cd "$A2E_ROOT/task"
 
 case "$dataset" in
   gdpval) echo "dataset gdpval was removed; use gdpval-aa (HF openai/gdpval)" >&2; exit 2 ;;
@@ -50,7 +38,7 @@ exec timeout "$wall" "$AEP_PY" examples/run_experiment.py \
   --dataset "$dataset" \
   --agent "$agent" \
   --n 1 \
-  --model kimi/kimi-k3 \
+  --model "$A2E_MODEL" \
   --sample-seed 20260816 \
   "${extra[@]}" \
   "$@"

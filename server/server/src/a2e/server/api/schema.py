@@ -38,7 +38,7 @@ def _patch_strawberry_schema_printer() -> None:
 
     Strawberry still does not recurse through Python ``list`` / ``tuple`` values inside
     serialized dicts: ``ast_from_leaf_type({"a": [1]})`` raises ``TypeError`` on stock
-    0.314.x. This wrapper keeps upstream dict handling and adds list/tuple handling so
+    0.332.0. This wrapper keeps upstream dict handling and adds list/tuple handling so
     nested structures (e.g. input defaults) can be printed.
 
     TODO: Drop this patch if ``strawberry.printer.ast_from_value.ast_from_leaf_type``
@@ -82,7 +82,7 @@ def build_graphql_schema(
     return strawberry.Schema(
         query=Query,
         mutation=Mutation,
-        extensions=list(chain(extensions or [], [get_mask_errors_extension()])),
+        extensions=list(chain(extensions or [], [get_mask_errors_extension])),
         subscription=Subscription,
         config=StrawberryConfig(
             enable_experimental_incremental_execution=True,

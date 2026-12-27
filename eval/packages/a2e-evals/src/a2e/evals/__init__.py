@@ -1,6 +1,6 @@
 from importlib.metadata import version
 
-from . import llm, metrics, templating, tracing, utils
+from . import llm, metrics, tracing, utils
 from .evaluators import (
     ClassificationEvaluator,
     EvalInput,
@@ -34,7 +34,6 @@ __all__ = [
     "async_evaluate_dataframe",
     "evaluate_dataframe",
     "metrics",
-    "templating",
     "llm",
     "LLM",
     "a2e_prompt_to_prompt_template",

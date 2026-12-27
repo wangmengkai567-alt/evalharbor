@@ -54,7 +54,7 @@ def make_gdp_grader(llm: Any) -> Callable[..., Any]:
         )
         try:
             text = llm.generate_text(prompt=prompt)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return {
                 "score": 0.0,
                 "passed": False,

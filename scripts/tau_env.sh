@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Shared runtime for tau experiments. Uses AEP venv packages (agno/langgraph/smolagents/pyarrow)
-# and /root/A2E sources (fixed tau tools). Do not uv-sync or reinstall.
 set -euo pipefail
 
-export A2E_ROOT="/root/A2E"
-export AEP_PY="/mnt/shared-storage-user/zhangmingxuan/ageneval/AEP/task/.venv/bin/python"
+A2E_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+export A2E_ROOT
+export AEP_PY="${AEP_PY:-${A2E_ROOT}/task/.venv/bin/python}"
 
 export PYTHONPATH="\
 ${A2E_ROOT}/monitor/openinference-semantic-conventions/src:\
@@ -49,24 +48,20 @@ ${A2E_ROOT}/server/packages/a2e-client/src:\
 ${A2E_ROOT}/server/packages/a2e-otel/src:\
 ${A2E_ROOT}/eval/packages/a2e-evals/src"
 
-# Localhost must not go through a broken HTTP proxy.
-export http_proxy=""
-export https_proxy=""
-export HTTP_PROXY=""
-export HTTPS_PROXY=""
-
 # Datasets are already on disk under ~/.cache/huggingface. Do not wait on
 # huggingface.co HEAD/etag checks (those time out without the cluster proxy).
 export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
 export HF_DATASETS_OFFLINE="${HF_DATASETS_OFFLINE:-1}"
 export TRANSFORMERS_OFFLINE="${TRANSFORMERS_OFFLINE:-1}"
 
-set -a
-# shellcheck disable=SC1091
-source "${A2E_ROOT}/.env"
-set +a
+if [[ -f "${A2E_ROOT}/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "${A2E_ROOT}/.env"
+  set +a
+fi
 
-export OPENAI_API_BASE="${OPENAI_API_BASE:-http://35.220.164.252:3888/v1}"
+: "${OPENAI_API_BASE:?Set OPENAI_API_BASE in the environment or .env}"
 export A2E_MODEL="${A2E_MODEL:-kimi/kimi-k3}"
 # Fair-comparison API budget — every harness reads these via budget.py
 export A2E_MAX_TOKENS="${A2E_MAX_TOKENS:-4096}"
@@ -79,6 +74,6 @@ export A2E_AGNO_DEADLINE="${A2E_AGNO_DEADLINE:-$A2E_RUN_DEADLINE}"
 export A2E_WORKING_DIR="${A2E_ROOT}/.a2e-data-tau-fix"
 export A2E_SQL_DATABASE_URL="sqlite:///${A2E_WORKING_DIR}/a2e.db"
 export A2E_COLLECTOR_ENDPOINT="http://127.0.0.1:6006"
-export no_proxy="127.0.0.1,localhost,10.0.0.0/8,.pjlab.org.cn,35.220.164.252,${no_proxy:-}"
+export no_proxy="127.0.0.1,localhost,${no_proxy:-${NO_PROXY:-}}"
 export NO_PROXY="$no_proxy"
 mkdir -p "${A2E_WORKING_DIR}"

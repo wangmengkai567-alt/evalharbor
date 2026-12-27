@@ -23,10 +23,10 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor as _SimpleSpanPro
 from opentelemetry.sdk.trace.export import SpanExporter
 
 from .settings import (
+    get_env_a2e_auth_header,
     get_env_client_headers,
     get_env_collector_endpoint,
     get_env_grpc_port,
-    get_env_a2e_auth_header,
     get_env_project_name,
 )
 

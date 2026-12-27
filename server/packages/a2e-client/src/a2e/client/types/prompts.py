@@ -24,11 +24,11 @@ from a2e.client.helpers.sdk.anthropic.messages import (
 from a2e.client.helpers.sdk.anthropic.messages import (
     to_chat_messages_and_kwargs as to_messages_anthropic,
 )
-from a2e.client.helpers.sdk.google_generativeai.generate_content import (
+from a2e.client.helpers.sdk.google_genai.generate_content import (
     GoogleModelKwargs,
     create_prompt_version_from_google,
 )
-from a2e.client.helpers.sdk.google_generativeai.generate_content import (
+from a2e.client.helpers.sdk.google_genai.generate_content import (
     to_chat_messages_and_kwargs as to_messages_google,
 )
 from a2e.client.helpers.sdk.openai.chat import (
@@ -43,7 +43,7 @@ from a2e.client.utils.template_formatters import TemplateFormatter
 if TYPE_CHECKING:
     from anthropic.types import MessageParam
     from anthropic.types.message_create_params import MessageCreateParamsBase
-    from google.generativeai import protos
+    from google.genai import types
     from openai.types.chat import ChatCompletionMessageParam
     from openai.types.chat.completion_create_params import CompletionCreateParamsBase
 
@@ -214,6 +214,7 @@ class PromptVersion:
             "format",
             "from_openai",
             "from_anthropic",
+            "from_google_genai",
         ]
 
     @property
@@ -261,8 +262,8 @@ class PromptVersion:
                     formatter=formatter,
                 )
             )
-        if sdk == "google_generativeai":
-            return GoogleGenerativeaiPrompt(
+        if sdk == "google_genai":
+            return GoogleGenAIPrompt(
                 *to_messages_google(
                     obj,
                     variables=variables,
@@ -395,9 +396,9 @@ class PromptVersion:
         )
 
     @classmethod
-    def from_google_generativeai(
+    def from_google_genai(
         cls,
-        obj: Any,
+        obj: Mapping[str, Any],
         /,
         *,
         template_format: Literal["F_STRING", "MUSTACHE", "NONE"] = "MUSTACHE",
@@ -419,15 +420,17 @@ class _FormattedPrompt(ABC, abc.Mapping[str, Any]):
     messages: Sequence[Any]
     kwargs: Mapping[str, Any]
 
+    _messages_key = "messages"
+
     def __len__(self) -> int:
         return 1 + len(self.kwargs)
 
     def __iter__(self) -> abc.Iterator[str]:
-        yield "messages"
+        yield self._messages_key
         yield from self.kwargs
 
     def __getitem__(self, key: str) -> Any:
-        if key == "messages":
+        if key == self._messages_key:
             return self.messages
         return self.kwargs[key]
 
@@ -464,14 +467,15 @@ class AnthropicPrompt(_FormattedPrompt):
 
 
 @dataclass(frozen=True)
-class GoogleGenerativeaiPrompt(_FormattedPrompt):
-    messages: Sequence[protos.Content]
+class GoogleGenAIPrompt(_FormattedPrompt):
+    _messages_key = "contents"
+    messages: Sequence[types.Content]
     kwargs: GoogleModelKwargs
 
 
 SDK: TypeAlias = Literal[
     "anthropic",  # https://pypi.org/project/anthropic/
-    "google_generativeai",  # https://pypi.org/project/google-generativeai/
+    "google_genai",  # https://pypi.org/project/google-genai/
     "openai",  # https://pypi.org/project/openai/
     "boto3",  # https://boto3.amazonaws.com/v1/documentation/api/latest/index.html
 ]
@@ -502,7 +506,7 @@ def _to_sdk(
     if model_provider == "ANTHROPIC":
         return "anthropic"
     if model_provider == "GOOGLE":
-        return "google_generativeai"
+        return "google_genai"
     if model_provider == "DEEPSEEK":
         return "openai"
     if model_provider == "XAI":

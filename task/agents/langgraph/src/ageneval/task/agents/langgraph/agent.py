@@ -83,7 +83,7 @@ class LangGraphAgent(AgentRunner):
                         "turns": 0,
                     }
                 )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             elapsed = time.perf_counter() - start
             logger.exception("langgraph run failed on %s", task.task_id)
             return TaskTrace(

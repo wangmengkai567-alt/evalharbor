@@ -90,7 +90,7 @@ def load_deepsearchqa_tasks(
             if tasks:
                 logger.info("DeepSearchQA (hf %s/%s): %d tasks", hf_id, split, len(tasks))
                 return DeepSearchQADataset(name=f"deepsearchqa-{split}", tasks=tasks)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("DeepSearchQA HF load failed (%s) — falling back to vendor", exc)
     return _load_vendor(n=n)
 

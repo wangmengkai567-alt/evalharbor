@@ -9,9 +9,10 @@ from urllib.parse import unquote, urlparse
 import jmespath
 from authlib.common.security import generate_token
 from authlib.integrations.starlette_client import OAuthError
-from authlib.jose import jwt
-from authlib.jose.errors import JoseError
 from fastapi import APIRouter, Cookie, Depends, Path, Query, Request
+from joserfc import jwt
+from joserfc.errors import JoseError
+from joserfc.jwk import OctKey
 from sqlalchemy import Boolean, and_, case, cast, func, insert, or_, select
 from sqlalchemy.exc import IntegrityError as PostgreSQLIntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,10 +24,10 @@ from starlette.routing import Router
 from typing_extensions import Annotated, NotRequired, TypeGuard
 
 from a2e.auth import (
-    DEFAULT_OAUTH2_LOGIN_EXPIRY_MINUTES,
     A2E_OAUTH2_CODE_VERIFIER_COOKIE_NAME,
     A2E_OAUTH2_NONCE_COOKIE_NAME,
     A2E_OAUTH2_STATE_COOKIE_NAME,
+    DEFAULT_OAUTH2_LOGIN_EXPIRY_MINUTES,
     delete_oauth2_code_verifier_cookie,
     delete_oauth2_nonce_cookie,
     delete_oauth2_state_cookie,
@@ -178,7 +179,7 @@ async def create_tokens(
         return _redirect_to_login(request=request, error="invalid_state")
     try:
         payload = _parse_state_payload(secret=secret, state=state)
-    except JoseError:
+    except (JoseError, ValueError):
         return _redirect_to_login(request=request, error="invalid_state")
     if (return_url := payload.get("return_url")) is not None and not _is_relative_url(
         unquote(return_url)
@@ -894,8 +895,9 @@ def _generate_state_for_oauth2_authorization_code_flow(
     )
     if return_url is not None:
         payload["return_url"] = return_url
-    jwt_bytes: bytes = jwt.encode(header=header, payload=payload, key=str(secret))
-    return jwt_bytes.decode()
+    return jwt.encode(
+        header, dict(payload), OctKey.import_key(str(secret)), algorithms=[_JWT_ALGORITHM]
+    )
 
 
 class _OAuth2StatePayload(TypedDict):
@@ -912,7 +914,7 @@ def _parse_state_payload(*, secret: Secret, state: str) -> _OAuth2StatePayload:
     """
     Validates the JWT signature and parses the return URL from the OAuth2 state.
     """
-    payload = jwt.decode(s=state, key=str(secret))
+    payload = jwt.decode(state, OctKey.import_key(str(secret)), algorithms=[_JWT_ALGORITHM]).claims
     if _is_oauth2_state_payload(payload):
         return payload
     raise ValueError("Invalid OAuth2 state payload.")
@@ -939,6 +941,7 @@ def _is_oauth2_state_payload(maybe_state_payload: Any) -> TypeGuard[_OAuth2State
 
     return (
         isinstance(maybe_state_payload, dict)
+        and all(isinstance(value, str) for value in maybe_state_payload.values())
         and {"random", "origin_url"}.issubset((keys := set(maybe_state_payload.keys())))
         and keys.issubset({"random", "origin_url", "return_url"})
     )

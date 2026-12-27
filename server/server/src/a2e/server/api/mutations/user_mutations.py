@@ -15,11 +15,11 @@ from strawberry.relay import GlobalID
 from strawberry.types import Info
 
 from a2e.auth import (
+    A2E_ACCESS_TOKEN_COOKIE_NAME,
+    A2E_REFRESH_TOKEN_COOKIE_NAME,
     DEFAULT_ADMIN_EMAIL,
     DEFAULT_ADMIN_USERNAME,
     DEFAULT_SECRET_LENGTH,
-    A2E_ACCESS_TOKEN_COOKIE_NAME,
-    A2E_REFRESH_TOKEN_COOKIE_NAME,
     get_password_requirements,
     sanitize_email,
     validate_email_format,

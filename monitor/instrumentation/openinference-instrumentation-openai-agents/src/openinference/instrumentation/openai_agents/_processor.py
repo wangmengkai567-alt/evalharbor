@@ -38,6 +38,17 @@ from openai.types.responses import (
 )
 from openai.types.responses.response_input_item_param import FunctionCallOutput, Message
 from openai.types.responses.response_output_message_param import Content
+from openinference.semconv.trace import (
+    MessageAttributes,
+    MessageContentAttributes,
+    OpenInferenceLLMProviderValues,
+    OpenInferenceLLMSystemValues,
+    OpenInferenceMimeTypeValues,
+    OpenInferenceSpanKindValues,
+    SpanAttributes,
+    ToolAttributes,
+    ToolCallAttributes,
+)
 from opentelemetry.context import attach, detach
 from opentelemetry.trace import Span as OtelSpan
 from opentelemetry.trace import (
@@ -50,17 +61,6 @@ from opentelemetry.util.types import AttributeValue
 from typing_extensions import assert_never
 
 from openinference.instrumentation import safe_json_dumps
-from openinference.semconv.trace import (
-    MessageAttributes,
-    MessageContentAttributes,
-    OpenInferenceLLMProviderValues,
-    OpenInferenceLLMSystemValues,
-    OpenInferenceMimeTypeValues,
-    OpenInferenceSpanKindValues,
-    SpanAttributes,
-    ToolAttributes,
-    ToolCallAttributes,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -235,6 +235,41 @@ def _get_span_kind(obj: SpanData) -> str:
     return OpenInferenceSpanKindValues.CHAIN.value
 
 
+_BUILTIN_CALLS = {
+    "shell_call": ("shell", "action"),
+    "local_shell_call": ("local_shell", "action"),
+    "apply_patch_call": ("apply_patch", "operation"),
+    "tool_search_call": ("tool_search", "arguments"),
+}
+_BUILTIN_OUTPUTS = {
+    "shell_call_output",
+    "local_shell_call_output",
+    "apply_patch_call_output",
+    "tool_search_output",
+}
+
+
+def _builtin_call_attributes(
+    item: Mapping[str, Any], prefix: str
+) -> Iterator[tuple[str, AttributeValue]]:
+    name, field = _BUILTIN_CALLS[item["type"]]
+    if (call_id := item.get("call_id")) is not None:
+        yield f"{prefix}{TOOL_CALL_ID}", call_id
+    yield f"{prefix}{TOOL_CALL_FUNCTION_NAME}", name
+    if field in item:
+        yield f"{prefix}{TOOL_CALL_FUNCTION_ARGUMENTS_JSON}", safe_json_dumps(item[field])
+
+
+def _builtin_output_attributes(
+    item: Mapping[str, Any], prefix: str
+) -> Iterator[tuple[str, AttributeValue]]:
+    yield f"{prefix}{MESSAGE_ROLE}", "tool"
+    if (call_id := item.get("call_id")) is not None:
+        yield f"{prefix}{MESSAGE_TOOL_CALL_ID}", call_id
+    result = {key: item[key] for key in ("status", "output", "tools") if key in item}
+    yield f"{prefix}{MESSAGE_CONTENT}", safe_json_dumps(result)
+
+
 def _get_attributes_from_input(
     obj: Iterable[ResponseInputItemParam],
     msg_idx: int = 1,
@@ -261,6 +296,11 @@ def _get_attributes_from_input(
             continue  # TODO
         elif item["type"] == "web_search_call":
             continue  # TODO
+        elif item["type"] in _BUILTIN_CALLS:
+            yield f"{prefix}{MESSAGE_ROLE}", "assistant"
+            yield from _builtin_call_attributes(item, f"{prefix}{MESSAGE_TOOL_CALLS}.0.")
+        elif item["type"] in _BUILTIN_OUTPUTS:
+            yield from _builtin_output_attributes(item, prefix)
         elif item["type"] == "function_call":
             yield f"{prefix}{MESSAGE_ROLE}", "assistant"
             yield from _get_attributes_from_response_function_tool_call_param(
@@ -285,10 +325,6 @@ def _get_attributes_from_input(
             continue  # TODO
         elif item["type"] == "code_interpreter_call":
             continue  # TODO
-        elif item["type"] == "local_shell_call":
-            continue  # TODO
-        elif item["type"] == "local_shell_call_output":
-            continue  # TODO
         elif item["type"] == "mcp_list_tools":
             continue  # TODO
         elif item["type"] == "mcp_approval_request":
@@ -297,26 +333,8 @@ def _get_attributes_from_input(
             continue  # TODO
         elif item["type"] == "mcp_call":
             continue  # TODO
-        elif item["type"] == "shell_call":
-            # TODO: Handle shell call
-            continue
-        elif item["type"] == "shell_call_output":
-            # TODO: Handle shell call output
-            continue
-        elif item["type"] == "apply_patch_call":
-            # TODO: Handle patch call
-            continue
-        elif item["type"] == "apply_patch_call_output":
-            # TODO: Handle patch call output
-            continue
         elif item["type"] == "compaction":
             # TODO: Handle compaction response
-            continue
-        elif item["type"] == "tool_search_call":
-            # TODO: Handle tool search call response
-            continue
-        elif item["type"] == "tool_search_output":
-            # TODO: Handle tool search output response
             continue
         elif TYPE_CHECKING and item["type"] is not None:
             assert_never(item["type"])
@@ -628,22 +646,29 @@ def _get_attributes_from_response_output(
     msg_idx: int = 0,
 ) -> Iterator[tuple[str, AttributeValue]]:
     tool_call_idx = 0
-    for i, item in enumerate(obj):
-        if item.type == "message":
+    for item in obj:
+        if item.type in ("function_call", "custom_tool_call") or item.type in _BUILTIN_CALLS:
             prefix = f"{LLM_OUTPUT_MESSAGES}.{msg_idx}."
-            yield from _get_attributes_from_message(item, prefix)
-            msg_idx += 1
-        elif item.type == "function_call":
-            yield f"{LLM_OUTPUT_MESSAGES}.{msg_idx}.{MESSAGE_ROLE}", "assistant"
-            prefix = f"{LLM_OUTPUT_MESSAGES}.{msg_idx}.{MESSAGE_TOOL_CALLS}.{tool_call_idx}."
-            yield from _get_attributes_from_function_tool_call(item, prefix)
+            yield f"{prefix}{MESSAGE_ROLE}", "assistant"
+            call_prefix = f"{prefix}{MESSAGE_TOOL_CALLS}.{tool_call_idx}."
+            if item.type == "function_call":
+                yield from _get_attributes_from_function_tool_call(item, call_prefix)
+            elif item.type == "custom_tool_call":
+                yield from _get_attributes_from_response_custom_tool_call(item, call_prefix)
+            else:
+                yield from _builtin_call_attributes(item.model_dump(exclude_none=True), call_prefix)
             tool_call_idx += 1
-        elif item.type == "custom_tool_call":
-            yield f"{prefix}{MessageAttributes.MESSAGE_ROLE}", "assistant"
-            yield from _get_attributes_from_response_custom_tool_call(
-                item,
-                f"{prefix}{MessageAttributes.MESSAGE_TOOL_CALLS}.0.",
-            )
+            continue
+        if item.type == "message" or item.type in _BUILTIN_OUTPUTS:
+            if tool_call_idx:
+                msg_idx += 1
+                tool_call_idx = 0
+            prefix = f"{LLM_OUTPUT_MESSAGES}.{msg_idx}."
+            if item.type == "message":
+                yield from _get_attributes_from_message(item, prefix)
+            else:
+                yield from _builtin_output_attributes(item.model_dump(exclude_none=True), prefix)
+            msg_idx += 1
         elif item.type == "file_search_call":
             ...  # TODO
         elif item.type == "web_search_call":
@@ -656,33 +681,17 @@ def _get_attributes_from_response_output(
             ...  # TODO
         elif item.type == "code_interpreter_call":
             ...  # TODO
-        elif item.type == "local_shell_call":
-            ...  # TODO
         elif item.type == "mcp_call":
             ...  # TODO
         elif item.type == "mcp_list_tools":
             ...  # TODO
         elif item.type == "mcp_approval_request":
             ...  # TODO
-        elif item.type == "shell_call":
-            ...  # TODO
-        elif item.type == "shell_call_output":
-            ...  # TODO
-        elif item.type == "apply_patch_call":
-            ...  # TODO
-        elif item.type == "apply_patch_call_output":
-            ...  # TODO
         elif item.type == "compaction":
-            ...  # TODO
-        elif item.type == "tool_search_call":
-            ...  # TODO
-        elif item.type == "tool_search_output":
             ...  # TODO
         elif item.type == "function_call_output":
             ...  # TODO
         elif item.type == "computer_call_output":
-            ...  # TODO
-        elif item.type == "local_shell_call_output":
             ...  # TODO
         elif item.type == "mcp_approval_response":
             ...  # TODO

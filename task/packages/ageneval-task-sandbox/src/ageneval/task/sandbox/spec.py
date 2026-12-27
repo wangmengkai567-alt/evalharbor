@@ -7,8 +7,9 @@ JSON), so it is a tiny frozen dataclass over ``type`` + a ``config`` dict.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -25,7 +26,7 @@ class SandboxSpec:
     config: Mapping[str, Any] = field(default_factory=dict)
 
     @staticmethod
-    def from_obj(obj: Any) -> "SandboxSpec | None":
+    def from_obj(obj: Any) -> SandboxSpec | None:
         """Coerce a str / dict / SandboxSpec / None into a SandboxSpec | None.
 
         * ``None`` → ``None`` (dataset has no sandbox).

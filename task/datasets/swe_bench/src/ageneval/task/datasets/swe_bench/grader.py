@@ -21,8 +21,9 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from ageneval.task.core.dataset import TaskInput
 from ageneval.task.core.grading import GradeReport, GraderSpec
@@ -45,7 +46,7 @@ def score_swe_bench(task: TaskInput, sandbox, model_patch: str) -> dict[str, Any
 def _grade_real(instance: Mapping[str, Any], sandbox) -> dict[str, Any]:
     try:
         spec = _helper_call("spec", instance)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.exception("swebench spec fetch failed")
         return {"resolved": False, "status": "spec_error", "error": str(exc)[:500]}
 
@@ -67,7 +68,7 @@ def _grade_real(instance: Mapping[str, Any], sandbox) -> dict[str, Any]:
         log_path = fh.name
     try:
         parsed = _helper_call("parse", instance, extra_args=[log_path])
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.exception("swebench log parse failed")
         return {"resolved": False, "status": "parse_error", "error": str(exc)[:500],
                 "eval_log_tail": log[-2000:]}
@@ -95,7 +96,7 @@ def _swebench_importable() -> bool:
     try:
         import swebench  # noqa: F401
         return True
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 

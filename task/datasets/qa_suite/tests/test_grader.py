@@ -1,7 +1,6 @@
 from fractions import Fraction
 
 import pytest
-
 from ageneval.task.datasets.qa_suite import (
     BENCHMARKS,
     grade_qa_suite,

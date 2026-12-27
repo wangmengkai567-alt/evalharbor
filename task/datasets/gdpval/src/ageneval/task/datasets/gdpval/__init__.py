@@ -5,9 +5,9 @@ from ageneval.task.datasets.gdpval.grader import GRADER, GRADER_METADATA, make_g
 from ageneval.task.datasets.gdpval.loader import GDPvalDataset, load_gdpval_tasks
 
 __all__ = [
-    "GDPvalDataset",
     "GRADER",
     "GRADER_METADATA",
+    "GDPvalDataset",
     "build_gdpval_binding",
     "load_gdpval_tasks",
     "make_gdp_grader",

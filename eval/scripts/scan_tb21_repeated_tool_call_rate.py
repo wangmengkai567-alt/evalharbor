@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import sqlite3
 import sys
@@ -15,25 +16,6 @@ if str(EVAL_ROOT) not in sys.path:
 
 from core.eval_common import _as_dict, _tool_calls_from_spans
 from process_values.tool_eval import _locate_loop_windows, _loop_call_record
-
-DBS = {
-    "glm-5.3/agno": "/tmp/agno_v2.db",
-    "glm-5.3/autogen-agentchat": "/home/yuchenyue/scratch_tb21_rtcr/glm-autogen.db",
-    "glm-5.3/crewai": "/tmp/crewai_tb21.db",
-    "glm-5.3/google-adk": "/home/yuchenyue/scratch_tb21_rtcr/glm-adk.db",
-    "glm-5.3/langgraph": "/home/yuchenyue/scratch_tb21_rtcr/glm-langgraph.db",
-    "glm-5.3/llama-index": "/tmp/llama_glm.db",
-    "glm-5.3/openai-agents": "/home/yuchenyue/scratch_tb21_rtcr/glm-openai.db",
-    "glm-5.3/smolagents": "/tmp/smol_tb21.db",
-    "gpt-5.6-sol/agno": "/home/yuchenyue/scratch_tb21_rtcr/gpt-agno.db",
-    "gpt-5.6-sol/autogen-agentchat": "/home/yuchenyue/scratch_tb21_rtcr/gpt-autogen.db",
-    "gpt-5.6-sol/crewai": "/tmp/crewai_gpt.db",
-    "gpt-5.6-sol/google-adk": "/home/yuchenyue/scratch_tb21_rtcr/gpt-adk.db",
-    "gpt-5.6-sol/langgraph": "/home/yuchenyue/scratch_tb21_rtcr/gpt-langgraph.db",
-    "gpt-5.6-sol/llama-index": "/home/yuchenyue/scratch_tb21_rtcr/gpt-llama.db",
-    "gpt-5.6-sol/openai-agents": "/home/yuchenyue/scratch_tb21_rtcr/gpt-openai.db",
-    "gpt-5.6-sol/smolagents": "/tmp/smol_v2.db",
-}
 
 
 def _loads(raw: object) -> dict:
@@ -96,8 +78,11 @@ def main() -> None:
     by_correct: dict[str, Counter[str]] = {"correct": Counter(), "incorrect": Counter(), "other": Counter()}
     examples: dict[str, list[dict]] = defaultdict(list)
 
-    for label, db in DBS.items():
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", nargs=2, action="append", required=True, metavar=("LABEL", "PATH"))
+    for label, db in parser.parse_args().db:
+        uri = Path(db).resolve().as_uri()
+        conn = sqlite3.connect(f"{uri}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             """

@@ -82,7 +82,7 @@ def _parse_ctrf(sandbox) -> dict[str, Any]:
             "tb_tests_passed": summary.get("passed"),
             "tb_tests_failed": summary.get("failed"),
         }
-    except Exception:  # noqa: BLE001 - ctrf is optional / may be absent on hard failures
+    except Exception:
         return {}
 
 
@@ -105,14 +105,14 @@ def score_terminal_bench_2(task: TaskInput, sandbox, model_patch: str) -> dict[s
             env=_container_proxy_env() or None,
             timeout=timeout,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.exception("terminal-bench-2 verifier crashed on %s", task.task_id)
         return {"resolved": False, "status": "verifier_error", "score_error": str(exc)[:500]}
 
     reward_raw = ""
     try:
         reward_raw = str(sandbox.read_file("/logs/verifier/reward.txt", text=True)).strip()
-    except Exception:  # noqa: BLE001 - reward file absent => verifier failed to run
+    except Exception:
         pass
 
     resolved = reward_raw == "1"

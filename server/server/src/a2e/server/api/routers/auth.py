@@ -11,9 +11,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
 from a2e.auth import (
-    DEFAULT_SECRET_LENGTH,
     A2E_ACCESS_TOKEN_COOKIE_NAME,
     A2E_REFRESH_TOKEN_COOKIE_NAME,
+    DEFAULT_SECRET_LENGTH,
     Token,
     compute_password_hash,
     delete_access_token_cookie,

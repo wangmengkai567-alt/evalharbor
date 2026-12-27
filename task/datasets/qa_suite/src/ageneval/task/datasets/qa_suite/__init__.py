@@ -3,8 +3,8 @@
 from ageneval.task.datasets.qa_suite.benchmarks import BBH_CONFIGS, BENCHMARKS, QABenchmark
 from ageneval.task.datasets.qa_suite.binding import build_qa_binding
 from ageneval.task.datasets.qa_suite.grader import (
-    grader_for_benchmark,
     grade_qa_suite,
+    grader_for_benchmark,
     normalize_bbh_answer,
     normalize_math_number,
 )

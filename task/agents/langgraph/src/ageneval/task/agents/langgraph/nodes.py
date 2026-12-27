@@ -17,11 +17,10 @@ import os
 import re
 from typing import Any
 
-from openinference.semconv.trace import OpenInferenceSpanKindValues, SpanAttributes
-from opentelemetry import trace as trace_api
-
 from ageneval.task.core import AgentBinding, TaskInput
 from ageneval.task.core.native_tools import clip_for_model, openai_tool_dicts, unwrap_tool_kwargs
+from openinference.semconv.trace import OpenInferenceSpanKindValues, SpanAttributes
+from opentelemetry import trace as trace_api
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +136,7 @@ def executor_run(*, state: dict[str, Any], binding: AgentBinding) -> dict[str, A
                 )
                 if last is not None and last.error:
                     result = last.result or {"error": last.error}
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 tool_span.record_exception(exc)
                 span.record_exception(exc)
                 result = {"error": str(exc)}
@@ -187,7 +186,7 @@ def responder_node(*, state: dict[str, Any], llm: Any) -> dict[str, Any]:
 def _invoke_llm(llm: Any, system: str, user: str, span: trace_api.Span) -> str:
     try:
         return _complete_plain(llm, system, user)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         span.record_exception(exc)
         raise
 
@@ -203,7 +202,7 @@ def _invoke_llm_native(
     if not tool_dicts:
         try:
             return _complete_plain(llm, system, user), []
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             span.record_exception(exc)
             raise
     from langchain_core.messages import HumanMessage, SystemMessage
@@ -211,7 +210,7 @@ def _invoke_llm_native(
     messages = [SystemMessage(content=system), HumanMessage(content=user)]
     try:
         ai_msg = llm.bind_tools(tool_dicts).invoke(messages)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         span.record_exception(exc)
         raise
     text = _message_text(ai_msg)
@@ -228,9 +227,8 @@ def _complete_plain(llm: Any, system: str, user: str) -> str:
     ``content=""`` with ``finish_reason=length`` after 4096 thinking tokens.
     The official OpenAI client still exposes that text on the message.
     """
-    from openai import OpenAI
-
     from ageneval.task.core.budget import llm_timeout, max_tokens
+    from openai import OpenAI
 
     model = getattr(llm, "model_name", None) or getattr(llm, "model", None) or "kimi/kimi-k3"
     key = getattr(llm, "openai_api_key", None)

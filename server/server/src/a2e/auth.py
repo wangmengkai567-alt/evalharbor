@@ -12,8 +12,8 @@ from starlette.responses import Response
 from typing_extensions import TypeVar
 
 from a2e.config import (
-    get_env_cookies_path,
     get_env_a2e_use_secure_cookies,
+    get_env_cookies_path,
 )
 
 ResponseType = TypeVar("ResponseType", bound=Response)

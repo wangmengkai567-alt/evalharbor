@@ -1,21 +1,21 @@
 # EvalHarbor
 
-[简体中文](README_zh.md) · [MIT License](LICENSE)
+[MIT 许可证](LICENSE)
 
-**EvalHarbor is a visual platform for evaluating AI agents.** Use the Web console to prepare test datasets, run experiments, inspect model and tool calls, and compare results across agent frameworks, models, or dataset versions.
+**EvalHarbor 是一个可视化智能体评测平台。** 通过 Web 控制台准备测试集、运行实验、查看模型与工具的调用轨迹，并比较不同智能体框架、模型或测试集版本下的评测结果。
 
-## What you can do
+## 核心功能
 
-| Workflow | In the Web console |
+| 场景 | 网页操作 |
 | --- | --- |
-| Prepare test datasets | Import JSON or JSONL, or generate cases with a configured model. Review cases, publish a version, and reuse that version in future experiments. |
-| Run and manage experiments | Use a registered external agent adapter, or choose a framework and model for a built-in benchmark. Track progress, cancel jobs, or retry failed or missing runs. |
-| Inspect traces and scores | Open a sample and a specific repetition to inspect its model and tool calls. Review primary scores and run supported additional evaluations on saved results. |
-| Compare and share results | Compare configuration differences, matched samples, scoring coverage, and resource usage. Open traces from the comparison and export CSV details or a printable HTML report. |
+| 准备测试集 | 导入 JSON 或 JSONL，也可用已配置的模型生成用例。审核后发布版本，后续实验可复用指定版本。 |
+| 运行与管理实验 | 选择基准、智能体框架、模型、样本数和运行预算。查看进度、取消任务，或重试失败及缺失项。 |
+| 查看轨迹与评分 | 打开指定样本和运行次数，检查模型与工具调用。查看主评分，或对已保存的结果补充可用的扩展评测。 |
+| 对比与分享结果 | 核对配置差异、配对样本、评分覆盖率和资源用量。可从对比页跳转到运行轨迹，并导出 CSV 明细或可打印的 HTML 报告。 |
 
-## Quick start
+## 快速开始
 
-Install [uv](https://docs.astral.sh/uv/), Node.js, and pnpm. Run these commands from the repository root.
+安装 [uv](https://docs.astral.sh/uv/)、Node.js 和 pnpm。在仓库根目录运行以下命令。
 
 ### Windows PowerShell
 
@@ -27,58 +27,61 @@ pnpm.cmd --dir ui build
 uv run --project server --frozen --no-sync evalharbor serve
 ```
 
-### Linux and macOS
+### Linux 和 macOS
 
 ```bash
 bash scripts/start.sh
 ```
 
-Open [http://localhost:6006](http://localhost:6006). The Web console starts without a `.env` file, and the HTTP listener defaults to `127.0.0.1`.
+启动后打开 [http://localhost:6006](http://localhost:6006)。 控制台默认监听 `127.0.0.1`。
 
-To save model API keys or external agent access tokens, set `A2E_SECRET` to a persistent, randomly generated secret in the server environment. For example, generate one with `uv run --project server --frozen --no-sync python -c "import secrets; print(secrets.token_hex(32))"`. Load the same secret on each restart. Rotate API keys saved before configuring `A2E_SECRET` and enter the replacements in model settings.
+### 配置评测所需的模型凭据
 
-For remote deployments, explicitly configure `A2E_HOST`, enable `A2E_ENABLE_AUTH=true`, and serve the console over HTTPS. Set `A2E_DEFAULT_ADMIN_INITIAL_PASSWORD` before initializing a new database and sign in as an administrator to manage model and adapter configurations.
+保存模型密钥或智能体访问令牌前，请在服务端设置并持久保存随机生成的 `A2E_SECRET`，每次重启使用同一密钥。若此前已保存模型 API 密钥，请轮换后重新录入。然后在「系统设置 → 模型配置」保存要用于生成测试用例或裁判评分的模型。生成用例时选择「测试集生成模型」。运行含自由回答用例的自建测试集时选择「裁判模型」，固定答案用例可直接评分。
 
-If you set `A2E_SECRET` in the repository's `.env` file, start the server from the repository root with this command.
+如果把 `A2E_SECRET` 写在仓库根目录的 `.env` 中，从仓库根目录用下面的命令启动服务。
 
 ```powershell
 uv run --project server --frozen --no-sync --env-file .env evalharbor serve
 ```
 
-### Evaluate your agent from the Web console
+远程部署时，设置 `A2E_HOST` 和 `A2E_ENABLE_AUTH=true`，并通过 HTTPS 提供控制台。在初始化新数据库前设置 `A2E_DEFAULT_ADMIN_INITIAL_PASSWORD`，之后使用管理员账号管理模型和智能体配置。
 
-Add an agent in **智能体评测** (Agent evaluation). Save its capabilities, tools, rules, and connection settings. Configure a generator profile in **系统设置 → 模型配置** (Settings → Model configuration), then generate, review, and publish cases from the agent's page. Publishing assigns that exact test version to the agent. **运行评测** runs the assigned version, and **复用测试集** assigns a previously published version, including one used by a compatible agent. Fixed-answer cases are scored directly. Rubric-based cases require a saved judge profile. Results appear in **实验管理** (Experiments).
+### 在网页评测自己的智能体
 
-| Connection | Contract |
+在「智能体评测」添加智能体，填写接入方式、能力说明、工具和规则。在该智能体页面生成用例，审核发布后自动绑定到此次发布的版本。点击「运行评测」即可运行当前版本，「复用测试集」可绑定已有版本，适用于反复评测或在能力相近的智能体之间比较。结果在「实验管理」查看。
+
+| 接入方式 | 调用约定 |
 | --- | --- |
-| HTTP | Receives a JSON POST and returns a JSON object containing a text `answer`. Supports an optional Bearer token. |
-| Local Python | Runs in the agent project's existing uv environment. The selected synchronous or asynchronous function receives the question string and returns text or the answer object. |
-| Local command | Receives one JSON object on standard input and writes one answer object to standard output. Enter the executable followed by one argument per line. |
-| Knowledge base | Uses the `kb.mywmk.website` protocol with knowledge base IDs and an access token. |
+| HTTP 接口 | 接收 JSON POST 并返回含 `answer` 文本的 JSON 对象，可填写访问令牌。 |
+| 本地 Python 函数 | 在 Agent 项目的 uv 环境中运行。同步或异步函数接收问题字符串，返回文本或含 `answer` 的对象。 |
+| 本地命令 | 标准输入接收 JSON，标准输出返回含 `answer` 的 JSON 对象。可执行程序和参数逐行填写。 |
+| 知识库接口 | 填写 `kb.mywmk.website` 的知识库 ID 和访问令牌。 |
 
-HTTP and commands receive `instruction` (text), `task_id` (text), and `initial_state` (object). The answer object can also include `final_state`, `tool_calls` (objects with `name`, optional `arguments` and `result`), `tool_calls_complete`, `turns`, and `total_token_usage`.
+HTTP 和本地命令收到的数据包含 `instruction`（问题）、`task_id`（用例编号）和 `initial_state`（初始状态）。如需评测工具调用或最终状态，可一并返回 `tool_calls`、`tool_calls_complete`、`final_state`、`turns` 和 `total_token_usage`。`tool_calls` 中的每项包含 `name`，也可包含 `arguments` 和 `result`。
 
-For local Python and commands, set `A2E_LOCAL_AGENT_ROOT` to the absolute parent directory of the trusted agent projects, then restart EvalHarbor. Configure and run those agents through the browser on the same computer as the service. Local programs use the service account's OS permissions and load any required agent credentials through the agent project. EvalHarbor stores agent settings and encrypted connection tokens in the database.
+本地 Python 和本地命令需要在 EvalHarbor 服务端将 `A2E_LOCAL_AGENT_ROOT` 设为存放可信 Agent 项目的绝对路径，重启后通过服务所在电脑的网页添加和运行。本地程序以服务进程的系统权限执行，所需凭据由智能体项目加载。智能体配置及加密的访问令牌保存在数据库。
 
-### Run a built-in benchmark
+### 运行第一场网页评测
 
-Configure `A2E_MODEL`, `OPENAI_API_BASE`, and `OPENAI_API_KEY` in the server's environment for the built-in runner. If you keep these variables in a local `.env` file, add `--env-file .env` before `evalharbor serve` in the PowerShell command. The Bash script loads an existing `.env` file automatically.
+1. 运行内置基准前，在启动服务的环境中设置 `A2E_MODEL`、`OPENAI_API_BASE` 和 `OPENAI_API_KEY`。如果变量保存在 `.env` 中，可在 PowerShell 启动命令的 `evalharbor serve` 前加上 `--env-file .env`。Bash 脚本会自动加载已有的 `.env`。
+2. 在「评测任务」选择标记为可运行的基准，点击「运行测试」。选择受支持的框架，先用少量样本，核对参数后提交。
+3. 在「实验管理」打开完成的实验，选择样本和运行次数，查看评分及执行轨迹。
+4. 运行第二场实验后，在历史实验中勾选两场并打开「对比分析」。核对配置差异、筛选样本并导出报告。评分差值只使用所有选中实验均有有效评分且评分口径可比的配对样本。
 
-Under **评测任务** (Evaluation tasks), choose a runnable benchmark, then select a framework and sample count before submitting.
+可从网页运行的基准取决于模型、数据和运行环境。需要沙盒的基准通过[沙盒脚本](task/run_sandbox_experiment.sh)运行。参见[基准配置说明](task/datasets/README.md)。
 
-Which benchmarks can run in the Web console depends on the model, data, and execution environment. Benchmarks requiring a sandbox use the [sandbox runner](task/run_sandbox_experiment.sh). See [benchmark configuration](task/datasets/README.md).
+## 开发与自动化
 
-## Development and automation
+- `ui/` 提供 React 控制台。[前端开发](ui/README.md)
+- `server/` 提供网页和 API，保存实验、轨迹与评分。
+- `task/` 运行基准和智能体适配器。[批量实验](task/CAMPAIGNS.md)
+- `monitor/` 采集 OpenTelemetry 和 OpenInference 轨迹。[观测埋点](monitor/README.md)
+- `eval/` 提供针对已保存运行与轨迹的评测器。[评测命令行](eval/README.md)
 
-- `ui/` hosts the React console. [Frontend development](ui/README.md)
-- `server/` serves the console and API and stores experiments, traces, and scores.
-- `task/` runs benchmarks and agent adapters. [Batch experiments](task/CAMPAIGNS.md)
-- `monitor/` captures OpenTelemetry and OpenInference traces. [Instrumentation](monitor/README.md)
-- `eval/` provides evaluators for saved runs and traces. [Evaluation CLI](eval/README.md)
+### 本地检查
 
-### Local checks
-
-Run these commands from the repository root with Python 3.12. The task suite includes task tests, `eval/test` and the root `tests` directory. Run `monitor` and `eval/packages` integration suites separately with their package dependencies. Terminal-Bench verifiers run inside task containers.
+从仓库根目录运行下列命令，使用 Python 3.12 和锁定的依赖。`task` 默认覆盖任务、`eval/test` 和根目录 `tests`。`monitor` 和 `eval/packages` 的集成测试按各包的依赖单独运行。Terminal-Bench 的验证脚本只在任务容器中运行。
 
 ```sh
 uv sync --project task --locked --all-packages --python 3.12
@@ -90,6 +93,6 @@ uv run --directory server/packages/a2e-client --project ../.. --frozen --no-sync
 uv run --directory server/packages/a2e-client --project ../.. --frozen --no-sync python -m pytest -q tests/canary
 ```
 
-## License and acknowledgements
+## 许可证与致谢
 
-EvalHarbor is distributed under the [MIT License](LICENSE). The project builds on [A²E](https://github.com/datamllab/A2E) and draws on [OpenInference](https://github.com/Arize-ai/openinference) and [Phoenix](https://github.com/Arize-ai/phoenix). For research using the original evaluation engine, see the [A²E paper](https://arxiv.org/abs/2608.07346).
+EvalHarbor 使用 [MIT 许可证](LICENSE)。项目基于 [A²E](https://github.com/datamllab/A2E)，并借鉴了 [OpenInference](https://github.com/Arize-ai/openinference) 和 [Phoenix](https://github.com/Arize-ai/phoenix)。使用原始评测引擎开展研究时，可引用 [A²E 论文](https://arxiv.org/abs/2608.07346)。

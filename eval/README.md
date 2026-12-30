@@ -18,7 +18,7 @@ A<sup>2</sup>E supports:
 
 ## Start the EvalHarbor Server
 
-Start the server from the repository root using the Windows PowerShell or Linux / macOS instructions in the quick start. The default endpoint is [http://localhost:6006](http://localhost:6006). [English quick start](../README.md#quick-start) · [中文快速开始](../README_zh.md#快速开始)
+Start the server from the repository root using the Windows PowerShell or Linux / macOS instructions in the quick start. The default endpoint is [http://localhost:6006](http://localhost:6006). [中文快速开始](../README.md#快速开始)
 
 ## Run All Evaluations
 

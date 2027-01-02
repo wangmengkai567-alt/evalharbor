@@ -1,4 +1,4 @@
-export const WORKSPACE_PAGES = ["tasks", "experiments", "trace", "evaluation", "datasets", "settings"] as const;
+export const WORKSPACE_PAGES = ["tasks", "datasets", "experiments", "trace", "evaluation", "settings"] as const;
 export type WorkspacePage = typeof WORKSPACE_PAGES[number];
 export type ConsolePage = WorkspacePage | "home";
 export const RUN_FILTERS = {

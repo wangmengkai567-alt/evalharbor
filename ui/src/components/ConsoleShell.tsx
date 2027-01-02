@@ -3,22 +3,18 @@ import type { DatasetSummary } from "../api/experiments";
 import type { ExperimentSummary } from "../api/types";
 import { benchKey, benchmarkDisplayName, type Benchmark } from "../data/benchmarks";
 import { useReducedMotion } from "../hooks/useReducedMotion";
-import { PAGE_LABELS, type ConsolePage, type Navigate } from "../navigation";
+import { PAGE_LABELS, WORKSPACE_PAGES, type ConsolePage, type Navigate } from "../navigation";
 import { ConsoleIcon, type ConsoleIconName } from "./ConsoleIcon";
 import { runLabel } from "./TraceControls";
 
 const NAVIGATION: { page: ConsolePage; icon: ConsoleIconName }[] = [
   { page: "home", icon: "home" },
-  { page: "tasks", icon: "tasks" },
-  { page: "experiments", icon: "experiments" },
-  { page: "trace", icon: "trace" },
-  { page: "evaluation", icon: "evaluation" },
-  { page: "datasets", icon: "datasets" },
-  { page: "settings", icon: "settings" },
+  ...WORKSPACE_PAGES.map((page) => ({ page, icon: page === "datasets" ? "agent" as const : page })),
 ];
 
 interface Props {
   page: ConsolePage;
+  syncState: "ready" | "loading" | "error";
   navigate: Navigate;
   /** owned by App so it can drive the element-scoped view transition */
   contentRef: RefObject<HTMLDivElement | null>;
@@ -31,7 +27,9 @@ interface Props {
   children: ReactNode;
 }
 
-export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks, experiments, datasets, onOpenBenchmark, children }: Props) {
+export function ConsoleShell({ page, syncState, navigate, contentRef, pageEnter, benchmarks, experiments, datasets, onOpenBenchmark, children }: Props) {
+  const drawer = useRef<HTMLDialogElement>(null);
+  const [collapsed, setCollapsed] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const guide = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -66,6 +64,7 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
     setQuery("");
     setActiveResultId(undefined);
     dialog.current?.showModal();
+    dialog.current?.querySelector('[role="listbox"]')?.scrollTo(0, 0);
     search.current?.focus();
   }
 
@@ -80,12 +79,27 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 901px)");
+    const close = () => drawer.current?.close();
+    desktop.addEventListener("change", close);
+    return () => desktop.removeEventListener("change", close);
+  }, []);
+
   const tokens = term.split(/\s+/);
   const matches = (...fields: (string | undefined)[]) => {
     const searchable = fields.filter(Boolean).join(" ").toLocaleLowerCase();
     return tokens.every((token) => searchable.includes(token));
   };
   const results = [
+    ...NAVIGATION.filter(({ page }) => matches(PAGE_LABELS[page], page)).map(({ page, icon }) => ({
+      id: "page-" + page,
+      icon,
+      label: PAGE_LABELS[page],
+      kind: "页面",
+      detail: undefined,
+      open: () => navigate(page),
+    })),
     ...benchmarks.filter((item) => matches(benchmarkDisplayName(item), benchKey(item), item.name, ...(item.aliases ?? []))).slice(0, 5).map((item) => ({
       id: `benchmark-${benchKey(item)}`,
       icon: "tasks" as const,
@@ -126,32 +140,69 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
     item.open();
   }
 
-  return (
-    <div className="console-shell">
-      <aside className="console-sidebar">
-        <button type="button" className="console-brand" onClick={() => navigate("home")} aria-label="EvalHarbor 首页">
-          <span className="console-brand-mark" aria-hidden="true" />
-          <strong>EvalHarbor</strong>
-        </button>
-        <nav className="console-nav" aria-label="主导航">
-          {NAVIGATION.map(({ page: target, icon }) => (
-            <button key={target} type="button" aria-current={page === target ? "page" : undefined} onClick={() => navigate(target)}>
+  function go(target: ConsolePage) {
+    drawer.current?.close();
+    navigate(target);
+  }
+
+  const sidebar = (
+    <>
+      <button type="button" className="console-brand" onClick={() => go("home")} aria-label="EvalHarbor 首页">
+        <svg aria-hidden="true" width="36" height="36" viewBox="0 0 36 36">
+          <path d="M17 2 3 25q7-5 14-2Z" fill="#3266f5" />
+          <path d="M20 7v17q7 4 13-1Z" fill="#68b9ff" />
+          <path d="M1 29q7-6 17-2t17-1c-4 8-11 9-18 6S6 29 1 31Z" fill="#2455ea" />
+        </svg>
+        <strong>EvalHarbor</strong>
+      </button>
+      <nav className="console-nav" aria-label="主导航">
+        {NAVIGATION.map(({ page: target, icon }) => (
+          <div key={target}>
+            {target === "home" && <small>工作空间</small>}
+            {target === "experiments" && <small>实验与分析</small>}
+            {target === "settings" && <small>系统</small>}
+            <button type="button" title={PAGE_LABELS[target]} aria-label={PAGE_LABELS[target]}
+              aria-current={page === target ? "page" : undefined} onClick={() => go(target)}>
               <ConsoleIcon name={icon} />
-              {PAGE_LABELS[target]}
+              <span>{PAGE_LABELS[target]}</span>
             </button>
-          ))}
-        </nav>
-        <button type="button" className="console-quick-eval" onClick={() => navigate("tasks")}>
-          <strong>快速评测</strong><ConsoleIcon name="arrow" size={16} />
+          </div>
+        ))}
+      </nav>
+      <div className="console-sidebar-footer">
+        <button type="button" onClick={() => { drawer.current?.close(); guide.current?.showModal(); }}
+          title="使用指南" aria-label="使用指南"><ConsoleIcon name="book" /><span>使用指南</span></button>
+        <span className="console-sync" data-state={syncState} role="status"
+          title={syncState === "ready" ? "实验与测试集自动同步" : syncState === "loading" ? "正在连接工作区" : "工作区同步失败"}>
+          <span>{syncState === "ready" ? "工作区已连接" : syncState === "loading" ? "正在连接…" : "同步失败"}</span>
+        </span>
+      </div>
+    </>
+  );
+
+  return (
+    <div className="console-shell" data-collapsed={collapsed}>
+      <aside className="console-sidebar" id="desktop-navigation">{sidebar}</aside>
+      <dialog ref={drawer} className="console-drawer" aria-label="导航菜单"
+        onClick={(event) => { if (event.target === event.currentTarget) drawer.current?.close(); }}>
+        <div className="console-sidebar">{sidebar}</div>
+        <button className="console-header-action" aria-label="关闭导航" onClick={() => drawer.current?.close()}>
+          <ConsoleIcon name="close" />
         </button>
-      </aside>
+      </dialog>
       <div className={`console-main console-main--${page}`}>
         <header className="console-header">
-          <span className="console-location"><ConsoleIcon name={page} size={16} />{PAGE_LABELS[page]}</span>
-          <button type="button" className="console-search-trigger" onClick={openSearch} aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" aria-label="搜索基准、实验和测试集">
+          <button type="button" className="console-header-action console-collapse" aria-controls="desktop-navigation"
+            aria-expanded={!collapsed} aria-label={collapsed ? "展开侧栏" : "收起侧栏"} onClick={() => setCollapsed(!collapsed)}>
+            <ConsoleIcon name="panel" />
+          </button>
+          <button type="button" className="console-header-action console-menu" aria-label="打开导航" aria-haspopup="dialog"
+            onClick={() => drawer.current?.showModal()}><ConsoleIcon name="menu" /></button>
+          <span className="console-location"><span>工作台</span><ConsoleIcon name="next" size={14} />{PAGE_LABELS[page]}</span>
+          <button type="button" className="console-search-trigger" onClick={openSearch} aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" aria-label="搜索页面、基准、实验和测试集">
             <ConsoleIcon name="search" size={18} />
-            <span>搜索基准、实验和测试集</span>
-            <kbd>Ctrl K</kbd>
+            <span>搜索页面、基准、实验和测试集</span>
+            <kbd>Ctrl + K</kbd>
           </button>
           <button type="button" className="console-header-action console-activity-trigger" aria-label="查看实验动态" title="实验动态" onClick={() => navigate("experiments")}><ConsoleIcon name="activity" /></button>
           <button type="button" className="console-header-action" aria-label="查看使用指南" title="使用指南" onClick={() => guide.current?.showModal()}><ConsoleIcon name="help" /></button>
@@ -169,10 +220,14 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
           }}>前往评测任务</button>
         </div>
       </dialog>
-      <dialog ref={dialog} className="console-search-dialog" aria-label="搜索评测工作台" onClose={() => searchInvoker.current?.focus()}>
+      <dialog ref={dialog} onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) dialog.current?.close();
+      }} className="console-search-dialog" aria-label="搜索评测工作台" onClose={() => searchInvoker.current?.focus()}>
         <div className="console-search-field">
           <ConsoleIcon name="search" size={20} />
-          <input ref={search} role="combobox" aria-label="搜索基准、实验和测试集" autoComplete="off"
+          <input ref={search} role="combobox" aria-label="搜索页面、基准、实验和测试集" autoComplete="off"
             aria-autocomplete="list" aria-expanded={results.length > 0} aria-controls={listId}
             aria-activedescendant={activeResult ? listId + "-" + activeIndex : undefined}
             value={query} onChange={(event) => { setQuery(event.currentTarget.value); setActiveResultId(undefined); }}
@@ -188,7 +243,7 @@ export function ConsoleShell({ page, navigate, contentRef, pageEnter, benchmarks
                 event.preventDefault();
                 selectResult(activeResult);
               }
-            }} placeholder="搜索基准、实验和测试集" />
+            }} placeholder="搜索页面、基准、实验和测试集" />
           <button type="button" className="console-icon-button" aria-label="关闭搜索" onClick={() => dialog.current?.close()}><ConsoleIcon name="close" size={18} /></button>
         </div>
         <ul className="console-search-results" id={listId} role="listbox" aria-label="搜索结果" hidden={!results.length}>

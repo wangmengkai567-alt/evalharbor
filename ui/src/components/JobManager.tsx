@@ -296,11 +296,11 @@ export function JobManager(props: Props & { jobId: string | null; select: (id?: 
         <time>{new Date(job.created_at).toLocaleString("zh-CN")}</time>
         <span className="job-row-status"><span data-status={job.status}>{statusLabels[job.status]}</span><ConsoleIcon name="arrow" size={15} /></span>
       </button>)}
-      <footer>
+      {data.total > 0 && <footer>
         <small>共 {data.total} 项 · 第 {page} 页</small>
         <button className="console-link" disabled={page === 1} onClick={() => setPage(page - 1)}>上一页</button>
         <button className="console-link" disabled={data.total <= page * 6} onClick={() => setPage(page + 1)}>下一页</button>
-      </footer>
+      </footer>}
     </>}
     {props.jobId && <JobDetails {...props} key={props.jobId} id={props.jobId} open={props.select} close={() => props.select()} />}
   </section>;

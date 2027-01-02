@@ -317,6 +317,9 @@ Whether to mask internal server errors from the GraphQL and REST APIs. Defaults 
 
 # Authentication settings
 ENV_A2E_ENABLE_AUTH = "A2E_ENABLE_AUTH"
+ENV_A2E_ENABLE_PERSONAL_WORKSPACES = "A2E_ENABLE_PERSONAL_WORKSPACES"
+ENV_A2E_LEGACY_WORKSPACE_OWNER_ID = "A2E_LEGACY_WORKSPACE_OWNER_ID"
+ENV_A2E_WORKSPACE_REMOTE_HOSTS = "A2E_WORKSPACE_REMOTE_HOSTS"
 ENV_A2E_DISABLE_BASIC_AUTH = "A2E_DISABLE_BASIC_AUTH"
 """
 Forbid login via password and disable the creation of local users, which log in via passwords.
@@ -1139,6 +1142,23 @@ def get_env_enable_auth() -> bool:
     Gets the value of the A2E_ENABLE_AUTH environment variable.
     """
     return _bool_val(ENV_A2E_ENABLE_AUTH, False)
+
+
+def get_env_enable_personal_workspaces() -> bool:
+    return _bool_val(ENV_A2E_ENABLE_PERSONAL_WORKSPACES, False)
+
+
+def get_env_legacy_workspace_owner_id() -> int | None:
+    value = getenv(ENV_A2E_LEGACY_WORKSPACE_OWNER_ID)
+    return int(value) if value else None
+
+
+def get_env_workspace_remote_hosts(*, default: str = "") -> frozenset[str]:
+    return frozenset(
+        host.strip().lower()
+        for host in getenv(ENV_A2E_WORKSPACE_REMOTE_HOSTS, default).split(",")
+        if host.strip()
+    )
 
 
 def get_env_disable_basic_auth() -> bool:

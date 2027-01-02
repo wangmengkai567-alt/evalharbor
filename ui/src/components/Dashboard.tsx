@@ -9,6 +9,7 @@ import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
 import { coverage, experimentRunCount, formatScore, graderLabel, resultDescription } from "../utils/eval";
 import { ConsoleIcon, type ConsoleIconName } from "./ConsoleIcon";
 import { DashboardScoreTrend, type ScoredExperiment } from "./DashboardScoreTrend";
+import { Harbor } from "./Harbor";
 import { NumberTicker } from "./motion/NumberTicker";
 import { runLabel } from "./TraceControls";
 
@@ -31,21 +32,18 @@ interface StatCardProps {
 function StatCard({ label, value, detail, icon, page, shareLabel, part, total, navigate }: StatCardProps) {
   const percent = part != null && total != null && total > 0 ? 100 * part / total : null;
   return (
-    <button type="button" className="dashboard-stat" onClick={() => navigate(page)}>
-      <span className="dashboard-stat-label"><ConsoleIcon name={icon} size={16} />{label}</span>
-      <span className="dashboard-stat-copy">
-        <strong className="numeric"><NumberTicker value={value ?? "—"} /></strong>
+    <button type="button" className="dashboard-card dashboard-stat" data-stat={icon} onClick={() => navigate(page)}>
+      <span className="dashboard-stat-icon"><ConsoleIcon name={icon} size={22} /></span>
+      <span className="dashboard-stat-label">{label}</span>
+      <strong><NumberTicker value={value ?? "—"} /></strong>
+      <ConsoleIcon name="next" size={16} />
+      <span className="dashboard-stat-info">
         <small>{detail}</small>
+        {percent != null && <b title={shareLabel + " " + part + "/" + total}>{percent.toFixed(0)}%</b>}
       </span>
-      <span className="dashboard-share">
-        <span className="dashboard-share-label">
-          {shareLabel}
-          <b className="numeric" title={percent == null ? undefined : String(part) + "/" + String(total)}>
-            {percent == null ? "—" : percent.toFixed(0) + "%"}
-          </b>
-        </span>
-        {percent != null && <span className="console-meter" aria-hidden="true"><i style={{ width: percent + "%" }} /></span>}
-      </span>
+      {percent != null && <span className="console-meter" role="meter" aria-label={shareLabel} aria-valuenow={Math.round(percent)}>
+        <i style={{ width: percent + "%" }} />
+      </span>}
     </button>
   );
 }
@@ -77,8 +75,11 @@ function cohortKey(experiment: ExperimentSummary) {
 }
 
 export function Dashboard({ data, experiments, benchmarks, runnableOptions, runs, loading, navigate }: Props) {
+  const [mode, setMode] = useState<"runs" | "scores">("runs");
+  const [limit, setLimit] = useState(12);
   const [selectedCohort, setSelectedCohort] = useState("");
-  const scores: ScoredExperiment[] = experiments.slice(0, 12).flatMap((experiment) => {
+  const latest = experiments.slice(0, limit);
+  const scores: ScoredExperiment[] = latest.flatMap((experiment) => {
     const score = experiment.result_summary.primary.sample_mean;
     return score != null && Number.isFinite(score) ? [{ experiment, score }] : [];
   });
@@ -120,110 +121,141 @@ export function Dashboard({ data, experiments, benchmarks, runnableOptions, runs
   const usedDatasetCount = data?.datasets.filter(({ id }) => usedDatasetIds.has(id)).length ?? null;
   const datasetCount = data?.datasets.length ?? null;
   const generatedCount = data?.datasets.filter(({ metadata }) => metadata?.source === "generated").length ?? null;
-  const generatedShare = datasetCount && generatedCount != null ? 100 * generatedCount / datasetCount : null;
-  const frameworks = new Set(experiments.flatMap((experiment) => {
+  const otherCount = datasetCount != null && generatedCount != null ? datasetCount - generatedCount : null;
+  const generatedShare = datasetCount && generatedCount != null ? 100 * generatedCount / datasetCount : 0;
+  const frameworkIds = experiments.flatMap((experiment) => {
     const agent = dbAgentFromExperiment(experiment);
     return agent ? [agent.id] : [];
-  }));
-  const frameworkCount = data ? frameworks.size : null;
+  });
+  const frameworkCount = data ? new Set(frameworkIds).size : null;
   const experimentCount = data?.experiments.length ?? null;
+  const pending = loading ? "加载中…" : "数据不可用";
   const cards: Omit<StatCardProps, "navigate">[] = [
     {
       label: "可运行基准", value: runnableCount, detail: "共 " + benchmarks.length + " 项基准", icon: "target", page: "tasks",
       shareLabel: "可运行占比", part: runnableCount, total: benchmarks.length,
     },
     {
-      label: "实验记录", value: experimentCount, detail: recorded ? recorded.length + " 场已有运行记录" : "运行记录待加载",
+      label: "实验记录", value: experimentCount, detail: recorded ? recorded.length + " 场有运行记录" : pending,
       icon: "experiments", page: "experiments", shareLabel: "已有记录占比", part: recorded?.length ?? null, total: experimentCount,
     },
     {
-      label: "测试集", value: datasetCount, detail: usedDatasetCount == null ? "实验使用情况待加载" : usedDatasetCount + " 个已用于实验",
+      label: "测试集", value: datasetCount, detail: usedDatasetCount == null ? pending : usedDatasetCount + " 个已用于实验",
       icon: "datasets", page: "datasets", shareLabel: "实验使用占比", part: usedDatasetCount, total: datasetCount,
     },
     {
-      label: "已评测框架", value: frameworkCount, detail: activeGroup ? "当前评测组 " + ranked.length + " 个" : "暂无有效评分组",
-      icon: "agent", page: "evaluation", shareLabel: "本组占比", part: activeGroup ? ranked.length : null, total: frameworkCount,
+      label: "已评测框架", value: frameworkCount, detail: data ? frameworkIds.length + " 场有框架信息" : pending,
+      icon: "agent", page: "evaluation", shareLabel: "框架信息覆盖率", part: data ? frameworkIds.length : null, total: experiments.length,
     },
   ];
   const recent = data?.experiments.slice(0, 3) ?? [];
 
   return (
     <main className="dashboard" aria-label="首页">
-      <div className="console-page-heading">
+      <header className="dashboard-hero">
+        <Harbor />
         <h1>评测工作台</h1>
-        <button type="button" className="console-primary" onClick={() => navigate("tasks")}>
-          <ConsoleIcon name="plus" size={18} />新建评测任务
-        </button>
-      </div>
+        <div className="dashboard-actions">
+          <button type="button" className="console-primary" onClick={() => navigate("tasks")}>
+            <ConsoleIcon name="plus" size={18} />新建评测任务
+          </button>
+          <button type="button" className="console-secondary" onClick={() => navigate("datasets")}>
+            <ConsoleIcon name="agent" size={18} />智能体评测
+          </button>
+        </div>
+      </header>
 
-      <section className="dashboard-card dashboard-stats" aria-label="评测概览">
+      <section className="dashboard-stats" aria-label="评测概览">
         {cards.map((card) => <StatCard key={card.page} {...card} navigate={navigate} />)}
       </section>
 
       <div className="dashboard-overview">
-        <section className="dashboard-card dashboard-module dashboard-trend-card console-ink-surface" data-empty={average === null} aria-labelledby="dashboard-trend-title">
+        <section className="dashboard-card dashboard-module dashboard-trend-card" aria-labelledby="dashboard-trend-title">
           <div className="dashboard-module-heading">
             <h2 id="dashboard-trend-title">评测趋势</h2>
-            {activeGroup && <select aria-label="选择评测组" title={activeGroup.label}
+            <div className="dashboard-switch" role="group" aria-label="趋势指标">
+              <button type="button" aria-pressed={mode === "runs"} onClick={() => setMode("runs")}>运行次数</button>
+              <button type="button" aria-pressed={mode === "scores"} onClick={() => setMode("scores")}>主评分</button>
+            </div>
+            <select value={limit} aria-label="趋势实验范围" onChange={(event) => setLimit(Number(event.target.value))}>
+              {[6, 12, 24].map((n) => <option key={n} value={n}>最近 {n} 场</option>)}
+            </select>
+          </div>
+          {mode === "scores" && activeGroup && <div className="dashboard-cohort">
+            <select aria-label="选择评测组" title={activeGroup.label}
               value={activeCohort} onChange={(event) => setSelectedCohort(event.currentTarget.value)}>
               {[...cohorts].map(([id, group]) => <option key={id} value={id}>{group.label}</option>)}
-            </select>}
-          </div>
-          {average === null ? (
-            <p className="dashboard-trend-empty" role={loading ? "status" : undefined}>
-              {loading ? "正在加载评分…" : "最近 12 场有运行记录的实验中暂无有效主评分。"}
-            </p>
-          ) : (
-            <>
-              <dl className="dashboard-score-summary numeric">
-                <div><dt>实验等权均分</dt><dd>{formatScore(average)}</dd></div>
-                <div><dt>有评分的实验</dt><dd>{scopedScores.length}</dd></div>
-                <div><dt>主评分覆盖</dt><dd title={coverage(covered, planned)}>{planned > 0 ? covered + "/" + planned : "—"}</dd></div>
-              </dl>
-              <DashboardScoreTrend key={activeCohort} scores={scopedScores} />
-              <p className="dashboard-trend-note" title={activeGroup?.label}>
-                {activeGroup?.title} · 最近 12 场内的同组评分，覆盖范围可能不同
-              </p>
-            </>
+            </select>
+          </div>}
+          {mode === "scores" && average != null && (
+            <dl className="dashboard-score-summary numeric">
+              <div><dt>实验等权均分</dt><dd>{formatScore(average)}</dd></div>
+              <div><dt>有评分的实验</dt><dd>{scopedScores.length}</dd></div>
+              <div><dt>主评分覆盖</dt><dd title={coverage(covered, planned)}>{planned > 0 ? covered + "/" + planned : "—"}</dd></div>
+            </dl>
           )}
+          {latest.length > 0 && (mode === "runs" || average != null) ? (
+            <DashboardScoreTrend key={mode === "scores" ? activeCohort : mode}
+              mode={mode} samples={mode === "scores" ? scopedScores.map(({ experiment }) => experiment) : latest}
+              onOpen={(id) => navigate("evaluation", id)} />
+          ) : (
+            <div className="dashboard-trend-empty" role="status">
+              <ConsoleIcon name="trend" size={36} />
+              {loading ? "正在加载实验…" : !data ? "无法加载趋势" : latest.length
+                ? `最近 ${limit} 场有运行记录的实验中暂无有效主评分。` : "运行评测后，可在这里查看实验趋势。"}
+              {!loading && data && <button type="button" className="console-link"
+                onClick={() => navigate(latest.length ? "experiments" : "tasks")}>
+                {latest.length ? "查看实验记录" : "选择评测任务"} <ConsoleIcon name="arrow" size={15} />
+              </button>}
+            </div>
+          )}
+          {mode === "scores" && activeGroup && <p className="dashboard-trend-note" title={activeGroup.label}>
+            {activeGroup.title} · 同组实验的评分覆盖范围可能不同
+          </p>}
         </section>
 
-        <div className="dashboard-summary-rail">
+        {mode === "scores" && ranked.length > 0 ? (
           <section className="dashboard-card dashboard-module dashboard-rank-card" aria-labelledby="dashboard-rank-title">
             <div className="dashboard-module-heading"><h2 id="dashboard-rank-title">框架表现</h2></div>
-            {ranked.length > 0 ? (
-              <>
-                <p className="dashboard-module-caption">同组各框架最新有效实验</p>
-                <div className="dashboard-ranking-head" aria-hidden="true"><span>框架</span><span>样本均分 / 主评分覆盖</span></div>
-                <ol className="dashboard-ranking">
-                  {ranked.map(({ experiment, label, score }, index) => (
-                    <li key={experiment.id}>
-                      <button type="button" title={resultDescription(experiment)} onClick={() => navigate("evaluation", experiment.id)}>
-                        <span className="dashboard-rank numeric">{index + 1}</span>
-                        <span className="dashboard-ranking-name"><strong>{label}</strong>
-                          <span className="console-meter" aria-hidden="true"><i style={{ width: Math.max(0, score) / Math.max(1, ranked[0].score) * 100 + "%" }} /></span>
-                        </span>
-                        <b className="numeric">{formatScore(score)}<small>{coverage(experiment.result_summary.valid, experiment.result_summary.planned)}</small></b>
-                      </button>
-                    </li>
-                  ))}
-                </ol>
-              </>
-            ) : <p className="console-empty">暂无可比较的框架记录。</p>}
+            <p className="dashboard-module-caption">同组各框架最新有效实验</p>
+            <div className="dashboard-ranking-head" aria-hidden="true"><span>框架</span><span>样本均分 / 主评分覆盖</span></div>
+            <ol className="dashboard-ranking">
+              {ranked.map(({ experiment, label, score }, index) => (
+                <li key={experiment.id}>
+                  <button type="button" title={resultDescription(experiment)} onClick={() => navigate("evaluation", experiment.id)}>
+                    <span className="dashboard-rank numeric">{index + 1}</span>
+                    <span className="dashboard-ranking-name"><strong>{label}</strong>
+                      <span className="console-meter" aria-hidden="true"><i style={{ width: Math.max(0, score) / Math.max(1, ranked[0].score) * 100 + "%" }} /></span>
+                    </span>
+                    <b className="numeric">{formatScore(score)}<small>{coverage(experiment.result_summary.valid, experiment.result_summary.planned)}</small></b>
+                  </button>
+                </li>
+              ))}
+            </ol>
           </section>
-
-          <section className="dashboard-card dashboard-module" aria-labelledby="dashboard-dataset-title">
+        ) : (
+          <section className="dashboard-card dashboard-module dashboard-datasets" aria-labelledby="dashboard-dataset-title">
             <div className="dashboard-module-heading">
               <h2 id="dashboard-dataset-title">测试集构成</h2>
               <button type="button" className="console-link" onClick={() => navigate("datasets")}>管理 <ConsoleIcon name="arrow" size={15} /></button>
             </div>
-            {generatedShare != null && <div className="console-meter dashboard-dataset-meter" aria-hidden="true"><i style={{ width: generatedShare + "%" }} /></div>}
-            <dl className="dashboard-dataset-summary">
-              <div><dt>生成测试集</dt><dd className="numeric">{generatedCount ?? "—"}</dd></div>
-              <div><dt>其他测试集</dt><dd className="numeric">{datasetCount != null && generatedCount != null ? datasetCount - generatedCount : "—"}</dd></div>
-            </dl>
+            <div className="dashboard-composition">
+              <div className="dashboard-donut">
+                <svg viewBox="0 0 120 120" aria-hidden="true">
+                  <circle cx="60" cy="60" r="50" className={datasetCount ? "dataset-other" : "dataset-none"} />
+                  {generatedShare > 0 && <circle cx="60" cy="60" r="50" className="dataset-generated"
+                    pathLength="100" strokeDasharray={generatedShare + " 100"} />}
+                </svg>
+                <strong>{datasetCount ?? "—"}</strong>
+                <small>测试集总数</small>
+              </div>
+              <dl className="dashboard-dataset-summary">
+                <div><dt>生成测试集</dt><dd>{generatedCount ?? "—"}</dd></div>
+                <div><dt>其他测试集</dt><dd>{otherCount ?? "—"}</dd></div>
+              </dl>
+            </div>
           </section>
-        </div>
+        )}
       </div>
 
       <section className="dashboard-card dashboard-recent" aria-labelledby="recent-experiments-title">
@@ -243,7 +275,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableOptions, runs
                   const s = experiment.result_summary;
                   const version = experiment.dataset_version_id;
                   const running = runs.find((run) => run.experiment_id === experiment.id && isBenchmarkRunActive(run));
-                  const tone = running ? "running" : !s.planned ? "empty" : s.succeeded < s.planned || s.failed > 0 ? "partial" : "complete";
+                  const tone = running ? "running" : !s.planned ? "empty" : s.failed === s.planned ? "failed" : s.succeeded < s.planned || s.failed > 0 ? "partial" : "complete";
                   const time = Date.parse(experiment.created_at ?? "");
                   return (
                     <tr key={experiment.id}>
@@ -255,8 +287,8 @@ export function Dashboard({ data, experiments, benchmarks, runnableOptions, runs
                       <td><span className="dashboard-result-status" data-tone={tone}>
                         {running ? benchmarkRunLabel(running) : s.planned > 0 ? "成功 " + coverage(s.succeeded, s.planned) : "暂无运行结果"}
                       </span></td>
-                      <td className="numeric">{coverage(s.metric ? s.valid : null, s.planned)}</td>
-                      <td className="numeric dashboard-recent-score">{formatScore(s.primary.sample_mean)}</td>
+                      <td data-title="主评分覆盖" className="numeric">{coverage(s.metric ? s.valid : null, s.planned)}</td>
+                      <td data-title="样本均分" className="numeric dashboard-recent-score">{formatScore(s.primary.sample_mean)}</td>
                       <td className="numeric">{Number.isFinite(time) ? <time dateTime={new Date(time).toISOString()}>{recentTime.format(time)}</time> : "—"}</td>
                       <td><button type="button" className="dashboard-recent-open"
                         aria-label={"查看 " + experimentTitle(experiment) + " " + runLabel(experiment)}

@@ -90,7 +90,7 @@ export function MetricScope({ info, limit }: { info: ExtensionInfo; limit?: numb
     <p>{judge ? "裁判 · " + judge.name + " · " + judge.model + " · v" + judge.version : "未选择模型裁判"}
       {billable ? "。可能按请求或词元收费，实际金额由服务商结算。" : "。本次无需额外模型调用。"}</p>
     {jev && <p>{info.jev_configured ? "Jev 使用独立服务和凭据，可能额外计费并向该服务发送评测证据。"
-      : "Jev 未配置，配套项将跳过。请管理员配置 OPENROUTER_API_KEY 或 A2E_JEV_API_KEY。"}</p>}
+      : "当前工作区未启用 Jev，将跳过配套项。"}</p>}
     <table>
       <thead><tr><th>实际指标</th><th>方式</th><th>{limit !== undefined ? "上限" : "待评"}</th><th>适用条件与跳过原因</th></tr></thead>
       <tbody>{info.metrics.map((m) => <tr key={m.name}>

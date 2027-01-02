@@ -163,7 +163,7 @@ export function Deck({
         <BenchmarkCatalog benchmarks={benchmarks} experiments={benchmarkExperiments}
           selectedKey={selectedBench ? normKey(benchKey(selectedBench)) : null}
           runnable={runnableBenchmarks} capabilities={capabilities} optionsError={optionsError}
-          onRefresh={refreshCapabilities}
+          onRefresh={refreshCapabilities} onConfigureModel={() => navigate("settings")}
           onOpen={(dataset) => setRunDialog({ dataset })} onView={(id) => navigate("evaluation", id)} />
       )}
 

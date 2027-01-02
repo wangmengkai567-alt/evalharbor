@@ -14,7 +14,7 @@
     monospace;
 
   /* Type scale — desktop baseline, fixed px so text never scales with viewport */
-  --fs-display: 34px; /* hero title */
+  --fs-display: 28px; /* hero title */
   --fs-title: 24px; /* page title */
   --fs-heading: 18px; /* section title */
   --fs-subtitle: 16px;
@@ -38,41 +38,41 @@
   --ls-tight: -0.01em;
 
   /* Workspace surfaces and semantic colors */
-  --bg: #eef2fa;
+  --bg: #f5f7fb;
   --card: #ffffff;
-  --card-2: #f2f5fa;
-  --hair: #dde5f2;
-  --hair-strong: #d0d5dd;
-  --control-border: #667085;
+  --card-2: #f3f6fb;
+  --hair: #e4e9f2;
+  --hair-strong: #d7deea;
+  --control-border: #cbd4e3;
   --focus-ring: var(--accent);
 
-  --text: #19243b;
-  --text-2: #40516d;
-  --text-3: #526380;
+  --text: #17233b;
+  --text-2: #41516a;
+  --text-3: #65748b;
   --text-muted: var(--text-3);
   --text-disabled: #667085;
 
   /* Indigo controls and semantic states */
-  --accent: #3152c5;
-  --accent-hover: #2847b5;
-  --accent-weak: #e9efff;
+  --accent: #285de5;
+  --accent-hover: #1c4bd0;
+  --accent-weak: #edf3ff;
   --text-accent: var(--accent);
   --on-accent: #ffffff;
-  --green: #166534;
-  --green-bg: #f0fdf4;
+  --green: #08775f;
+  --green-bg: #e6f8f1;
   --amber: #92400e;
   --amber-bg: #fffbeb;
   --red: #b42318;
   --red-bg: #fef3f2;
 
-  --radius: 11px;
-  --radius-control: 6px;
-  --radius-badge: 4px;
-  --control-height: 32px;
+  --radius: 14px;
+  --radius-control: 9px;
+  --radius-badge: 6px;
+  --control-height: 36px;
   --row-height: 36px;
   --panel-gutter: clamp(12px, 3vw, 36px);
   --touch-target: 44px;
-  --topbar-h: 60px;
+  --topbar-h: 64px;
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
   /* Layout measures. These are upper bounds for very wide monitors only —
@@ -827,6 +827,7 @@ samp {
   background: var(--card);
 }
 .eval-fishbone-card {
+  container: diagnostic / inline-size;
   position: relative;
   isolation: isolate;
   border: 1px solid var(--hair);
@@ -998,6 +999,11 @@ samp {
     border-color 0.24s,
     box-shadow 0.24s;
 }
+.fish-node[aria-expanded="true"] {
+  background: var(--accent-weak);
+  color: var(--accent);
+  border-color: var(--accent);
+}
 .fish-item:hover .fish-node,
 .fish-item:hover .fish-branch {
   transform: translateY(-1px);
@@ -1167,7 +1173,7 @@ samp {
 }
 .submetric-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
   gap: 10px;
 }
 .submetric-card {
@@ -1256,6 +1262,7 @@ samp {
   z-index: 100;
   width: max-content;
   max-width: min(320px, 72vw);
+  box-shadow: 0 8px 28px #1e33521a;
   padding: 9px 11px;
   border: 1px solid var(--hair-strong);
   border-radius: 8px;
@@ -1276,6 +1283,8 @@ samp {
     opacity 0.16s ease,
     transform 0.16s var(--ease-spring);
 }
+.assessment-metric .metric-tooltip,
+.submetric-card .metric-tooltip { max-width: min(320px, 100% + 44px); }
 .metric-tooltip ul {
   margin: 0;
   padding-left: 17px;
@@ -1302,20 +1311,12 @@ samp {
 /* A centred tooltip overflows the viewport when its host sits near an edge.
    The last item in a row anchors to the right instead, the first to the left,
    so the bubble always opens inward. */
-.assessment-values > .assessment-metric:last-child .metric-tooltip,
-.submetric-grid > .submetric-card:last-child .metric-tooltip,
 .eval-score:last-child .metric-tooltip,
 .run-stat:last-child .metric-tooltip {
   left: auto;
   right: 0;
   transform: translate(0, 6px);
 }
-.assessment-values > .assessment-metric:last-child:hover .metric-tooltip,
-.assessment-values > .assessment-metric:last-child:focus-visible .metric-tooltip,
-.assessment-values > .assessment-metric:last-child:focus-within .metric-tooltip,
-.submetric-grid > .submetric-card:last-child:hover .metric-tooltip,
-.submetric-grid > .submetric-card:last-child:focus-visible .metric-tooltip,
-.submetric-grid > .submetric-card:last-child:focus-within .metric-tooltip,
 .eval-score:last-child:hover .metric-tooltip,
 .eval-score:last-child:focus-visible .metric-tooltip,
 .eval-score:last-child:focus-within .metric-tooltip,
@@ -1333,15 +1334,18 @@ samp {
   .eval-info-card.compact .info-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+@container diagnostic (width < 1046px) {
   .fishbone {
     grid-template-columns: 1fr;
     min-height: auto;
-    padding: 40px 0 20px 26px;
+    padding: 46px 0 38px 26px;
   }
   .fishbone::before {
     left: 10px;
     right: auto;
-    top: 58px;
+    top: 30px;
     bottom: 30px;
     width: 6px;
     height: auto;
@@ -1353,7 +1357,7 @@ samp {
     bottom: -2px;
     width: 44px;
     height: 48px;
-    transform: rotate(90deg);
+    transform: rotate(-90deg);
   }
   .fish-head {
     left: -13px;
@@ -1371,44 +1375,47 @@ samp {
     color: #fff;
   }
   .fish-item {
-    grid-template-columns: 112px 1fr;
+    grid-template-columns: 128px minmax(0, 1fr);
     grid-template-rows: auto;
     gap: 14px;
     justify-items: stretch;
     align-items: center;
   }
-  .fish-item::before {
-    left: -18px;
+  .fishbone .fish-item::before {
+    left: -16px;
     top: 50%;
     width: 18px;
     height: 2px;
     border: 0;
     border-radius: 999px;
     background: color-mix(in srgb, var(--accent) 42%, var(--hair));
-    transform: none !important;
+    transform: none;
   }
-  .fish-item::after {
+  .fishbone .fish-item::after, .sub-connector {
     display: none;
   }
   .fish-node,
   .fish-branch,
   .fish-item.upper .fish-branch,
   .fish-item.lower .fish-branch {
-    grid-row: auto;
-    align-self: auto;
+    grid-row: 1;
+    margin-block: 0;
+    align-self: center;
   }
-.fish-item.empty::before,
-.fish-item.empty::after {
-  display: none;
-}
-.fish-node {
+  .fish-node {
     grid-column: 1;
     text-align: center;
+    white-space: nowrap;
   }
   .fish-branch {
     grid-column: 2;
     width: auto;
     text-align: left;
+  }
+  .fish-item .fish-branch .metric-tooltip {
+    left: auto;
+    right: 0;
+    transform: none;
   }
 }
 @media (max-width: 780px) {

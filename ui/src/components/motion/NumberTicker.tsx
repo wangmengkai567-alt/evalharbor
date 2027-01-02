@@ -18,8 +18,8 @@ const easeOut = (t: number) => 1 - (1 - t) ** 3;
 export function NumberTicker({ value, className, duration = MOTION.ticker, decimals }: Props) {
   const reduced = useReducedMotion();
   const numeric = typeof value === "number" && Number.isFinite(value);
-  const [shown, setShown] = useState(() => (numeric ? 0 : 0));
-  const current = useRef(0);
+  const [shown, setShown] = useState(numeric ? value : 0);
+  const current = useRef(shown);
   const raf = useRef(0);
 
   useEffect(() => {
@@ -40,7 +40,7 @@ export function NumberTicker({ value, className, duration = MOTION.ticker, decim
 
     const start = performance.now();
     const step = (now: number) => {
-      const t = Math.min(1, (now - start) / duration);
+      const t = Math.min(1, Math.max(0, (now - start) / duration));
       const next = from + (target - from) * easeOut(t);
       current.current = next;
       setShown(next);

@@ -60,16 +60,19 @@ class Facilitator:
         *,
         db: DbSessionFactory,
         email_sender: Optional[WelcomeEmailSender] = None,
+        workspace: bool = False,
     ) -> None:
         self._db = db
         self._email_sender = email_sender
+        self._workspace = workspace
 
     async def __call__(self) -> None:
+        await _ensure_enums(self._db)
+        await _ensure_user_roles(self._db)
+        if not self._workspace:
+            await _get_system_user_id(self._db)
+            await _ensure_admins(self._db, email_sender=self._email_sender)
         for fn in (
-            _ensure_enums,
-            _ensure_user_roles,
-            _get_system_user_id,
-            partial(_ensure_admins, email_sender=self._email_sender),
             _ensure_default_project_trace_retention_policy,
             _ensure_model_costs,
             _ensure_builtin_evaluators,

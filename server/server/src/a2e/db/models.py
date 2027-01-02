@@ -651,6 +651,10 @@ class Base(DeclarativeBase):
 class WebModelProfile(Base):
     __tablename__ = "web_model_profiles"
 
+    owner_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True,
+    )
+
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     version: Mapped[int] = mapped_column(Integer)
     name: Mapped[str] = mapped_column(String)

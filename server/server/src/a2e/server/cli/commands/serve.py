@@ -26,9 +26,11 @@ from a2e.config import (
     get_env_database_connection_str,
     get_env_database_schema,
     get_env_enable_prometheus,
+    get_env_enable_personal_workspaces,
     get_env_grpc_port,
     get_env_host,
     get_env_host_root_path,
+    get_env_legacy_workspace_owner_id,
     get_env_log_sql,
     get_env_management_url,
     get_env_oauth2_settings,
@@ -46,6 +48,7 @@ from a2e.config import (
     get_env_tls_enabled_for_grpc,
     get_env_tls_enabled_for_http,
     get_pids_path,
+    get_working_dir,
 )
 from a2e.db import get_printable_db_url
 from a2e.db.engines import create_engine
@@ -60,6 +63,7 @@ from a2e.server.email.sender import SimpleEmailSender
 from a2e.server.email.types import EmailSender
 from a2e.server.types import DbSessionFactory
 from a2e.server.vite import ViteDevelopment
+from a2e.server.workspaces import PersonalWorkspaces
 from a2e.settings import Settings
 from a2e.trace.fixtures import (
     TRACES_FIXTURES,
@@ -313,6 +317,12 @@ def run(args: Namespace) -> None:
         )
         a2e_logger.addHandler(handler)
 
+    personal_workspaces = get_env_enable_personal_workspaces()
+    if personal_workspaces and (
+        not auth_settings.enable_auth or auth_settings.disable_basic_auth or read_only or grpc_port
+    ):
+        raise ValueError("Personal workspaces require password authentication, writes, and gRPC disabled.")
+
     app = create_app(
         db=factory,
         authentication_enabled=auth_settings.enable_auth,
@@ -337,10 +347,12 @@ def run(args: Namespace) -> None:
         ldap_config=auth_settings.ldap_config,
         allowed_origins=allowed_origins,
         management_url=management_url,
+        registration_enabled=personal_workspaces,
     )
 
     server_config = Config(
-        app=app,
+        app=PersonalWorkspaces(app, get_working_dir() / "workspaces", get_env_legacy_workspace_owner_id())
+        if personal_workspaces else app,
         host=host,  # type: ignore[arg-type]
         port=port,
         root_path=host_root_path,

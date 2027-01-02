@@ -63,11 +63,12 @@ export function BenchmarkRunDialog({
   const [submitError, setSubmitError] = useState("");
   const busy = submitting || Boolean(run && isBenchmarkRunActive(run));
   const capability = capabilities?.benchmarks[dataset];
+  const [model, setModel] = useState<ProfileChoice>();
   const [judge, setJudge] = useState<ProfileChoice>();
   const [requirements, setRequirements] = useState<GeneratedRequirements>();
   const [requirementError, setRequirementError] = useState("");
   const selectedAgent = agentId ? agents?.find(({ id }) => id === agentId) : agents?.[0];
-  const profiles = useProfiles(!run && requirements?.needs_judge === true);
+  const profiles = useProfiles(!run && (!generated || requirements?.needs_judge === true));
   const recorded = run?.snapshot;
   const selectedVersion = versions?.find(({ version_id }) => version_id === versionId);
   const history = generated
@@ -76,7 +77,7 @@ export function BenchmarkRunDialog({
   const selectedHistory = history.find(({ id }) => id === historyId) ?? history[0];
   const showRunForm = !run && (generated || Boolean(agents?.length));
   const canRun = Boolean(selectedAgent
-    && (!generated || (selectedVersion && requirements && (!requirements.needs_judge || judge))));
+    && (generated ? selectedVersion && requirements && (!requirements.needs_judge || judge) : model));
 
   useEffect(() => {
     if (run || !generated || !versionId) return;
@@ -119,8 +120,8 @@ export function BenchmarkRunDialog({
           use_agent_dataset: pinnedAgentId ? true : undefined,
           judge_profile: requirements?.needs_judge ? judge : undefined,
         };
-      } else if (!generated) {
-        request = { dataset, agent: selectedAgent.id, ...readSettings(form) };
+      } else if (!generated && model) {
+        request = { dataset, agent: selectedAgent.id, model_profile: model, ...readSettings(form) };
       } else return;
       if (extensions) {
         if (!extensions.metrics.length) {
@@ -158,6 +159,7 @@ export function BenchmarkRunDialog({
       } else if (error instanceof ApiError && [409, 422].includes(error.status)) {
         if (!generated) refreshCapabilities();
         setJudge(undefined);
+        setModel(undefined);
         profiles.reload();
       }
     } finally {
@@ -221,6 +223,8 @@ export function BenchmarkRunDialog({
       {!run && !confirmation && !generated && <BenchmarkAvailability dataset={dataset} capabilities={capabilities} error={agentsError}
         onRefresh={() => {
           setSubmitError("");
+          setModel(undefined);
+          profiles.reload();
           refreshCapabilities();
         }} />}
 
@@ -266,6 +270,7 @@ export function BenchmarkRunDialog({
                   {agents?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                 </select>
               </label>}
+              {!generated && <ProfileSelect state={profiles} purpose="benchmark" value={model} onChange={setModel} />}
               {selectedVersion && !requirements && !requirementError && <small>正在核对评分要求…</small>}
               {requirementError && <span role="alert">{requirementError}</span>}
               {requirements?.needs_judge && <ProfileSelect state={profiles} purpose="judge" value={judge}

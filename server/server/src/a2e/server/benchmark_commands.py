@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
@@ -50,9 +49,7 @@ class RunRequest(BaseModel):
     max_turns: PositiveCount | None = None
     max_tokens: PositiveCount | None = None
     llm_timeout: Seconds | None = None
-    model: str | None = None
-    api_base: str | None = Field(default=None, repr=False)
-    api_key: str | None = Field(default=None, repr=False)
+    model_profile: ProfileChoice
 
     @field_validator("sample_seed", mode="before")
     @classmethod
@@ -98,7 +95,7 @@ class ExperimentCommand:
 
 
 def benchmark_command(
-    request: RunRequest, row: dict[str, Any], job_id: str,
+    request: RunRequest, row: dict[str, Any], job_id: str, model: ResolvedProfile,
 ) -> ExperimentCommand:
     args = [f"--dataset={request.dataset}", f"--agent={request.agent}", f"--n={request.n}"]
     settings = row["settings"]
@@ -122,17 +119,17 @@ def benchmark_command(
         args.append(f"--domain={request.domain}")
     args.extend(f"--task-id={item}" for item in request.task_ids)
     args.extend(f"--exclude-category={item}" for item in request.exclude_categories)
-    if request.model:
-        args.append(f"--model={request.model}")
-    overrides = {"HF_HUB_OFFLINE": "1", "OPENAI_AGENTS_DISABLE_TRACING": "true"}
-    if request.api_base:
-        overrides["OPENAI_API_BASE"] = request.api_base
-    if request.api_key:
-        overrides["OPENAI_API_KEY"] = request.api_key
+    args.append(f"--model={model.profile.model}")
+    overrides = {
+        "HF_HUB_OFFLINE": "1", "OPENAI_AGENTS_DISABLE_TRACING": "true",
+        "A2E_MODEL": model.profile.model,
+        "OPENAI_API_BASE": model.profile.base_url,
+        "OPENAI_API_KEY": model.key,
+    }
     metadata: dict[str, Any] = {
         "agent": request.agent, "dataset": request.dataset, "project_name": project,
         "project_source": "cli" if request.project_name else "auto",
-        "model": request.model or os.getenv("A2E_MODEL"),
+        "model": model.profile.model, "model_profile": snapshot(model.profile),
         "sample_seed": str(seed) if seed is not None else None,
         "seed_source": None if seed is None else "auto" if request.sample_seed is None else "cli",
         "sampling_strategy": "all" if request.n == "all" else "random",

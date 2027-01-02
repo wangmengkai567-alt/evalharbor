@@ -36,6 +36,7 @@ function SubFishbone({ parentNode, subMetrics }: { parentNode: string; subMetric
             return (
               <div
                 key={name}
+                tabIndex={0}
                 className={`submetric-card has-metric-tooltip ${rangeClass}`}
               >
                 <div className="submetric-index">{String(i + 1).padStart(2, "0")}</div>
@@ -125,10 +126,10 @@ export function FishboneCard({
   }, [openId, drawConnector]);
 
   useEffect(() => {
-    if (!openId) return;
-    requestAnimationFrame(() => requestAnimationFrame(redrawAll));
-    window.addEventListener("resize", redrawAll);
-    return () => window.removeEventListener("resize", redrawAll);
+    if (!openId || !cardRef.current) return;
+    const observer = new ResizeObserver(redrawAll);
+    observer.observe(cardRef.current);
+    return () => observer.disconnect();
   }, [openId, redrawAll]);
 
   const toggle = (id: string) => {
@@ -154,7 +155,7 @@ export function FishboneCard({
               className={`fish-item ${i % 2 ? "lower" : "upper"}${n.empty ? " empty" : ""}${expandable ? " fish-item-expandable" : ""}${isOpen ? " open" : ""}`}
             >
               {n.empty ? null : (
-                <div className={`fish-branch ${description ? "has-metric-tooltip" : ""} ${rangeClass}`}>
+                <div tabIndex={description ? 0 : undefined} className={`fish-branch ${description ? "has-metric-tooltip" : ""} ${rangeClass}`}>
                   <span>{getMetricLabel(n.metric)}</span>
                   <strong>{formatScore(n.score)}</strong>
                   {description ? <MetricTooltip text={description} /> : null}
@@ -201,6 +202,7 @@ export function FishboneCard({
         const isOpen = openId === n.id;
         return (
           <div
+            inert={!isOpen}
             key={`sub-${n.id}`}
             data-expand-id={n.id}
             className={`sub-fishbone-wrap${isOpen ? " open" : ""}`}

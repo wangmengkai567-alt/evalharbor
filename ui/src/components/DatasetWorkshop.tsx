@@ -7,9 +7,11 @@ import { AgentAdapterSettings } from "./AgentAdapterSettings";
 import { BenchmarkRunList } from "./BenchmarkRunList";
 import { DatasetGenerator } from "./DatasetGenerator";
 import { DatasetImport } from "./DatasetImport";
+import { ConsoleIcon } from "./ConsoleIcon";
 import { DatasetVersions } from "./DatasetVersions";
 
 const modes = ["历史版本", "AI 生成", "导入文件", "智能体"] as const;
+const modeIcons = { 历史版本: "datasets", "AI 生成": "spark", 导入文件: "upload", 智能体: "agent" } as const;
 
 interface Props {
   active: boolean;
@@ -81,7 +83,7 @@ export function DatasetWorkshop(props: Props) {
                 if (mode === name) return;
                 setMode(name);
                 setNotice("");
-              }}>{name}</button>)}
+              }}><ConsoleIcon name={modeIcons[name]} size={16} />{name}</button>)}
           </div>
           {notice && <p role="status">{notice}</p>}
           {active && mode === "智能体" && <AgentAdapterSettings

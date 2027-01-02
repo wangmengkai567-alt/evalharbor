@@ -1,7 +1,6 @@
 """Compute the Web catalog and enforce the same eligibility at submission."""
 
 import asyncio
-import os
 import subprocess
 from typing import Any
 
@@ -32,7 +31,7 @@ GUIDANCE = {
     "dependency_missing": "请管理员检查 task 环境的依赖。独立环境的框架暂不支持网页运行。",
     "data_missing": "请管理员在 task 环境中准备对应数据分片，并检查服务的缓存目录。",
     "unverified": "此组合尚未完成网页运行和主评分验证，暂未开放。",
-    "model_missing": "请为内置执行器配置 A2E_MODEL、OPENAI_API_BASE 和 OPENAI_API_KEY。",
+    "model_missing": "请在「系统设置 → 模型配置」添加并启用内置基准被测模型。",
 }
 
 
@@ -111,18 +110,14 @@ def _benchmark(
     }
 
 
-async def capabilities(*, submission: RunRequest | None = None) -> dict[str, Any]:
+async def capabilities(
+    *, model_ready: bool, submission: RunRequest | None = None,
+) -> dict[str, Any]:
     registry = await asyncio.to_thread(load_registry, submission)
-    ready = all(
-        (submission and getattr(submission, field)) or os.getenv(variable, "").strip()
-        for field, variable in (
-            ("model", "A2E_MODEL"), ("api_base", "OPENAI_API_BASE"), ("api_key", "OPENAI_API_KEY"),
-        )
-    )
     try:
         verified_agents = [agent for group in VERIFIED.values() for agent in group]
         agents = list(dict.fromkeys([*verified_agents, *registry["agents"]]))
-        benchmarks = {key: _benchmark(key, registry, agents, ready) for key in CATALOG}
+        benchmarks = {key: _benchmark(key, registry, agents, model_ready) for key in CATALOG}
     except (TypeError, AttributeError, KeyError) as exc:
         raise HTTPException(503, "评测注册表结构无效。") from exc
     if submission and submission.dataset in benchmarks:
@@ -132,13 +127,13 @@ async def capabilities(*, submission: RunRequest | None = None) -> dict[str, Any
         )
     return {
         "benchmarks": benchmarks, "agents": registry["agent_meta"], "guidance": GUIDANCE,
-        "model_ready": ready,
+        "model_ready": model_ready,
         "options": {k: row["available"] for k, row in benchmarks.items() if row["available"]},
     }
 
 
 async def validate_combination(request: RunRequest) -> dict[str, Any]:
-    catalog = await capabilities(submission=request)
+    catalog = await capabilities(model_ready=True, submission=request)
     row = catalog["benchmarks"].get(request.dataset)
     pair = row and row["combinations"].get(request.agent)
     if not pair:

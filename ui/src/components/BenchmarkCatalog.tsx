@@ -13,9 +13,12 @@ interface Props {
   capabilities: Capabilities | null;
   optionsError: string;
   onRefresh: () => void;
+  onConfigureModel: () => void;
   onOpen: (dataset: string) => void;
   onView: (experiment: string) => void;
 }
+
+const categoryIcons = ["code", "spark", "book", "settings"] as const;
 
 const FILTERS = [
   { key: "all", label: "全部基准" },
@@ -30,13 +33,14 @@ const DIFF_LABELS: Record<BenchDiff, string> = {
   front: "前沿",
 };
 
-export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnable, capabilities, optionsError, onRefresh, onOpen, onView }: Props) {
+export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnable, capabilities, optionsError, onRefresh, onConfigureModel, onOpen, onView }: Props) {
   const [filter, setFilter] = useState<typeof FILTERS[number]["key"]>("all");
+  const [category, setCategory] = useState("");
   const [query, setQuery] = useState("");
   const [timeline, setTimeline] = useState(false);
   const term = query.trim().toLocaleLowerCase();
   const waitingForRunnable = filter === "runnable" && !runnable && !optionsError;
-  const filtered = filter !== "all" || Boolean(term);
+  const filtered = filter !== "all" || Boolean(term || category);
   const entries = benchmarks.map((benchmark) => ({
     benchmark,
     id: benchKey(benchmark),
@@ -48,8 +52,15 @@ export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnabl
   const runnableCount = runnable ? entries.filter((entry) => entry.runnable).length : null;
   const historyCount = entries.filter((entry) => entry.history.length).length;
   const visible = entries.filter((entry) => (filter === "all" || (filter === "runnable" ? entry.runnable : entry.history.length > 0))
+    && (!category || String(entry.benchmark.cat) === category)
     && `${entry.name} ${entry.id} ${entry.benchmark.name} ${entry.benchmark.aliases?.join(" ") ?? ""}`.toLocaleLowerCase().includes(term))
     .sort((a, b) => Number(b.runnable) - Number(a.runnable));
+
+  function clearFilters() {
+    setFilter("all");
+    setQuery("");
+    setCategory("");
+  }
 
   return (
     <div className="console-page benchmark-catalog">
@@ -57,6 +68,7 @@ export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnabl
         <h1>评测任务</h1>
         <div className="catalog-actions">
           <button type="button" className="console-secondary" disabled={!capabilities && !optionsError} onClick={onRefresh}>
+            <ConsoleIcon name="refresh" size={16} />
             {optionsError ? "重试" : capabilities ? "刷新状态" : "正在检查…"}
           </button>
           <button type="button" className="console-secondary" aria-pressed={timeline} onClick={() => setTimeline(!timeline)}>
@@ -67,8 +79,9 @@ export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnabl
       </div>
       {optionsError && <p className="console-alert" role="alert">状态待确认。{optionsError} 可继续浏览基准详情与历史实验。</p>}
       {capabilities && runnableCount === 0 && <p className="console-alert" role="status">
-        当前没有可运行的基准。{!capabilities.model_ready
-          ? capabilities.guidance.model_missing : "请打开基准详情核对缺失条件。"}
+        {capabilities.model_ready ? "当前没有可运行的基准，请打开基准详情核对缺失条件。" : <>
+          尚未配置可用的被测模型。<button className="console-link" type="button" onClick={onConfigureModel}>去配置模型</button>
+        </>}
       </p>}
       {timeline ? (
         <div className="dashboard-card catalog-timeline">
@@ -84,12 +97,18 @@ export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnabl
                 </button>
               ))}
             </div>
+            <select className="catalog-category" aria-label="基准分类" value={category} onChange={(e) => setCategory(e.target.value)}>
+              <option value="">全部分类</option>
+              {CATS.map((name, index) => <option key={name} value={index}>{name}</option>)}
+            </select>
             <label className="catalog-search">
               <ConsoleIcon name="search" size={17} />
-              <input aria-label="搜索基准" value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="搜索基准名称" />
+              <input type="search" aria-label="搜索基准" value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="搜索基准名称" />
             </label>
           </div>
-          {filtered && visible.length > 0 && <p className="catalog-match-count" role="status">显示 {visible.length} 项基准</p>}
+          {filtered && visible.length > 0 && <p className="catalog-match-count" role="status">显示 {visible.length} 项基准
+            <button type="button" className="console-link" onClick={clearFilters}>清除筛选</button>
+          </p>}
           <div className="catalog-table" role="table" aria-label="基准列表">
             <div className="catalog-head" role="row">
               <span role="columnheader">基准</span>
@@ -100,6 +119,9 @@ export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnabl
               {visible.map(({ id, name, benchmark, capability, runnable: canRun, history }) => (
                 <li key={id} role="row">
                   <div className="catalog-item-name" role="cell">
+                    <span className="catalog-category-icon" data-category={benchmark.cat}>
+                      <ConsoleIcon name={benchmark.cat === undefined ? "target" : categoryIcons[benchmark.cat]} />
+                    </span>
                     <div className="catalog-benchmark-title">
                       <button type="button" aria-label={`查看${name}的基准详情`} onClick={() => onOpen(id)}>{name}</button>
                       <small className={benchmark.name === name ? "numeric" : undefined}>{benchmark.name === name ? benchmark.key ?? id : benchmark.name}</small>
@@ -131,10 +153,7 @@ export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnabl
             {waitingForRunnable ? "正在加载可运行基准…"
               : filter === "runnable" && !runnable ? "可运行状态暂时不可用。"
               : filtered ? "没有符合筛选条件的基准。" : "暂无基准。"}
-            {filtered && !waitingForRunnable && <button type="button" className="console-link" onClick={() => {
-              setFilter("all");
-              setQuery("");
-            }}>清除筛选</button>}
+            {filtered && !waitingForRunnable && <button type="button" className="console-link" onClick={clearFilters}>清除筛选</button>}
           </p>}
         </div>
       )}

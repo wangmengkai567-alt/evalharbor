@@ -92,6 +92,7 @@ export interface RunSnapshot extends Budgets {
   agent: string;
   agent_adapter_id?: string;
   model?: string;
+  model_profile?: ProfileSnapshot;
   judge_profile?: ProfileSnapshot;
   project_name?: string;
   project_source?: string;
@@ -124,7 +125,7 @@ export interface RunPreview {
 
 export type BenchmarkRunRequest = { extensions?: ExtensionChoice } & (
   | (Budgets & {
-      dataset: string; agent: string; n: number | "all";
+      dataset: string; agent: string; n: number | "all"; model_profile: ProfileChoice;
       project_name?: string; sample_seed?: string; domain?: string;
       task_ids?: string[]; exclude_categories?: string[];
     })

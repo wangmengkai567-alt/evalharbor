@@ -17,7 +17,12 @@ from strawberry.relay import GlobalID
 from a2e.db.models import AdapterSettings, Dataset, DatasetVersion
 from a2e.server.agent_projects import AgentProject, StrictModel
 from a2e.server.api.types.node import from_global_id_with_expected_type
-from a2e.server.authorization import is_admin, require_admin
+from a2e.server.authorization import (
+    can_manage_workspace,
+    is_admin,
+    require_admin,
+    require_workspace_remote_url,
+)
 from a2e.server.model_profiles import (
     HttpCredential,
     Name,
@@ -115,14 +120,13 @@ class ResolvedAdapter:
         return {**self.connection, "access_token": self.access_token}
 
 
-def require_adapter_admin(request: Request) -> None:
-    if not can_access_managed_credentials(request):
-        raise HTTPException(403, "请在本机直连或以管理员身份登录后维护智能体。")
-    require_admin(request)
+def require_adapter_management(request: Request) -> None:
+    if not can_access_managed_credentials(request) or not can_manage_workspace(request):
+        raise HTTPException(403, "当前账号不能维护智能体和测试集。")
 
 
 def local_agent_root(request: Request) -> Path | None:
-    if not is_direct_local_request(request):
+    if getattr(request.state, "personal_workspace", False) or not is_direct_local_request(request):
         return None
     if configured := os.environ.get("A2E_LOCAL_AGENT_ROOT"):
         root = Path(configured)
@@ -204,7 +208,8 @@ async def list_adapters(
     query = _admin_view().order_by(AdapterSettings.label, AdapterSettings.id)
     if not management:
         query = query.where(AdapterSettings.enabled.is_(True))
-    if not management:
+        if not can_manage_workspace(request):
+            query = query.where(AdapterSettings.connection["kind"].as_string() != "knowledge_base")
         if not is_admin(request) or local_agent_root(request) is None:
             query = query.where(
                 AdapterSettings.connection["kind"].as_string().not_in(("python", "command"))
@@ -228,7 +233,9 @@ async def _saved_agent(session: AsyncSession, adapter_id: str) -> dict[str, Any]
 async def save_adapter(
     request: Request, body: AdapterInput, *, existing: AdapterChoice | None = None,
 ) -> dict[str, Any]:
-    require_adapter_admin(request)
+    require_adapter_management(request)
+    if isinstance(body.connection, HttpConnection):
+        require_workspace_remote_url(request, body.connection.url)
     config = body.connection.model_dump()
     if isinstance(body.connection, LocalConnection):
         _local_connection(config, request)
@@ -299,7 +306,7 @@ async def bind_dataset(session: AsyncSession, choice: AdapterChoice, version_id:
 async def assign_dataset(
     request: Request, adapter_id: str, body: DatasetAssignment,
 ) -> dict[str, Any]:
-    require_adapter_admin(request)
+    require_adapter_management(request)
     try:
         dataset_id = from_global_id_with_expected_type(GlobalID.from_id(body.dataset_id), "Dataset")
         version_id = from_global_id_with_expected_type(
@@ -330,6 +337,8 @@ async def resolve_adapter(request: Request, adapter_id: str) -> ResolvedAdapter:
         if not row or not row.enabled or row.connection is None:
             raise HTTPException(422, "所选智能体不存在或已停用。")
         config = row.connection
+        if config["kind"] == "knowledge_base" and not can_manage_workspace(request):
+            raise HTTPException(403, "请在个人工作区使用自己的知识库访问令牌。")
         if config["kind"] in {"command", "python"}:
             require_admin(request)
             config = _local_connection(config, request)

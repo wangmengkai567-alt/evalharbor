@@ -30,10 +30,10 @@ from a2e.server.dml_event import DatasetInsertEvent
 from a2e.server.generated_adapters import (
     AdapterChoice,
     bind_dataset,
-    require_adapter_admin,
+    require_adapter_management,
     require_current_adapter,
 )
-from a2e.server.model_profiles import ProfileChoice, profile_decrypt, resolve_profile, snapshot
+from a2e.server.model_profiles import ProfileChoice, profile_access, resolve_profile, snapshot
 
 from .datasets import (
     DATASET_NODE_NAME,
@@ -86,7 +86,7 @@ class ReviewedDraft(DatasetFile):
             return {}
         generator = await resolve_profile(
             request.app.state.db, self.generator_profile, "generator",
-            decrypt=profile_decrypt(request),
+            access=profile_access(request),
         )
         if generator.profile.model != self.generator_model:
             raise HTTPException(422, "生成模型与所选配置不一致。")
@@ -243,7 +243,7 @@ async def _generate_cases(request: DraftRequest, model: str, base_url: str, api_
 @router.post("/draft")
 async def generate_draft(request: DraftRequest, http_request: Request) -> DraftResponse:
     if request.agent:
-        require_adapter_admin(http_request)
+        require_adapter_management(http_request)
         async with http_request.app.state.db() as session:
             await _check_agent_project(session, request.agent, request.project)
     categories = set(request.categories)
@@ -253,7 +253,7 @@ async def generate_draft(request: DraftRequest, http_request: Request) -> DraftR
         raise HTTPException(422, "生成工具故障用例前，请填写工具定义。")
     resolved = await resolve_profile(
         http_request.app.state.db, request.generator_profile, "generator",
-        decrypt=profile_decrypt(http_request),
+        access=profile_access(http_request),
     )
     model, key, base_url = resolved.profile.model, resolved.key, resolved.profile.base_url
     try:
@@ -263,7 +263,7 @@ async def generate_draft(request: DraftRequest, http_request: Request) -> DraftR
     except httpx.TimeoutException as exc:
         raise HTTPException(504, "生成模型响应超时。") from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(502, "生成模型请求失败，请检查服务端模型配置。") from exc
+        raise HTTPException(502, "生成模型请求失败，请检查所选生成模型的配置。") from exc
     except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise HTTPException(502, "生成模型返回的内容不符合用例格式。") from exc
 
@@ -329,7 +329,7 @@ def _user_id(request: Request) -> int | None:
 @router.post("", status_code=201)
 async def publish_dataset(body: PublishRequest, request: Request) -> UploadDatasetResponseBody:
     if body.agent:
-        require_adapter_admin(request)
+        require_adapter_management(request)
     examples = _examples(body)
     provenance = await body.generator_snapshot(request)
     existing_name = select(models.Dataset.id).where(models.Dataset.name == body.name)
@@ -489,7 +489,7 @@ async def publish_version(
     body: VersionRequest,
 ) -> UploadDatasetResponseBody:
     if body.agent:
-        require_adapter_admin(request)
+        require_adapter_management(request)
     examples = {example.metadata["task_id"]: example for example in _examples(body)}
     provenance = await body.generator_snapshot(request)
     expected = _node_id(body.latest_version_id, DATASET_VERSION_NODE_NAME)

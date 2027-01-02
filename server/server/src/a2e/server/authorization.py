@@ -22,9 +22,11 @@ Usage:
     It expects authentication to be enabled and the request.user to be set by the authentication.
 """
 
+from urllib.parse import urlsplit
+
 from fastapi import HTTPException, Request
 
-from a2e.config import get_env_support_email
+from a2e.config import get_env_support_email, get_env_workspace_remote_hosts
 from a2e.server.bearer_auth import A2EUser
 
 
@@ -56,6 +58,29 @@ def require_admin(request: Request) -> None:
             status_code=403,
             detail="Only admin or system users can perform this action.",
         )
+
+
+def can_manage_workspace(request: Request) -> bool:
+    if getattr(request.state, "personal_workspace", False):
+        return isinstance(request.user, A2EUser) and not request.user.is_viewer
+    return is_admin(request)
+
+
+def require_workspace_remote_url(request: Request, value: str) -> None:
+    if not getattr(request.state, "personal_workspace", False):
+        return
+    try:
+        url = urlsplit(value)
+        allowed = (
+            url.scheme == "https"
+            and url.username is None
+            and url.port in (None, 443)
+            and url.hostname in get_env_workspace_remote_hosts()
+        )
+    except ValueError:
+        allowed = False
+    if not allowed:
+        raise HTTPException(422, "请选择本站已启用的 HTTPS 服务地址。")
 
 
 def is_not_locked(request: Request) -> None:

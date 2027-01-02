@@ -46,3 +46,29 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Keep the navigation stable while the workspace resizes. */
+@media (prefers-reduced-motion: no-preference) {
+  .console-shell { transition: grid-template-columns 230ms var(--ease-out); }
+  .console-shell :is(.console-primary, .dataset-primary, .bench-run-start):not(:disabled):hover {
+    translate: 0 -1px;
+    box-shadow: 0 5px 14px -5px #2455df88;
+  }
+  .console-shell button:active:not(:disabled) { scale: .98; }
+  .console-shell button { transition-property: color, background-color, border-color, translate, box-shadow, scale; transition-duration: var(--motion-quick); }
+  .console-shell dialog[open] { animation: pageItem 180ms var(--ease-out); }
+  .console-shell .console-drawer[open] { animation: drawerEnter 240ms var(--ease-out); }
+  .console-shell dialog[open]::backdrop { animation: fadeIn 170ms ease-out; }
+  .dashboard-stat .console-meter i { transform-origin: left; animation: meterEnter .55s var(--ease-out); }
+  .dashboard-trend-plot > svg { animation: chartEnter .48s var(--ease-out); }
+  .dashboard-donut svg { animation: fadeIn .45s ease-out; }
+  .dashboard-hero .harbor-boat { animation: drift 9s ease-in-out infinite alternate; }
+  .dashboard-hero .harbor-beam { animation: beacon 6s ease-in-out infinite alternate; }
+  .console-content details[open] > :not(summary) { animation: fadeIn 190ms ease-out; }
+}
+@keyframes drawerEnter { from { transform: translateX(-100%); } }
+@keyframes fadeIn { from { opacity: 0; } }
+@keyframes meterEnter { from { transform: scaleX(0); } }
+@keyframes chartEnter { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes drift { from { transform: translateX(-8px); } to { transform: translate(12px, 1px); } }
+@keyframes beacon { from { opacity: .08; } to { opacity: .8; } }

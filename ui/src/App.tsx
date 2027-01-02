@@ -188,7 +188,7 @@ export default function App() {
   const workspacePage = isWorkspacePage(route.page) ? route.page : null;
 
   return (
-    <ConsoleShell page={route.page} navigate={navigate} contentRef={contentRef} pageEnter={!useViewTransition}
+    <ConsoleShell page={route.page} syncState={error ? "error" : data ? "ready" : "loading"} navigate={navigate} contentRef={contentRef} pageEnter={!useViewTransition}
       benchmarks={benchmarks}
       experiments={availableExperiments} datasets={data?.datasets ?? []}
       onOpenBenchmark={(id) => { navigate("tasks"); setBenchmarkIntent({ id }); }}>

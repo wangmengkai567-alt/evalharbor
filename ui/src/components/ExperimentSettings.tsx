@@ -96,7 +96,8 @@ export function RunParameters({ data }: { data: RunSnapshot }) {
   return <dl className="experiment-summary">
     {row("项目名", data.project_name ?? "—", origin(data.project_source))}
     {row(data.agent_adapter_id ? "适配器" : "框架", data.agent, data.agent_adapter_id ?? "所选框架")}
-    {!data.agent_adapter_id && data.model && row("被测模型", data.model)}
+    {!data.agent_adapter_id && data.model && row("被测模型", data.model,
+      data.model_profile && `${data.model_profile.name} · v${data.model_profile.version}`)}
     {data.judge_profile && row("裁判模型", data.judge_profile.model, data.judge_profile.name + " · v" + data.judge_profile.version)}
     {version && row("数据版本", datasetVersionLabel(version), data.actual_version_id ? "实际运行" : "所选版本")}
     {data.data_source && row("样本来源", data.data_source, "本地数据")}

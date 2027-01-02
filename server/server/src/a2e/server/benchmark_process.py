@@ -48,9 +48,9 @@ def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
         })
         if spec.version_id is None:
             names.update({
-                "HF_ENDPOINT", "HF_HUB_OFFLINE", "HF_TOKEN", "A2E_MODEL",
+                "HF_ENDPOINT", "HF_HUB_OFFLINE", "HF_TOKEN",
                 "A2E_LEGACY_RUN_ROOT", "A2E_SANDBOX_CLEANUP", "DOCKER_HOST",
-                "OPENAI_API_KEY", "OPENAI_API_BASE", *BUDGET_ENV,
+                *BUDGET_ENV,
             })
     env = {key: os.environ[key] for key in names if key in os.environ}
     if spec:
@@ -136,7 +136,7 @@ def _runner_error(output: str) -> str:
         "authenticationerror", "error code: 401", "status code: 401", "api_key client option"
     )
     if any(hint in diagnostic for hint in auth_errors):
-        return "模型接口认证失败，请检查服务端的模型密钥和接口地址。"
+        return "模型接口认证失败，请检查所选模型的 API Key 和接口地址。"
     return "评测运行器执行失败，请查看 A²E 的服务日志。"
 
 

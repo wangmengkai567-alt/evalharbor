@@ -36,6 +36,7 @@ from grpc.aio import ServerInterceptor
 from grpc_interceptor import AsyncServerInterceptor
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from starlette.authentication import AuthenticationBackend
 from starlette.datastructures import URL, Secret
 from starlette.datastructures import State as StarletteState
 from starlette.exceptions import HTTPException
@@ -274,6 +275,7 @@ class AppConfig(NamedTuple):
     """ Mapping of auth error codes to user-friendly messages """
     oauth2_idps: Sequence[OAuth2Idp]
     basic_auth_disabled: bool = False
+    registration_enabled: bool = False
     ldap_enabled: bool = False
     """ Whether LDAP authentication is configured """
     ldap_manual_user_creation_enabled: bool = False
@@ -337,6 +339,7 @@ class Static(StaticFiles):
                     "authentication_enabled": self._app_config.authentication_enabled,
                     "oauth2_idps": self._app_config.oauth2_idps,
                     "basic_auth_disabled": self._app_config.basic_auth_disabled,
+                    "registration_enabled": self._app_config.registration_enabled,
                     "ldap_enabled": self._app_config.ldap_enabled,
                     "ldap_manual_user_creation_enabled": self._app_config.ldap_manual_user_creation_enabled,  # noqa: E501
                     "auto_login_idp_name": self._app_config.auto_login_idp_name,
@@ -1033,12 +1036,14 @@ def create_app(
     management_url: Optional[str] = None,
     welcome_message: str | None = None,
     vite: ViteDevelopment | None = None,
+    registration_enabled: bool = False,
+    workspace_identity: AuthenticationBackend | None = None,
 ) -> FastAPI:
     verify_server_environment_variables()
     bulk_inserter_factory = bulk_inserter_factory or BulkInserter
     startup_callbacks_list: list[_Callback] = list(startup_callbacks)
     shutdown_callbacks_list: list[_Callback] = list(shutdown_callbacks)
-    startup_callbacks_list.append(Facilitator(db=db))
+    startup_callbacks_list.append(Facilitator(db=db, workspace=workspace_identity is not None))
     initial_batch_of_spans: Iterable[tuple[Span, str]] = (
         ()
         if initial_spans is None
@@ -1076,7 +1081,7 @@ def create_app(
         middlewares.append(
             Middleware(
                 AuthenticationMiddleware,
-                backend=BearerTokenAuthBackend(token_store),
+                backend=workspace_identity or BearerTokenAuthBackend(token_store),
             )
         )
     else:
@@ -1195,9 +1200,11 @@ def create_app(
         app.include_router(create_chat_router(authentication_enabled))
     app.include_router(router)
     app.include_router(graphql_router)
-    if authentication_enabled:
+    if authentication_enabled and workspace_identity is None:
         # Only register LDAP endpoint if LDAP is configured
-        app.include_router(create_auth_router(ldap_enabled=ldap_config is not None))
+        app.include_router(create_auth_router(
+            ldap_enabled=ldap_config is not None, registration_enabled=registration_enabled,
+        ))
         app.include_router(oauth2_router)
     app.add_middleware(GZipMiddleware)
     # A2E: locate the UI build directory.
@@ -1242,6 +1249,7 @@ def create_app(
                     vite_base=vite.base if vite is not None else None,
                     oauth2_idps=oauth2_idps,
                     basic_auth_disabled=basic_auth_disabled,
+                    registration_enabled=registration_enabled,
                     ldap_enabled=ldap_config is not None,
                     # Disable manual user creation when LDAP disabled or no email attr
                     ldap_manual_user_creation_enabled=(

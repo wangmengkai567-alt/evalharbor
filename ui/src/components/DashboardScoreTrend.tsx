@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { ExperimentSummary } from "../api/types";
 import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
-import { coverage, formatScore } from "../utils/eval";
+import { formatScore } from "../utils/eval";
 import { trackSpotlight } from "../utils/spotlight";
 import { runLabel } from "./TraceControls";
 
@@ -44,15 +44,24 @@ function trendPath(points: Position[]): string {
   return [`M ${points[0].x} ${points[0].y}`, ...segments].join(" ");
 }
 
-export function DashboardScoreTrend({ scores }: { scores: ScoredExperiment[] }) {
+interface TrendProps {
+  samples: ExperimentSummary[];
+  mode: "runs" | "scores";
+  onOpen: (id: string) => void;
+}
+
+export function DashboardScoreTrend({ samples: experiments, mode, onOpen }: TrendProps) {
+  const runs = mode === "runs";
   const id = useId();
   const chart = useRef<HTMLDivElement>(null);
   const [{ width, height }, setSize] = useState({ width: 0, height: 0 });
   const [selectedId, setSelectedId] = useState<string>();
   const [keyboard, setKeyboard] = useState(false);
-  const samples = scores.flatMap((sample) => {
-    const time = Date.parse(sample.experiment.created_at ?? "");
-    return Number.isFinite(time) ? [{ ...sample, time }] : [];
+  const samples = experiments.flatMap((experiment) => {
+    const time = Date.parse(experiment.created_at ?? "");
+    const result = experiment.result_summary;
+    const score = runs ? result.succeeded : result.primary.sample_mean;
+    return score != null && Number.isFinite(time) ? [{ experiment, score, time }] : [];
   }).sort((a, b) => a.time - b.time);
 
   const hasSamples = samples.length > 0;
@@ -68,33 +77,41 @@ export function DashboardScoreTrend({ scores }: { scores: ScoredExperiment[] }) 
     return () => observer.disconnect();
   }, [hasSamples]);
 
-  if (!hasSamples) return <p className="dashboard-trend-empty">暂无带时间的评分记录。</p>;
+  if (!hasSamples) return <p className="dashboard-trend-empty">暂无带时间的记录。</p>;
 
   const first = samples[0].time;
   const last = samples[samples.length - 1].time;
-  const high = Math.max(1, ...samples.map(({ score }) => score));
+  const maxRuns = Math.max(1, ...samples.map(({ experiment: { result_summary: s } }) => Math.max(s.succeeded, s.failed)));
+  const yTicks = runs ? Math.min(maxRuns, 4) : 4;
+  const high = runs ? Math.ceil(maxRuns / yTicks) * yTicks : Math.max(1, ...samples.map(({ score }) => score));
   const low = Math.min(0, ...samples.map(({ score }) => score));
-  const yTicks = width < 430 ? 2 : 4;
-  const left = Math.min(48, width * 0.19);
-  const right = Math.max(left, width - 21);
-  const top = 12;
-  const bottom = Math.max(top, height - 26);
-  const plot = samples.map((sample) => ({
+  const left = Math.min(44, width * 0.18);
+  const sameDay = dateLabel.format(first) === dateLabel.format(last);
+  const showTime = width >= 410 && !sameDay && new Set(samples.map(({ time }) => dateLabel.format(time))).size < samples.length;
+  const right = Math.max(left, width - (showTime ? 42 : 26));
+  const top = 13;
+  const bottom = Math.max(top, height - 30);
+  const yAt = (value: number) => bottom - (value - low) / (high - low) * (bottom - top);
+  const plot = samples.map((sample, index) => ({
     ...sample,
-    x: first === last ? (left + right) / 2 : left + (sample.time - first) / (last - first) * (right - left),
-    y: bottom - (sample.score - low) / (high - low) * (bottom - top),
+    x: samples.length === 1 ? (left + right) / 2 : left + index / (samples.length - 1) * (right - left),
+    y: yAt(sample.score),
   }));
   const selectedIndex = plot.findIndex(({ experiment }) => experiment.id === selectedId);
   const active = plot[selectedIndex];
   const agent = active && dbAgentFromExperiment(active.experiment);
   const framework = agent ? agentDisplayName(agent.label) : "框架未记录";
   const result = active?.experiment.result_summary;
-  const activeCoverage = result ? coverage(result.metric ? result.valid : null, result.planned) : "";
   const coverageCount = result?.metric && result.planned > 0 ? result.valid + "/" + result.planned : "—";
-  const path = trendPath(plot);
-  const canConnect = plot.length > 1 && first !== last;
-  const labelTimes = first === last ? [first] : width < 430 ? [first, last] : [first, first + (last - first) / 2, last];
-  const chartDates = [...new Set(labelTimes.map((time) => dateLabel.format(time)))];
+  const series = [
+    { key: "main", points: plot },
+    ...(runs ? [{ key: "failed", points: plot.map((point) => ({ ...point, y: yAt(point.experiment.result_summary.failed) })) }] : []),
+  ];
+  const step = Math.max(1, Math.ceil((plot.length - 1) / Math.max(1, Math.floor((right - left) / (showTime ? 96 : 64)))));
+  const labels = plot.filter((_, index) => index === plot.length - 1 || (index % step === 0 && plot.length - 1 - index >= step));
+  const details = runs
+    ? [["执行成功", result?.succeeded], ["执行失败", result?.failed]]
+    : [["样本均分", formatScore(active?.score)], ["主评分覆盖", coverageCount]];
 
   function selectPointer(event: PointerEvent<HTMLDivElement>) {
     if (!width) return;
@@ -115,6 +132,9 @@ export function DashboardScoreTrend({ scores }: { scores: ScoredExperiment[] }) 
       case "ArrowRight": index = Math.min(plot.length - 1, selectedIndex + 1); break;
       case "Home": index = 0; break;
       case "End": index = plot.length - 1; break;
+      case "Enter":
+        if (active) onOpen(active.experiment.id);
+        return;
       case "Escape":
         setSelectedId(undefined);
         delete event.currentTarget.dataset.pointer;
@@ -129,8 +149,11 @@ export function DashboardScoreTrend({ scores }: { scores: ScoredExperiment[] }) 
 
   return (
     <figure className="dashboard-trend">
-      <div ref={chart} className="dashboard-trend-plot console-spotlight" tabIndex={0} role="group" aria-label="样本均分趋势"
+      <div ref={chart} className="dashboard-trend-plot console-spotlight" tabIndex={0} role="group" aria-label={runs ? "各场实验运行次数" : "样本均分趋势"}
         aria-describedby={id + "-instructions"}
+        onClick={(event) => {
+          if ((event.nativeEvent as globalThis.PointerEvent).pointerType === "mouse" && active) onOpen(active.experiment.id);
+        }}
         onPointerMove={(event) => { if (event.pointerType !== "touch") selectPointer(event); }}
         onPointerUp={(event) => { if (event.pointerType === "touch") selectPointer(event); }}
         onPointerLeave={(event) => {
@@ -145,37 +168,34 @@ export function DashboardScoreTrend({ scores }: { scores: ScoredExperiment[] }) 
         onBlur={() => { setKeyboard(false); setSelectedId(undefined); }}
         onKeyDown={selectKey}>
         <span className="dashboard-a11y" id={id + "-instructions"}>
-          {plot.length} 个数据点。按左右方向键查看，按 Escape 关闭详情。
+          {plot.length} 个数据点。按左右方向键查看，按 Enter 打开实验，按 Escape 关闭详情。
         </span>
         {width > 0 && height > 0 && <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
           <defs>
-            <linearGradient id={id + "-line"}><stop stopColor="#acafff" /><stop offset="1" stopColor="#a4daff" /></linearGradient>
             <linearGradient id={id + "-area"} x2="0" y2="1">
-              <stop stopColor="#748efa" stopOpacity=".35" /><stop offset="1" stopColor="#748efa" stopOpacity=".025" />
+              <stop stopColor="#427cff" stopOpacity=".23" /><stop offset="1" stopColor="#427cff" stopOpacity=".015" />
             </linearGradient>
           </defs>
           {Array.from({ length: yTicks + 1 }, (_, index) => {
             const ratio = index / yTicks;
             const y = top + (bottom - top) * ratio;
             return <g key={index}><line className="dashboard-trend-grid" x1={left} x2={right} y1={y} y2={y} />
-              <text x={0} y={y} dominantBaseline="central">{(high - (high - low) * ratio).toFixed(2)}</text>
+              <text x={0} y={y} dominantBaseline="central">{(high - (high - low) * ratio).toFixed(runs ? 0 : 2)}</text>
             </g>;
           })}
-          {labelTimes.map((time, index) => {
-            const x = first === last ? (left + right) / 2 : left + (time - first) / (last - first) * (right - left);
-            return (chartDates.length === 1 && index !== 0) || (index > 0 && dateLabel.format(time) === dateLabel.format(labelTimes[index - 1]))
-              ? null : <g key={time}><line className="dashboard-trend-grid" x1={x} x2={x} y1={top} y2={bottom} />
-                <text x={chartDates.length === 1 ? (left + right) / 2 : x} y={height - 6} textAnchor="middle">{dateLabel.format(time)}</text>
-              </g>;
-          })}
-          {canConnect && <path d={`${path} L ${plot[plot.length - 1].x} ${bottom} H ${plot[0].x} Z`} fill={`url(#${id}-area)`} />}
-          {plot.length > 1 && <path className="dashboard-trend-line" d={path} stroke={`url(#${id}-line)`} />}
+          {labels.map(({ experiment, x, time }) => (
+            <text key={experiment.id} x={x} y={height - 6} textAnchor="middle">
+              {sameDay ? pointTimeLabel.format(time).slice(-5) : showTime ? pointTimeLabel.format(time) : dateLabel.format(time)}
+            </text>
+          ))}
+          {plot.length > 1 && <path d={`${trendPath(plot)} L ${right} ${bottom} H ${left} Z`} fill={`url(#${id}-area)`} />}
           {active && <line className="dashboard-trend-guide" x1={active.x} x2={active.x} y1={top} y2={bottom} />}
-          {plot.map(({ experiment, x, y }) =>
-            <circle className="dashboard-trend-point" key={experiment.id} cx={x} cy={y} r={plot.length === 1 ? 4 : 3} />)}
-          {active && <g className="dashboard-trend-selected">
-            <circle cx={active.x} cy={active.y} r={10} /><circle cx={active.x} cy={active.y} r={4.5} />
-          </g>}
+          {series.map(({ key, points }) => <g key={key} data-series={key}>
+            <path className="dashboard-trend-line" d={trendPath(points)} />
+            {points.map(({ experiment, x, y }) =>
+              <circle className="dashboard-trend-point" key={experiment.id} cx={x} cy={y} r={4} />)}
+            {active && <circle cx={active.x} cy={points[selectedIndex].y} r="10" fill="currentColor" opacity=".2" />}
+          </g>)}
         </svg>}
         {active && width > 0 && (
           <div className="dashboard-trend-tip" aria-hidden="true" style={{
@@ -184,16 +204,19 @@ export function DashboardScoreTrend({ scores }: { scores: ScoredExperiment[] }) 
           }}>
             <header><strong>{framework}</strong><time dateTime={new Date(active.time).toISOString()}>{pointTimeLabel.format(active.time)}</time></header>
             <dl>
-              <div><dt>样本均分</dt><dd className="numeric">{formatScore(active.score)}</dd></div>
-              <div><dt>主评分覆盖</dt><dd className="numeric" title={activeCoverage}>{coverageCount}</dd></div>
+              {details.map(([label, value]) => <div key={label}><dt>{label}</dt><dd className="numeric">{value}</dd></div>)}
             </dl>
           </div>
         )}
         <span className="dashboard-a11y" aria-live="polite">
-          {active && keyboard && [runLabel(active.experiment), framework, "样本均分 " + formatScore(active.score), "主评分覆盖 " + activeCoverage].join("，")}
+          {active && keyboard && [runLabel(active.experiment), framework, ...details.map((pair) => pair.join(" "))].join("，")}
         </span>
       </div>
-      <figcaption><span>样本均分</span><span>{first === last ? dateLabel.format(first) : dateLabel.format(first) + " – " + dateLabel.format(last)}</span></figcaption>
+      <figcaption>
+        <span>{runs ? "执行成功" : "样本均分"}</span>
+        {runs && <span>执行失败</span>}
+        <time>{sameDay ? dateLabel.format(first) : dateLabel.format(first) + " – " + dateLabel.format(last)}</time>
+      </figcaption>
     </figure>
   );
 }

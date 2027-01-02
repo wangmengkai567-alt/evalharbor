@@ -1,5 +1,7 @@
 import asyncio
+import json
 import logging
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -8,7 +10,9 @@ from urllib.parse import urlencode, urlparse, urlunparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
+from starlette.datastructures import Secret
 
 from a2e.auth import (
     A2E_ACCESS_TOKEN_COOKIE_NAME,
@@ -64,6 +68,13 @@ rate_limiter = ServerRateLimiter(
     partition_seconds=60,
     active_partitions=2,
 )
+registration_rate_limiter = ServerRateLimiter(
+    per_second_rate_limit=0.05,
+    enforcement_window_seconds=60,
+    partition_seconds=60,
+    active_partitions=2,
+)
+_REGISTRATION_USERNAME = re.compile(r"[a-z0-9][a-z0-9_-]{2,31}")
 
 brute_force_rate_limiter: BruteForceLoginRateLimiter | None = (
     None
@@ -96,7 +107,7 @@ def _record_brute_force_success(key: str) -> None:
         brute_force_rate_limiter.record_success(key)
 
 
-def create_auth_router(ldap_enabled: bool = False) -> APIRouter:
+def create_auth_router(ldap_enabled: bool = False, registration_enabled: bool = False) -> APIRouter:
     """Create auth router with all authentication endpoints.
 
     Creates a fresh router instance each time to avoid global state issues
@@ -133,6 +144,11 @@ def create_auth_router(ldap_enabled: bool = False) -> APIRouter:
     router.add_api_route("/refresh", _refresh_tokens, methods=["POST"])
     router.add_api_route("/password-reset-email", _initiate_password_reset, methods=["POST"])
     router.add_api_route("/password-reset", _reset_password, methods=["POST"])
+    if registration_enabled:
+        router.add_api_route(
+            "/register", _register, methods=["POST"],
+            dependencies=[Depends(fastapi_ip_rate_limiter(registration_rate_limiter))],
+        )
 
     # Conditionally add LDAP endpoint only if configured
     if ldap_enabled:
@@ -141,34 +157,96 @@ def create_auth_router(ldap_enabled: bool = False) -> APIRouter:
     return router
 
 
+async def _credentials(request: Request) -> dict[str, object]:
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 4096:
+            raise HTTPException(status_code=413, detail="请求内容过大。")
+        body.extend(chunk)
+    try:
+        data = json.loads(body)
+    except (ValueError, UnicodeError):
+        raise HTTPException(status_code=422, detail="请输入有效的账号和密码。") from None
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=422, detail="请输入有效的账号和密码。")
+    return data
+
+
+async def _register(request: Request) -> Response:
+    if get_env_disable_basic_auth() or request.app.state.read_only:
+        raise HTTPException(status_code=403)
+    data = await _credentials(request)
+    raw_username, password = data.get("username"), data.get("password")
+    username = raw_username.strip().lower() if isinstance(raw_username, str) else ""
+    if set(data) != {"username", "password"} or not _REGISTRATION_USERNAME.fullmatch(username):
+        raise HTTPException(status_code=422, detail="账号须为 3 到 32 位字母、数字、下划线或短横线。")
+    if not isinstance(password, str) or not 15 <= len(password) <= 128 or not password.strip():
+        raise HTTPException(status_code=422, detail="密码长度须在 15 到 128 个字符之间。")
+    try:
+        validate_password_format(password)
+        password.encode("utf-8")
+    except ValueError:
+        raise HTTPException(status_code=422, detail="密码不符合要求。") from None
+    db = request.app.state.db
+    if db.should_not_insert_or_update:
+        raise HTTPException(status_code=507, detail="存储空间不足，暂时无法注册。")
+    salt = secrets.token_bytes(DEFAULT_SECRET_LENGTH)
+    password_hash = await asyncio.to_thread(compute_password_hash, password=Secret(password), salt=salt)
+    try:
+        async with db() as session:
+            if await session.scalar(select(models.User.id).where(func.lower(models.User.username) == username)):
+                raise HTTPException(status_code=409, detail="该账号已存在。")
+            role = await session.scalar(select(models.UserRole).where(models.UserRole.name == "MEMBER"))
+            assert role is not None
+            user = models.LocalUser(
+                email=f"{username}@users.evalharbor.invalid",
+                username=username,
+                password_hash=password_hash,
+                password_salt=salt,
+                reset_password=False,
+                user_role_id=role.id,
+            )
+            user.role = role
+            session.add(user)
+            await session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="该账号已存在。") from None
+    return await _create_auth_response(request, user)
+
+
 async def _login(request: Request) -> Response:
     """Authenticate user via email/password and return access/refresh tokens."""
     if get_env_disable_basic_auth():
         raise HTTPException(status_code=403)
-    data = await request.json()
-    email = data.get("email")
+    data = await _credentials(request)
+    email, username = data.get("email"), data.get("username")
     password = data.get("password")
 
-    if not email or not password:
-        raise HTTPException(status_code=401, detail="Email and password required")
-
-    # Sanitize email by trimming and lowercasing
-    email = sanitize_email(email)
-
-    _check_brute_force_limit(email)
+    if not isinstance(password, str) or not password:
+        raise HTTPException(status_code=401, detail="Account and password required")
+    if isinstance(email, str) and email.strip() and username is None:
+        login = sanitize_email(email)
+        match = func.lower(models.User.email) == login
+    elif isinstance(username, str) and username.strip() and email is None:
+        login = username.strip()
+        match = models.User.username == login
+    else:
+        raise HTTPException(status_code=401, detail="Account and password required")
 
     async with request.app.state.db() as session:
         user = await session.scalar(
             select(models.User)
-            .where(func.lower(models.User.email) == email)
+            .where(match)
             .options(joinedload(models.User.role))
         )
+        key = sanitize_email(user.email) if user and user.email else login.lower()
+        _check_brute_force_limit(key)
         if (
             user is None
             or (password_hash := user.password_hash) is None
             or (salt := user.password_salt) is None
         ):
-            _record_brute_force_failure(email)
+            _record_brute_force_failure(key)
             raise HTTPException(status_code=401, detail=LOGIN_FAILED_MESSAGE)
 
     loop = asyncio.get_running_loop()
@@ -176,10 +254,10 @@ async def _login(request: Request) -> Response:
         is_valid_password, password=password, salt=salt, password_hash=password_hash
     )
     if not await loop.run_in_executor(None, password_is_valid):
-        _record_brute_force_failure(email)
+        _record_brute_force_failure(key)
         raise HTTPException(status_code=401, detail=LOGIN_FAILED_MESSAGE)
 
-    _record_brute_force_success(email)
+    _record_brute_force_success(key)
     return await _create_auth_response(request, user)
 
 

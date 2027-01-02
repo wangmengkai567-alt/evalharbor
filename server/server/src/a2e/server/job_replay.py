@@ -1,6 +1,5 @@
 """Build replay scopes from the source experiment's versioned example snapshot."""
 
-import os
 from dataclasses import replace
 from typing import Any, Literal
 
@@ -56,8 +55,6 @@ def original(job: BenchmarkRunJob, body: RetryRequest) -> ExperimentRunRequest:
     if not saved:
         raise HTTPException(422, "原任务没有配置快照，无法重放。")
     args: dict[str, Any] = dict(dataset=job.dataset, agent=job.agent, n=job.n)
-    if saved.get("model_profile"):
-        raise HTTPException(422, "原任务使用了已移除的模型配置，请新建实验。")
     if saved.get("extensions"):
         args["extensions"] = saved["extensions"]["selection"]
     changes = body.changes.model_dump(exclude_none=True)
@@ -68,8 +65,10 @@ def original(job: BenchmarkRunJob, body: RetryRequest) -> ExperimentRunRequest:
             if profile := saved.get("judge_profile"):
                 args["judge_profile"] = {"id": profile["id"], "version": profile["version"]}
             return GeneratedRunRequest(**args, version_id=job.dataset_version_id)
-        if not saved.get("model") or saved["model"] != os.getenv("A2E_MODEL"):
-            raise HTTPException(422, "原任务的模型与当前内置执行器配置不一致，请新建实验。")
+        profile = saved.get("model_profile")
+        if not isinstance(profile, dict) or profile.get("purpose") != "benchmark":
+            raise HTTPException(422, "原任务未绑定个人被测模型，请新建实验并选择模型。")
+        args["model_profile"] = {"id": profile["id"], "version": profile["version"]}
         for key in (
             "project_name",
             "sample_seed",

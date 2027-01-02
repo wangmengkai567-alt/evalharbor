@@ -22,7 +22,7 @@ from strawberry.relay import GlobalID
 from a2e.db.models import BenchmarkRunJob, Dataset, ExperimentRun, ExtensionJob, Span, Trace
 from a2e.server.benchmark_commands import ExtensionSelection
 from a2e.server.benchmark_outcomes import experiment_stats
-from a2e.server.model_profiles import Decrypt, ResolvedProfile, resolve_profile, snapshot
+from a2e.server.model_profiles import ProfileAccess, ResolvedProfile, resolve_profile, snapshot
 from a2e.server.types import DbSessionFactory
 
 
@@ -44,7 +44,7 @@ class EvaluationRequest(ExtensionSelection):
 
 
 async def selection_info(
-    db: DbSessionFactory, choice: ExtensionSelection, benchmark: str, *, decrypt: Decrypt | None,
+    db: DbSessionFactory, choice: ExtensionSelection, benchmark: str, *, access: ProfileAccess,
 ) -> tuple[dict[str, Any], ResolvedProfile | None]:
     engine = await asyncio.to_thread(runtime)
     try:
@@ -53,19 +53,19 @@ async def selection_info(
         raise HTTPException(422, str(exc)) from exc
     judge = None
     if choice.judge_profile:
-        judge = await resolve_profile(db, choice.judge_profile, "judge", decrypt=decrypt)
+        judge = await resolve_profile(db, choice.judge_profile, "judge", access=access)
     return {
         "metrics": engine.specs(names, benchmark),
-        "jev_configured": engine.catalog()["jev_configured"],
+        "jev_configured": access.owner_id is None and engine.catalog()["jev_configured"],
         "judge": snapshot(judge.profile) if judge else None,
     }, judge
 
 
 async def automatic_preview(
     db: DbSessionFactory, choice: ExtensionSelection, benchmark: str, count: int,
-    primary: str | None, *, decrypt: Decrypt | None,
+    primary: str | None, *, access: ProfileAccess,
 ) -> dict[str, Any]:
-    info, judge = await selection_info(db, choice, benchmark, decrypt=decrypt)
+    info, judge = await selection_info(db, choice, benchmark, access=access)
     for metric in info["metrics"]:
         if metric["name"] == primary:
             metric["blocked"] = "保留主评分"
@@ -210,9 +210,9 @@ def _plan(
 
 
 async def prepare(
-    db: DbSessionFactory, eid: int, choice: EvaluationRequest, *, decrypt: Decrypt | None,
+    db: DbSessionFactory, eid: int, choice: EvaluationRequest, *, access: ProfileAccess,
 ) -> Plan:
     data = await _load(db, eid, choice)
-    info, judge = await selection_info(db, choice, data["benchmark"], decrypt=decrypt)
+    info, judge = await selection_info(db, choice, data["benchmark"], access=access)
     spans = await _spans(db, eid) if any(m["spans"] for m in info["metrics"]) else {}
     return await asyncio.to_thread(_plan, eid, choice, info, judge, spans, **data)

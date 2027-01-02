@@ -1,5 +1,7 @@
 export interface WindowConfig {
   basename?: string;
+  authenticationEnabled?: boolean;
+  registrationEnabled?: boolean;
 }
 
 declare global {

@@ -11,6 +11,11 @@ const initial: AdapterSettings = {
 const lines = (text: string) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 const localKind = (kind: AgentConnection["kind"]) => kind === "python" || kind === "command";
 
+export function KnowledgeBaseModelLink() {
+  return <a className="console-link" href="https://kb.mywmk.website/model-settings"
+    target="_blank" rel="noopener noreferrer">配置知识库检索模型 ↗</a>;
+}
+
 function readConnection(kind: AgentConnection["kind"], read: (name: string) => string): AgentConnection {
   if (kind === "http") return { kind, url: read("url") };
   if (kind === "python") {
@@ -165,6 +170,7 @@ export function AgentAdapterSettings({ onChanged, workflow }: {
             <p>输入 <code>{'{"instruction":"问题","task_id":"用例编号","initial_state":{}}'}</code></p>
             <p>输出 <code>{'{"answer":"回答"}'}</code></p>
           </details>}
+          {kind === "knowledge_base" && <p>检索使用访问令牌所属知识库账号的 Embedding 模型。请用同一账号登录并<KnowledgeBaseModelLink />。</p>}
           {kind === "knowledge_base" && !data.key_storage_ready && <p role="status">请在服务端配置 <code>A2E_SECRET</code> 并重启，以保存访问令牌。</p>}
           <fieldset className="dataset-fields" disabled={busy}>
             <label>能力说明<textarea name="description" required maxLength={10000} rows={3}

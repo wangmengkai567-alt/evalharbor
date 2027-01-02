@@ -223,6 +223,7 @@ export function EvalPanel({
               <div className="info-grid">
                 {infoItem(metadata.dataset_source === "generated" ? "智能体适配器" : "智能体框架", agent ? agentDisplayName(agent.label) : "—")}
                 {metadata.dataset_source !== "generated" && testedAgentModel && infoItem("被测模型", testedAgentModel)}
+                {Boolean(metadata.model_profile) && infoItem("被测模型配置", profileText(metadata.model_profile))}
                 {metadata.dataset_source === "generated" && infoItem("生成模型配置", profileText(metadata.generator_profile))}
                 {Boolean(metadata.judge_model) && infoItem("裁判模型配置", profileText(metadata.judge_profile))}
                 {infoItem("并发数", budgetText("concurrency"))}

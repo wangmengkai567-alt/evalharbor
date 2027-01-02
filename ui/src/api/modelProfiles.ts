@@ -1,6 +1,7 @@
 import { fetchJSON, sendJSON } from "./client";
 
 export const purposes = {
+  benchmark: "内置基准被测模型",
   generator: "测试集生成模型",
   judge: "裁判模型",
 };
@@ -17,9 +18,11 @@ export interface ModelProfile extends ProfileSnapshot {
   base_url?: string;
   enabled: boolean;
   configured: boolean;
+  allowed: boolean;
 }
 export interface ProfileList {
-  admin: boolean;
+  can_edit: boolean;
+  allowed_hosts: string[] | null;
   key_storage_ready: boolean;
   profiles: ModelProfile[];
 }
@@ -27,7 +30,7 @@ export interface ProfileList {
 const path = "/v1/model-profiles";
 
 export function listProfiles(signal: AbortSignal) {
-  return fetchJSON<ProfileList>(path, { signal });
+  return fetchJSON<ProfileList>(path, { signal, cache: "no-store" });
 }
 
 export function saveProfile(profile: ModelProfile, apiKey: string) {

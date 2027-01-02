@@ -10,12 +10,15 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import HTTPException, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, field_validator
+from sqlalchemy import select
 
+from a2e.config import get_env_workspace_remote_hosts
 from a2e.db.models import WebModelProfile
+from a2e.server.bearer_auth import A2ESystemUser, A2EUser
 from a2e.server.encryption import EncryptionService
 from a2e.server.types import DbSessionFactory
 
-Purpose = Literal["generator", "judge"]
+Purpose = Literal["benchmark", "generator", "judge"]
 PROFILE_PURPOSES = get_args(Purpose)
 Name = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[^\x00-\x1f]+$")]
 Decrypt = Callable[[bytes], bytes]
@@ -40,9 +43,41 @@ def is_direct_local_request(request: Request) -> bool:
     )
 
 
-def profile_decrypt(request: Request) -> Decrypt | None:
-    encryption = managed_credential_storage(request)
-    return encryption.decrypt if encryption is not None else None
+@dataclass(frozen=True)
+class ProfileAccess:
+    owner_id: int | None
+    decrypt: Decrypt | None = field(repr=False)
+
+    @property
+    def hosts(self) -> frozenset[str] | None:
+        if self.owner_id is None:
+            return None
+        return get_env_workspace_remote_hosts(
+            default="api.openai.com,api.deepseek.com,dashscope.aliyuncs.com,"
+            "open.bigmodel.cn,api.moonshot.cn,api.siliconflow.cn,openrouter.ai",
+        )
+
+    def permits(self, base_url: str) -> bool:
+        hosts = self.hosts
+        if hosts is None:
+            return True
+        url = urlsplit(base_url)
+        return url.scheme == "https" and url.port in (None, 443) and url.hostname in hosts
+
+    def require_endpoint(self, base_url: str) -> None:
+        if not self.permits(base_url):
+            raise HTTPException(422, "请使用本站允许的 HTTPS 模型地址（端口 443）。")
+
+
+def profile_access(request: Request) -> ProfileAccess:
+    owner_id = None
+    if request.app.state.authentication_enabled:
+        user = request.user
+        if not isinstance(user, A2EUser) or isinstance(user, A2ESystemUser):
+            raise HTTPException(403, "请使用个人账号访问模型配置。")
+        owner_id = int(user.identity)
+    storage = managed_credential_storage(request)
+    return ProfileAccess(owner_id, storage.decrypt if storage else None)
 
 
 def managed_credential_storage(request: Request) -> EncryptionService | None:
@@ -131,15 +166,29 @@ def _read_api_key(row: WebModelProfile, decrypt: Decrypt | None) -> str | None:
         return None
 
 
-def profile_view(
-    row: WebModelProfile, admin: bool, *, decrypt: Decrypt | None,
-) -> dict[str, Any]:
+def profile_view(row: WebModelProfile, access: ProfileAccess) -> dict[str, Any]:
     return {
         **snapshot(row),
         "enabled": row.enabled,
-        "configured": bool(_read_api_key(row, decrypt)),
-        **({"base_url": row.base_url} if admin else {}),
+        "configured": bool(_read_api_key(row, access.decrypt)),
+        "allowed": access.permits(row.base_url),
+        "base_url": row.base_url,
     }
+
+
+async def benchmark_model_ready(db: DbSessionFactory, access: ProfileAccess) -> bool:
+    if access.decrypt is None:
+        return False
+    query = select(WebModelProfile).where(
+        WebModelProfile.owner_id == access.owner_id,
+        WebModelProfile.purpose == "benchmark",
+        WebModelProfile.enabled.is_(True),
+    )
+    async with db() as session:
+        return any(
+            access.permits(row.base_url) and _read_api_key(row, access.decrypt)
+            for row in await session.scalars(query)
+        )
 
 
 @dataclass(frozen=True)
@@ -153,15 +202,18 @@ class ResolvedProfile:
 
 async def resolve_profile(
     db: DbSessionFactory, choice: ProfileChoice, purpose: Purpose, *,
-    decrypt: Decrypt | None,
+    access: ProfileAccess,
 ) -> ResolvedProfile:
-    if decrypt is None:
+    if access.decrypt is None:
         raise HTTPException(503, "受管模型不可用。请配置 A2E_SECRET，并从本机直连或使用身份验证。")
     async with db() as session:
-        row = await session.get(WebModelProfile, choice.id)
+        row = await session.scalar(select(WebModelProfile).where(
+            WebModelProfile.id == choice.id, WebModelProfile.owner_id == access.owner_id,
+        ))
         if not row or not row.enabled or row.purpose != purpose or row.version != choice.version:
             raise HTTPException(409, "模型配置已停用、变更或用途不符，请重新选择。")
-        return resolve_connection(row, decrypt)
+        access.require_endpoint(row.base_url)
+        return resolve_connection(row, access.decrypt)
 
 
 def resolve_connection(row: WebModelProfile, decrypt: Decrypt | None) -> ResolvedProfile:
@@ -174,7 +226,9 @@ def resolve_connection(row: WebModelProfile, decrypt: Decrypt | None) -> Resolve
 
 def _probe_body(row: WebModelProfile) -> dict[str, Any]:
     body: dict[str, Any] = {"model": row.model, "max_tokens": 64}
-    if row.purpose == "generator":
+    if row.purpose == "benchmark":
+        prompt = "Reply with OK."
+    elif row.purpose == "generator":
         prompt = 'Reply with the JSON object {"ok": true}.'
         body["response_format"] = {"type": "json_object"}
     else:
@@ -207,7 +261,9 @@ async def check_connection(resolved: ResolvedProfile) -> str:
         if response.status_code != 200:
             return "unreachable"
         message = response.json()["choices"][0]["message"]
-        if row.purpose == "judge":
+        if row.purpose == "benchmark":
+            valid = isinstance(message.get("content"), str) and bool(message["content"].strip())
+        elif row.purpose == "judge":
             function = message["tool_calls"][0]["function"]
             valid = function["name"] == "pass_check" and isinstance(
                 json.loads(function["arguments"]), dict
@@ -219,5 +275,5 @@ async def check_connection(resolved: ResolvedProfile) -> str:
         return "timeout"
     except (httpx.HTTPError, httpx.InvalidURL, UnicodeError):
         return "unreachable"
-    except (KeyError, IndexError, ValueError, TypeError):
+    except (KeyError, IndexError, ValueError, TypeError, AttributeError):
         return "capability_mismatch"

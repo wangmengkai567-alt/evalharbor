@@ -25,8 +25,8 @@ from a2e.config import (
     get_env_dangerously_enable_agents,
     get_env_database_connection_str,
     get_env_database_schema,
-    get_env_enable_prometheus,
     get_env_enable_personal_workspaces,
+    get_env_enable_prometheus,
     get_env_grpc_port,
     get_env_host,
     get_env_host_root_path,
@@ -321,7 +321,9 @@ def run(args: Namespace) -> None:
     if personal_workspaces and (
         not auth_settings.enable_auth or auth_settings.disable_basic_auth or read_only or grpc_port
     ):
-        raise ValueError("Personal workspaces require password authentication, writes, and gRPC disabled.")
+        raise ValueError(
+            "Personal workspaces require password authentication, writes, and gRPC disabled."
+        )
 
     app = create_app(
         db=factory,
@@ -351,8 +353,13 @@ def run(args: Namespace) -> None:
     )
 
     server_config = Config(
-        app=PersonalWorkspaces(app, get_working_dir() / "workspaces", get_env_legacy_workspace_owner_id())
-        if personal_workspaces else app,
+        app=(
+            PersonalWorkspaces(
+                app, get_working_dir() / "workspaces", get_env_legacy_workspace_owner_id()
+            )
+            if personal_workspaces
+            else app
+        ),
         host=host,  # type: ignore[arg-type]
         port=port,
         root_path=host_root_path,

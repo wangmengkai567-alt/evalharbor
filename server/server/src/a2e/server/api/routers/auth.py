@@ -179,7 +179,10 @@ async def _register(request: Request) -> Response:
     raw_username, password = data.get("username"), data.get("password")
     username = raw_username.strip().lower() if isinstance(raw_username, str) else ""
     if set(data) != {"username", "password"} or not _REGISTRATION_USERNAME.fullmatch(username):
-        raise HTTPException(status_code=422, detail="账号须为 3 到 32 位字母、数字、下划线或短横线。")
+        raise HTTPException(
+            status_code=422,
+            detail="账号须为 3 到 32 位字母、数字、下划线或短横线。",
+        )
     if not isinstance(password, str) or not 15 <= len(password) <= 128 or not password.strip():
         raise HTTPException(status_code=422, detail="密码长度须在 15 到 128 个字符之间。")
     try:
@@ -191,12 +194,19 @@ async def _register(request: Request) -> Response:
     if db.should_not_insert_or_update:
         raise HTTPException(status_code=507, detail="存储空间不足，暂时无法注册。")
     salt = secrets.token_bytes(DEFAULT_SECRET_LENGTH)
-    password_hash = await asyncio.to_thread(compute_password_hash, password=Secret(password), salt=salt)
+    password_hash = await asyncio.to_thread(
+        compute_password_hash, password=Secret(password), salt=salt
+    )
     try:
         async with db() as session:
-            if await session.scalar(select(models.User.id).where(func.lower(models.User.username) == username)):
+            existing_user_id = await session.scalar(
+                select(models.User.id).where(func.lower(models.User.username) == username)
+            )
+            if existing_user_id:
                 raise HTTPException(status_code=409, detail="该账号已存在。")
-            role = await session.scalar(select(models.UserRole).where(models.UserRole.name == "MEMBER"))
+            role = await session.scalar(
+                select(models.UserRole).where(models.UserRole.name == "MEMBER")
+            )
             assert role is not None
             user = models.LocalUser(
                 email=f"{username}@users.evalharbor.invalid",

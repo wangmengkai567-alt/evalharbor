@@ -1,7 +1,6 @@
 import { fetchJSON, sendJSON } from "./client";
 
 export const purposes = {
-  benchmark: "内置基准被测模型",
   generator: "测试集生成模型",
   judge: "裁判模型",
 };

@@ -22,12 +22,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-BUDGET_ENV = {
-    "A2E_MAX_TURNS", "A2E_MAX_STEPS", "A2E_MAX_TOKENS",
-    "A2E_LLM_TIMEOUT", "A2E_RUN_DEADLINE", "A2E_AGNO_DEADLINE",
-}
-
-
 class RunnerError(RuntimeError):
     """Only fixed, user-facing diagnostics may cross the job boundary."""
 
@@ -46,12 +40,6 @@ def _task_env(spec: ExperimentCommand | None = None) -> dict[str, str]:
             "A2E_COLLECTOR_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT",
             "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
         })
-        if spec.version_id is None:
-            names.update({
-                "HF_ENDPOINT", "HF_HUB_OFFLINE", "HF_TOKEN",
-                "A2E_LEGACY_RUN_ROOT", "A2E_SANDBOX_CLEANUP", "DOCKER_HOST",
-                *BUDGET_ENV,
-            })
     env = {key: os.environ[key] for key in names if key in os.environ}
     if spec:
         env.update(spec.overrides)
@@ -90,16 +78,13 @@ def generated_run_settings() -> dict[str, Any]:
         raise RunnerError("无法读取自建测试集的运行设置。") from None
 
 
-def read_registry(selection: dict[str, Any] | None = None) -> dict[str, Any]:
-    command, root = _task_command("web_registry.py", ("--resolve",) if selection else ())
+def read_registry() -> dict[str, Any]:
+    command, root = _task_command("web_registry.py", ())
     env = _task_env()
-    if selection:
-        env.update({key: os.environ[key] for key in BUDGET_ENV if key in os.environ})
     completed = subprocess.run(
         command,
         cwd=root,
         env={**env, "HF_HUB_OFFLINE": "1"},
-        input=json.dumps(selection) if selection else None,
         capture_output=True,
         encoding="utf-8",
         errors="replace",
@@ -121,7 +106,9 @@ def _runner_error(output: str) -> str:
     if "测试集版本与请求不一致" in diagnostic or "测试集或版本不一致" in diagnostic:
         return "加载或创建实验时测试集版本与提交版本不一致。"
     if "unknown dataset" in diagnostic or "unknown agent" in diagnostic:
-        return "评测环境中没有注册所选的基准测试或智能体框架。"
+        return "评测环境中没有注册所选基准或智能体。"
+    if "benchmark sample count changed" in diagnostic:
+        return "基准样本数量已变更，请重新预览。"
     if "requested" in diagnostic and "contains only" in diagnostic:
         return "样本数超过了这项基准可用的题目数。"
     if "裁判模型不能与生成模型相同" in diagnostic:

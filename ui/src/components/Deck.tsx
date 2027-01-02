@@ -9,7 +9,7 @@ import { useRunSelection } from "../hooks/useRunSelection";
 import { useDeck } from "../hooks/useDeck";
 import { isResultPage, type ComparisonQuery, type Navigate, type RunQuery, type WorkspacePage } from "../navigation";
 import { coverage, defaultExperimentId } from "../utils/eval";
-import { agentDisplayName, dbAgentFromExperiment } from "../utils/dbIdentity";
+import { dbAgentFromExperiment } from "../utils/dbIdentity";
 import { ExtensionPanel } from "./ExtensionPanel";
 import type { AutoEvaluation } from "../api/evaluations";
 import { BenchmarkRunDialog } from "./BenchmarkRunDialog";
@@ -80,7 +80,7 @@ export function Deck({
   const running = runs.some((run) => run.experiment_id === selectedId && isBenchmarkRunActive(run));
   const selectedDatasetName = selectedBench ? benchmarkDisplayName(selectedBench) : selectedExp?.dataset_name;
   const {
-    records, count: selectedRunCount, models: testedAgentModels,
+    records, count: selectedRunCount,
     ready: activeResult, error: toast, retry,
   } = useExperimentResult(resultPage ? selectedExp : null);
   const { target, filter, order } = runQuery;
@@ -158,12 +158,12 @@ export function Deck({
 
   return (
     <main className={resultPage ? "workspace workspace--result" : "workspace"}>
-      {page === "settings" && <SystemSettings registry={capabilities} onProfilesChanged={refreshCapabilities} onAdaptersChanged={runState.refreshAdapters} />}
+      {page === "settings" && <SystemSettings onAdaptersChanged={runState.refreshAdapters} />}
       {page === "tasks" && (
         <BenchmarkCatalog benchmarks={benchmarks} experiments={benchmarkExperiments}
           selectedKey={selectedBench ? normKey(benchKey(selectedBench)) : null}
           runnable={runnableBenchmarks} capabilities={capabilities} optionsError={optionsError}
-          onRefresh={refreshCapabilities} onConfigureModel={() => navigate("settings")}
+          onRefresh={refreshCapabilities}
           onOpen={(dataset) => setRunDialog({ dataset })} onView={(id) => navigate("evaluation", id)} />
       )}
 
@@ -244,7 +244,7 @@ export function Deck({
               summary={selectedExp.result_summary} repetitions={selectedExp.repetitions}
               benchmark={selectedBench} records={records} agent={selectedAgent}
               experimentDatasetName={selectedExp.dataset_name} datasetVersionId={selectedVersion}
-              projectName={selectedExp.project_name} testedAgentModel={testedAgentModels.join("、")}
+              projectName={selectedExp.project_name}
             />
           )}
         </>
@@ -275,7 +275,7 @@ export function Deck({
           generated={generatedDialog}
           initialVersionId={runDialog.versionId}
           pinnedAgentId={runDialog.agentId}
-          agents={generatedDialog ? adapters : options && (options[runDialog.dataset] ?? []).map((id) => ({ id, label: `${agentDisplayName(id)}（${id}）` }))}
+          agents={generatedDialog ? adapters : capabilities && (capabilities.options[runDialog.dataset] ?? []).map((id) => ({ id, label: capabilities.agents[id] }))}
           capabilities={capabilities}
           refreshCapabilities={refreshCapabilities}
           agentsError={generatedDialog ? adaptersError : optionsError}

@@ -5,30 +5,26 @@ import { fetchJSON, sendJSON } from "./client";
 export const reasonLabels = {
   unregistered: "未注册",
   sandbox_required: "需要沙盒",
-  incompatible: "框架不兼容",
   dependency_missing: "依赖缺失",
   data_missing: "数据缺失",
   unverified: "待验证",
-  model_missing: "模型未配置",
+  agent_missing: "未接入智能体",
 };
 
 export type Blocker = keyof typeof reasonLabels;
 
 export interface BenchmarkCapability {
-  domains: string[];
-  task_filters: boolean;
   kind: string | null;
   grader: { id: string; version: string; official: boolean } | null;
   source: string | null;
   samples: number | null;
   missing: string[];
-  combinations: Record<string, { verified: boolean; runnable: boolean; reasons: Blocker[] }>;
+  reasons: Blocker[];
   available: string[];
 }
 
 export interface Capabilities {
-  model_ready: boolean;
-  agents: Record<string, { framework: string; missing: string[]; isolated: boolean }>;
+  agents: Record<string, string>;
   benchmarks: Record<string, BenchmarkCapability>;
   guidance: Record<Blocker, string>;
   options: Record<string, string[]>;
@@ -37,9 +33,7 @@ export interface Capabilities {
 export function benchmarkStatus(row?: BenchmarkCapability): string {
   if (!row) return "状态待确认";
   if (row.available.length) return "可运行";
-  const pairs = Object.values(row.combinations);
-  const preferred = pairs.find((pair) => pair.verified) ?? pairs[0];
-  const reason = preferred?.reasons[0];
+  const reason = row.reasons[0];
   return reason ? reasonLabels[reason] : "状态待确认";
 }
 export type BenchmarkRunStatus = "pending" | "running" | "done" | "error" | "interrupted" | "cancelling" | "cancelled";
@@ -84,15 +78,14 @@ export interface BenchmarkRun {
   experiment_id: string | null;
 }
 
-export type BudgetKey = "timeout" | "concurrency" | "max_turns" | "max_tokens" | "llm_timeout" | "run_deadline";
+export type BudgetKey = "timeout" | "concurrency";
 export type Budgets = Partial<Record<BudgetKey, number>>;
 
 export interface RunSnapshot extends Budgets {
   extensions?: AutoEvaluation;
   agent: string;
   agent_adapter_id?: string;
-  model?: string;
-  model_profile?: ProfileSnapshot;
+  agent_adapter_version?: number;
   judge_profile?: ProfileSnapshot;
   project_name?: string;
   project_source?: string;
@@ -111,9 +104,6 @@ export interface RunSnapshot extends Budgets {
   primary_metric?: string;
   grading_version?: string;
   budget_sources?: Partial<Record<BudgetKey, string>>;
-  domain?: string;
-  task_ids?: string[];
-  exclude_categories?: string[];
   judge_timeout?: number;
 }
 
@@ -125,9 +115,8 @@ export interface RunPreview {
 
 export type BenchmarkRunRequest = { extensions?: ExtensionChoice } & (
   | (Budgets & {
-      dataset: string; agent: string; n: number | "all"; model_profile: ProfileChoice;
-      project_name?: string; sample_seed?: string; domain?: string;
-      task_ids?: string[]; exclude_categories?: string[];
+      dataset: string; agent: string; n: number | "all";
+      project_name?: string; sample_seed?: string;
     })
   | { dataset: string; agent: string; n: "all"; version_id: string; judge_profile?: ProfileChoice; use_agent_dataset?: boolean });
 

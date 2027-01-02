@@ -16,13 +16,11 @@ from a2e.db.models import (
     ExperimentDatasetExample,
 )
 from a2e.server.benchmark_commands import (
-    MODEL_BUDGETS,
     ExperimentCommand,
     ExperimentRunRequest,
     GeneratedRunRequest,
     PositiveCount,
     RunRequest,
-    Seconds,
 )
 from a2e.server.benchmark_outcomes import experiment_stats
 from a2e.server.experiments.utils import experiment_key
@@ -35,10 +33,6 @@ class Changes(BaseModel):
     project_name: str | None = None
     concurrency: PositiveCount | None = None
     timeout: PositiveCount | None = None
-    max_turns: PositiveCount | None = None
-    max_tokens: PositiveCount | None = None
-    llm_timeout: Seconds | None = None
-    run_deadline: Seconds | None = None
 
 
 class RetryRequest(BaseModel):
@@ -65,20 +59,9 @@ def original(job: BenchmarkRunJob, body: RetryRequest) -> ExperimentRunRequest:
             if profile := saved.get("judge_profile"):
                 args["judge_profile"] = {"id": profile["id"], "version": profile["version"]}
             return GeneratedRunRequest(**args, version_id=job.dataset_version_id)
-        profile = saved.get("model_profile")
-        if not isinstance(profile, dict) or profile.get("purpose") != "benchmark":
-            raise HTTPException(422, "原任务未绑定个人被测模型，请新建实验并选择模型。")
-        args["model_profile"] = {"id": profile["id"], "version": profile["version"]}
-        for key in (
-            "project_name",
-            "sample_seed",
-            "domain",
-            "task_ids",
-            "exclude_categories",
-            "concurrency",
-            "timeout",
-            *MODEL_BUDGETS,
-        ):
+        if saved.get("agent_adapter_id") != job.agent:
+            raise HTTPException(422, "原任务未绑定智能体，请选择智能体新建实验。")
+        for key in ("project_name", "sample_seed", "concurrency", "timeout"):
             if key in saved:
                 args[key] = saved[key]
         if body.mode == "failed" or saved.get("sampling_strategy") == "replay":

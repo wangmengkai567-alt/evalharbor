@@ -37,7 +37,6 @@ interface Props {
   datasetVersionId?: string;
   metadata?: Record<string, unknown>;
   projectName?: string;
-  testedAgentModel?: string;
 }
 
 function infoItem(label: string, value: string) {
@@ -77,7 +76,6 @@ export function EvalPanel({
   datasetVersionId,
   metadata = {},
   projectName,
-  testedAgentModel,
 }: Props) {
   const benchmarkName = benchmark ? benchmarkDisplayName(benchmark) : experimentDatasetName;
   const taskIds = Array.isArray(metadata.sample_task_ids)
@@ -221,9 +219,7 @@ export function EvalPanel({
             <summary>实验配置</summary>
             <div className="eval-info-card compact embedded">
               <div className="info-grid">
-                {infoItem(metadata.dataset_source === "generated" ? "智能体适配器" : "智能体框架", agent ? agentDisplayName(agent.label) : "—")}
-                {metadata.dataset_source !== "generated" && testedAgentModel && infoItem("被测模型", testedAgentModel)}
-                {Boolean(metadata.model_profile) && infoItem("被测模型配置", profileText(metadata.model_profile))}
+                {infoItem("智能体", agent ? agentDisplayName(agent.label) : "—")}
                 {metadata.dataset_source === "generated" && infoItem("生成模型配置", profileText(metadata.generator_profile))}
                 {Boolean(metadata.judge_model) && infoItem("裁判模型配置", profileText(metadata.judge_profile))}
                 {infoItem("并发数", budgetText("concurrency"))}
@@ -235,10 +231,6 @@ export function EvalPanel({
                 {infoItem("采样方式", strategy === "all" ? "全量" : strategy === "random" ? "随机无放回" : configText(strategy))}
                 {infoItem("采样种子", typeof seed === "number" && !Number.isSafeInteger(seed) ? "超出安全整数范围" : configText(seed))}
                 {infoItem("已选 / 可用样本", `${configText(metadata.selected_n)} / ${configText(metadata.available_n)}`)}
-                {infoItem("轮数上限", budgetText("max_turns"))}
-                {infoItem("Token 上限", budgetText("max_tokens"))}
-                {infoItem("模型请求超时", budgetText("llm_timeout", " 秒"))}
-                {infoItem("运行时限", budgetText("run_deadline", " 秒"))}
                 {infoItem("单题执行超时", budgetText("timeout_seconds", " 秒", "timeout"))}
                 {infoItem("评分超时", configText(metadata.judge_timeout_seconds, " 秒"))}
                 {infoItem("主评分器", summary.metric ?? "—")}

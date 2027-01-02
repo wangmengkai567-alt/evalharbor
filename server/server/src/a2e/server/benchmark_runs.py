@@ -74,9 +74,7 @@ async def register_job(
 ) -> tuple[BenchmarkRunJob, bool]:
     # Unset advanced options must not change the fingerprint of pre-preview requests.
     optional = {
-        "extensions", "project_name", "sample_seed", "task_ids", "exclude_categories",
-        "concurrency",
-        "timeout", "run_deadline", "max_turns", "max_tokens", "llm_timeout",
+        "extensions", "project_name", "sample_seed", "concurrency", "timeout",
     }
     omitted = {key for key in optional if getattr(configuration, key, None) in (None, [])}
     if isinstance(configuration, GeneratedRunRequest) and not configuration.use_agent_dataset:

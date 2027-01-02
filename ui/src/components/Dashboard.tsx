@@ -144,8 +144,8 @@ export function Dashboard({ data, experiments, benchmarks, runnableOptions, runs
       icon: "datasets", page: "datasets", shareLabel: "实验使用占比", part: usedDatasetCount, total: datasetCount,
     },
     {
-      label: "已评测框架", value: frameworkCount, detail: data ? frameworkIds.length + " 场有框架信息" : pending,
-      icon: "agent", page: "evaluation", shareLabel: "框架信息覆盖率", part: data ? frameworkIds.length : null, total: experiments.length,
+      label: "已评测智能体", value: frameworkCount, detail: data ? frameworkIds.length + " 场有智能体信息" : pending,
+      icon: "agent", page: "evaluation", shareLabel: "智能体信息覆盖率", part: data ? frameworkIds.length : null, total: experiments.length,
     },
   ];
   const recent = data?.experiments.slice(0, 3) ?? [];
@@ -216,9 +216,9 @@ export function Dashboard({ data, experiments, benchmarks, runnableOptions, runs
 
         {mode === "scores" && ranked.length > 0 ? (
           <section className="dashboard-card dashboard-module dashboard-rank-card" aria-labelledby="dashboard-rank-title">
-            <div className="dashboard-module-heading"><h2 id="dashboard-rank-title">框架表现</h2></div>
-            <p className="dashboard-module-caption">同组各框架最新有效实验</p>
-            <div className="dashboard-ranking-head" aria-hidden="true"><span>框架</span><span>样本均分 / 主评分覆盖</span></div>
+            <div className="dashboard-module-heading"><h2 id="dashboard-rank-title">智能体表现</h2></div>
+            <p className="dashboard-module-caption">同组各智能体最新有效实验</p>
+            <div className="dashboard-ranking-head" aria-hidden="true"><span>智能体</span><span>样本均分 / 主评分覆盖</span></div>
             <ol className="dashboard-ranking">
               {ranked.map(({ experiment, label, score }, index) => (
                 <li key={experiment.id}>
@@ -268,7 +268,7 @@ export function Dashboard({ data, experiments, benchmarks, runnableOptions, runs
         {recent.length > 0 ? (
           <div className="dashboard-table-scroll" role="region" aria-label="最近实验表格" tabIndex={0}>
             <table aria-labelledby="recent-experiments-title">
-              <thead><tr><th scope="col">基准 / 版本</th><th scope="col">框架</th><th scope="col">运行结果</th><th scope="col">主评分覆盖</th><th scope="col">样本均分</th><th scope="col">记录时间</th><th scope="col" aria-label="详情" /></tr></thead>
+              <thead><tr><th scope="col">基准 / 版本</th><th scope="col">智能体</th><th scope="col">运行结果</th><th scope="col">主评分覆盖</th><th scope="col">样本均分</th><th scope="col">记录时间</th><th scope="col" aria-label="详情" /></tr></thead>
               <tbody>
                 {recent.map((experiment) => {
                   const agent = dbAgentFromExperiment(experiment);

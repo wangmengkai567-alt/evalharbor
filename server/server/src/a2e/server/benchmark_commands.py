@@ -11,10 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 from a2e.server.generated_adapters import AdapterId, ResolvedAdapter
 from a2e.server.model_profiles import ProfileChoice, ResolvedProfile, snapshot
 
-MODEL_BUDGETS = ("max_turns", "max_tokens", "llm_timeout", "run_deadline")
 PositiveCount = Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
-Seconds = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
-FilterName = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")]
 
 
 def invalid(field: str, message: str) -> HTTPException:
@@ -40,16 +37,8 @@ class RunRequest(BaseModel):
         strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$",
     )] | None = None
     sample_seed: int | None = Field(None, strict=True, ge=0, le=2**63 - 1)
-    domain: Literal["retail", "airline"] | None = None
-    task_ids: list[FilterName] = Field(default_factory=list, max_length=100)
-    exclude_categories: list[FilterName] = Field(default_factory=list, max_length=100)
     concurrency: PositiveCount | None = None
     timeout: PositiveCount | None = None
-    run_deadline: Seconds | None = None
-    max_turns: PositiveCount | None = None
-    max_tokens: PositiveCount | None = None
-    llm_timeout: Seconds | None = None
-    model_profile: ProfileChoice
 
     @field_validator("sample_seed", mode="before")
     @classmethod
@@ -58,13 +47,6 @@ class RunRequest(BaseModel):
         if isinstance(value, str) and len(value) <= 19 and value.isascii() and value.isdecimal():
             return int(value)
         return value
-
-    @field_validator("task_ids", "exclude_categories")
-    @classmethod
-    def unique_filters(cls, values: list[str]) -> list[str]:
-        if len(values) != len(set(values)):
-            raise ValueError("重复筛选项")
-        return values
 
 
 class GeneratedRunRequest(BaseModel):
@@ -95,53 +77,32 @@ class ExperimentCommand:
 
 
 def benchmark_command(
-    request: RunRequest, row: dict[str, Any], job_id: str, model: ResolvedProfile,
+    request: RunRequest, row: dict[str, Any], job_id: str, adapter: ResolvedAdapter,
 ) -> ExperimentCommand:
-    args = [f"--dataset={request.dataset}", f"--agent={request.agent}", f"--n={request.n}"]
-    settings = row["settings"]
     seed = request.sample_seed
-    if request.n != "all":
-        if seed is None:
-            # One automatic seed per random submission UUID, stable across preview and retries.
-            seed = int(job_id, 16) & (2**63 - 1)
-        args.append(f"--sample-seed={seed}")
+    if request.n != "all" and seed is None:
+        seed = int(job_id, 16) & (2**63 - 1)
     project = request.project_name or f"a2e-{request.dataset}-{request.agent}-{job_id}"
-    args.append(f"--project-name={project}")
-    sources = dict(settings["sources"])
-    budgets = {}
-    for name in ("concurrency", "timeout", *MODEL_BUDGETS):
-        value = getattr(request, name)
-        if value is not None:
-            args.append(f"--{name.replace('_', '-')}={value}")
-        sources.setdefault(name, "cli" if value is not None else "runner")
-        budgets[name] = settings[name] if value is None else value
-    if request.domain:
-        args.append(f"--domain={request.domain}")
-    args.extend(f"--task-id={item}" for item in request.task_ids)
-    args.extend(f"--exclude-category={item}" for item in request.exclude_categories)
-    args.append(f"--model={model.profile.model}")
-    overrides = {
-        "HF_HUB_OFFLINE": "1", "OPENAI_AGENTS_DISABLE_TRACING": "true",
-        "A2E_MODEL": model.profile.model,
-        "OPENAI_API_BASE": model.profile.base_url,
-        "OPENAI_API_KEY": model.key,
-    }
+    settings = row["settings"]
     metadata: dict[str, Any] = {
-        "agent": request.agent, "dataset": request.dataset, "project_name": project,
-        "project_source": "cli" if request.project_name else "auto",
-        "model": model.profile.model, "model_profile": snapshot(model.profile),
+        "agent": adapter.label, "agent_adapter_id": request.agent,
+        "agent_adapter_version": adapter.version, "dataset": request.dataset,
+        "project_name": project, "project_source": "cli" if request.project_name else "auto",
         "sample_seed": str(seed) if seed is not None else None,
         "seed_source": None if seed is None else "auto" if request.sample_seed is None else "cli",
         "sampling_strategy": "all" if request.n == "all" else "random",
         "selected_n": row["samples"] if request.n == "all" else request.n,
         "available_n": row["samples"], "data_source": row["source"],
         "primary_metric": row["grader"]["id"], "grading_version": row["grader"]["version"],
-        "budget_sources": sources, **budgets,
-        **request.model_dump(
-            include={"domain", "task_ids", "exclude_categories"}, exclude_defaults=True,
-        ),
+        "concurrency": request.concurrency or settings["concurrency"],
+        "timeout": request.timeout or settings["timeout"],
+        "budget_sources": {
+            key: "cli" if getattr(request, key) is not None else "runner" for key in settings
+        },
     }
-    return ExperimentCommand("run_experiment.py", tuple(args), overrides, snapshot=metadata)
+    return ExperimentCommand(
+        "run_agent_benchmark.py", (), {"HF_HUB_OFFLINE": "1"}, snapshot=metadata, adapter=adapter,
+    )
 
 
 def generated_command(

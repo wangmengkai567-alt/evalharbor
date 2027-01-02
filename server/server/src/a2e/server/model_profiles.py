@@ -18,7 +18,7 @@ from a2e.server.bearer_auth import A2ESystemUser, A2EUser
 from a2e.server.encryption import EncryptionService
 from a2e.server.types import DbSessionFactory
 
-Purpose = Literal["benchmark", "generator", "judge"]
+Purpose = Literal["generator", "judge"]
 PROFILE_PURPOSES = get_args(Purpose)
 Name = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[^\x00-\x1f]+$")]
 Decrypt = Callable[[bytes], bytes]
@@ -176,21 +176,6 @@ def profile_view(row: WebModelProfile, access: ProfileAccess) -> dict[str, Any]:
     }
 
 
-async def benchmark_model_ready(db: DbSessionFactory, access: ProfileAccess) -> bool:
-    if access.decrypt is None:
-        return False
-    query = select(WebModelProfile).where(
-        WebModelProfile.owner_id == access.owner_id,
-        WebModelProfile.purpose == "benchmark",
-        WebModelProfile.enabled.is_(True),
-    )
-    async with db() as session:
-        return any(
-            access.permits(row.base_url) and _read_api_key(row, access.decrypt)
-            for row in await session.scalars(query)
-        )
-
-
 @dataclass(frozen=True)
 class ResolvedProfile:
     profile: WebModelProfile
@@ -226,9 +211,7 @@ def resolve_connection(row: WebModelProfile, decrypt: Decrypt | None) -> Resolve
 
 def _probe_body(row: WebModelProfile) -> dict[str, Any]:
     body: dict[str, Any] = {"model": row.model, "max_tokens": 64}
-    if row.purpose == "benchmark":
-        prompt = "Reply with OK."
-    elif row.purpose == "generator":
+    if row.purpose == "generator":
         prompt = 'Reply with the JSON object {"ok": true}.'
         body["response_format"] = {"type": "json_object"}
     else:
@@ -261,9 +244,7 @@ async def check_connection(resolved: ResolvedProfile) -> str:
         if response.status_code != 200:
             return "unreachable"
         message = response.json()["choices"][0]["message"]
-        if row.purpose == "benchmark":
-            valid = isinstance(message.get("content"), str) and bool(message["content"].strip())
-        elif row.purpose == "judge":
+        if row.purpose == "judge":
             function = message["tool_calls"][0]["function"]
             valid = function["name"] == "pass_check" and isinstance(
                 json.loads(function["arguments"]), dict

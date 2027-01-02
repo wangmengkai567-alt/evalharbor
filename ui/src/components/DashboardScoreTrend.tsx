@@ -100,7 +100,7 @@ export function DashboardScoreTrend({ samples: experiments, mode, onOpen }: Tren
   const selectedIndex = plot.findIndex(({ experiment }) => experiment.id === selectedId);
   const active = plot[selectedIndex];
   const agent = active && dbAgentFromExperiment(active.experiment);
-  const framework = agent ? agentDisplayName(agent.label) : "框架未记录";
+  const framework = agent ? agentDisplayName(agent.label) : "智能体未记录";
   const result = active?.experiment.result_summary;
   const coverageCount = result?.metric && result.planned > 0 ? result.valid + "/" + result.planned : "—";
   const series = [

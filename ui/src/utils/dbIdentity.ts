@@ -46,6 +46,9 @@ function cleanString(value: unknown): string {
 }
 
 export function dbAgentFromExperiment(exp: ExperimentSummary): AgentInfo | null {
+  const adapterId = cleanString(exp.metadata?.agent_adapter_id);
+  const adapterName = cleanString(exp.metadata?.agent);
+  if (adapterId && adapterName) return { id: adapterId, label: adapterName };
   for (const key of AGENT_KEYS) {
     const label = cleanString(exp.metadata?.[key]);
     if (label) return { id: normId(label) || label.toLocaleLowerCase(), label };
@@ -57,7 +60,7 @@ export function dbTestedAgentModelNamesForSelection(
   exp: ExperimentSummary | null,
   records: ExperimentRecord[],
 ): string[] {
-  if (exp?.metadata?.dataset_source === "generated") return [];
+  if (exp?.metadata?.agent_adapter_id) return [];
   const models = new Set<string>();
   function collect(fields?: Record<string, unknown>) {
     if (!fields) return;

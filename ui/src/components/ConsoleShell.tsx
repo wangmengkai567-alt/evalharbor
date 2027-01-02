@@ -211,7 +211,7 @@ export function ConsoleShell({ page, syncState, navigate, contentRef, pageEnter,
       </div>
       <dialog ref={guide} className="console-search-dialog console-guide" aria-labelledby="console-guide-title">
         <h2 id="console-guide-title">开始第一次评测</h2>
-        <ol><li>进入「评测任务」，选一项可运行的基准。</li><li>点击「运行测试」，选择框架和样本数，再开始实验。</li><li>在「实验管理」打开这场实验，查看结果和执行轨迹。</li></ol>
+        <ol><li>进入「评测任务」，选一项可运行的基准。</li><li>点击「运行测试」，选择已接入的智能体和样本数，再开始实验。</li><li>在「实验管理」打开这场实验，查看结果和执行轨迹。</li></ol>
         <div className="console-guide-actions">
           <button type="button" className="console-secondary" onClick={() => guide.current?.close()}>关闭</button>
           <button type="button" className="console-primary" onClick={() => {

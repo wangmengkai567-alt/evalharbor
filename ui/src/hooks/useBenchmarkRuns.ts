@@ -81,6 +81,9 @@ export function useBenchmarkRuns() {
     capabilities, options: capabilities?.options ?? null, optionsError,
     adapters, adaptersError, runs, runsError, track,
     refreshCapabilities: () => setRevision((value) => value + 1),
-    refreshAdapters: () => setAdapterRevision((value) => value + 1),
+    refreshAdapters: () => {
+      setAdapterRevision((value) => value + 1);
+      setRevision((value) => value + 1);
+    },
   };
 }

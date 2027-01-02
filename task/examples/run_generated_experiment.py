@@ -5,30 +5,23 @@ import asyncio
 import json
 import os
 import sys
-from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
 from a2e.client import AsyncClient
-from a2e.client.resources.experiments.types import Experiment, ExperimentEvaluator
-from a2e.client.utils.config import get_base_url, get_env_client_headers
+from a2e.client.utils.config import get_base_url
 from a2e.evals.llm import LLM
-from ageneval.task.core import AgentRunner, TaskInput, TaskTrace, setup_instrumentation
-from ageneval.task.core.instrumentation import shutdown
-from configured_agent import AgentExecutionError, configured_agent
-from experiment_result import finish_experiment, record_creation, redact_credentials
-from kb_mywmk_agent import RAG_TOP_K, KnowledgeBaseAgent
+from ageneval.task.core import AgentRunner, TaskInput, TaskTrace
+from agent_experiment import run_agent_cases
+from configured_agent import configured_agent
 from openinference.instrumentation import suppress_tracing
-from rag_metrics import rag_end_to_end_latency_ms, rag_recall_at_k, rag_ttft_ms
 
 RUN_SETTINGS = {
     "concurrency": 1, "timeout": 120, "judge_timeout": 60,
     "primary_metric": "generated_correctness", "grading_version": "2",
 }
 
-_AGENT_SECONDS = RUN_SETTINGS["timeout"]
 _JUDGE_SECONDS = RUN_SETTINGS["judge_timeout"]
-_CLEANUP_SECONDS = 30
 GRADE_VERSION = RUN_SETTINGS["grading_version"]
 PRIMARY_METRIC = RUN_SETTINGS["primary_metric"]
 
@@ -202,109 +195,23 @@ async def _run(
         judge = _build_judge(dataset.metadata.get("generator_model"), judge_input)
     credentials = (access_token, judge_input["api_key"] if judge_input else None)
 
-    async def run_case(input: dict, expected: dict, metadata: dict) -> dict:
-        task = TaskInput(
-            task_id=metadata["task_id"],
-            instruction=input["instruction"],
-            initial_state=input["initial_state"],
-        )
-        try:
-            trace = await asyncio.wait_for(agent.run(task), timeout=_AGENT_SECONDS)
-        except TimeoutError:
-            return {"status": "timeout", "error": "Agent 执行超时。"}
-        except AgentExecutionError as exc:
-            return {"status": "error", "error": str(exc)}
-        except Exception as exc:
-            return {"status": "error", "error": f"Agent 执行失败 ({type(exc).__name__})"}
-        grade_report = await _grade_report(task, trace, expected, judge)
-        return redact_credentials({
-            "final_answer": trace.final_answer,
-            "status": trace.status,
-            "turns": trace.turns,
-            "tool_calls": [call.name for call in trace.tool_calls],
-            "tool_observation": dict(trace.tool_observation),
-            "tool_call_records": [
-                {
-                    "name": call.name,
-                    "arguments": dict(call.arguments),
-                    "result": call.result,
-                    "error": call.error,
-                }
-                for call in trace.tool_calls
-            ],
-            "final_state": trace.raw.get("final_state"),
-            "evidence": trace.raw.get("evidence"),
-            "error": trace.error,
-            "grade_report": grade_report,
-            **{
-                field: trace.raw[field]
-                for field in ("execution_events", "total_token_usage", "model_activity", "rag_measurements")
-                if field in trace.raw
-            },
-        }, *credentials)
+    async def grade(task: TaskInput, trace: TaskTrace, expected: dict) -> dict:
+        return await _grade_report(task, trace, expected, judge)
 
-    experiment_name = args.name or f"{dataset.name} · {project_name}"
-    is_rag = isinstance(agent, KnowledgeBaseAgent)
-    evaluators: dict[str, ExperimentEvaluator] = {PRIMARY_METRIC: _correctness}
-    if is_rag:
-        evaluators.update(
-            rag_recall_at_k=rag_recall_at_k,
-            rag_ttft_ms=rag_ttft_ms,
-            rag_end_to_end_latency_ms=rag_end_to_end_latency_ms,
-        )
-    with ExitStack() as tracing:
-        def start_tracing(created: Experiment) -> None:
-            record_creation(args.result_file, created)
-            if (
-                created.get("dataset_id") != args.dataset_id
-                or created.get("dataset_version_id") != args.version_id
-            ):
-                raise RuntimeError("创建的实验与提交的测试集或版本不一致。")
-            assigned_project = created["project_name"]
-            if not assigned_project:
-                raise RuntimeError("The server did not assign an experiment project")
-            provider = setup_instrumentation(
-                project_name=assigned_project,
-                endpoint=a2e_url,
-                headers=get_env_client_headers(),
-                batch=True,
-            )
-            tracing.callback(shutdown, provider)
-
-        experiment = await client.experiments.run_experiment(
-            dataset=dataset,
-            task=run_case,
-            evaluators=evaluators,
-            experiment_name=experiment_name,
-            experiment_metadata=redact_credentials({
-                **snapshot,
-                "generator_profile": dataset.metadata.get("generator_profile"),
-                "concurrency": RUN_SETTINGS["concurrency"],
-                "project_name": project_name,
-                "dataset_source": "generated",
-                "requested_dataset_version_id": args.version_id,
-                "sampling_strategy": "replay" if replay_file else "all",
-                "sample_seed": None,
-                "available_n": len(dataset.examples),
-                "selected_n": len(dataset.examples),
-                "sample_task_ids": [example["metadata"]["task_id"] for example in dataset.examples],
-                "timeout_seconds": _AGENT_SECONDS,
-                "judge_timeout_seconds": _JUDGE_SECONDS,
-                "judge_model": judge.model if judge is not None else None,
-                "grading_version": GRADE_VERSION,
-                "primary_metric": PRIMARY_METRIC,
-                "generator_model": dataset.metadata.get("generator_model"),
-                "experiment_label": experiment_name,
-                **({"rag_recall_k": RAG_TOP_K} if is_rag else {}),
-            }, *credentials),
-            concurrency=RUN_SETTINGS["concurrency"],
-            timeout=_AGENT_SECONDS + _JUDGE_SECONDS + _CLEANUP_SECONDS,
-            retries=0,
-            print_summary=False,
-            on_experiment_created=start_tracing,
-        )
-    await finish_experiment(
-        client, experiment, args.result_file, expected_version_id=args.version_id
+    snapshot.update(
+        **RUN_SETTINGS, project_name=project_name, dataset_source="generated",
+        requested_dataset_version_id=args.version_id,
+        sampling_strategy="replay" if replay_file else "all", sample_seed=None,
+        available_n=len(dataset.examples), selected_n=len(dataset.examples),
+        sample_task_ids=[example["metadata"]["task_id"] for example in dataset.examples],
+        judge_timeout_seconds=_JUDGE_SECONDS, judge_model=judge.model if judge else None,
+        generator_model=dataset.metadata.get("generator_model"),
+        generator_profile=dataset.metadata.get("generator_profile"),
+    )
+    await run_agent_cases(
+        client=client, endpoint=a2e_url, dataset=dataset, agent=agent,
+        name=args.name or f"{dataset.name} · {project_name}", credentials=credentials,
+        snapshot=snapshot, evaluator=_correctness, grade=grade, result_file=args.result_file,
     )
 
 

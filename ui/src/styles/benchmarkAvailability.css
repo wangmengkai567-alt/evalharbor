@@ -12,20 +12,14 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.bench-availability-title, .bench-availability li {
+.bench-availability-title {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
 }
-.bench-availability-title strong, .bench-availability li strong { color: var(--text); }
+.bench-availability-title strong { color: var(--text); }
 .bench-availability-title button { flex-shrink: 0; padding: 4px 10px; }
-.bench-availability summary { cursor: pointer; color: var(--accent); padding-block: 4px; }
-.bench-availability ul { margin: 0; padding: 0; }
-.bench-availability li { padding-block: 6px; border-top: 1px solid var(--hair); }
-.bench-availability li strong { flex-shrink: 0; }
-.bench-availability li span { text-align: right; }
-.bench-availability small { display: block; }
 .bench-guidance {
   padding: 7px 10px;
   margin-block: 3px;

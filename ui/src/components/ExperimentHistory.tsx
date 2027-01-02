@@ -43,7 +43,7 @@ export function ExperimentHistory({ selection, onSelect, runs, experiments, benc
         <h2 id="history-title">历史实验</h2>
         <label className="catalog-search">
           <ConsoleIcon name="search" size={16} />
-          <input type="search" aria-label="搜索历史实验" placeholder="搜索实验、测试集或框架"
+          <input type="search" aria-label="搜索历史实验" placeholder="搜索实验、测试集或智能体"
             value={query} onChange={(event) => setQuery(event.target.value)} />
         </label>
         <div className="comparison-actions">
@@ -62,7 +62,7 @@ export function ExperimentHistory({ selection, onSelect, runs, experiments, benc
           <div className="catalog-head" role="row">
             <span role="columnheader" className="compare-check">对比</span>
             <span role="columnheader">实验</span>
-            <span role="columnheader">智能体框架</span>
+            <span role="columnheader">智能体</span>
             <span role="columnheader" className="catalog-head-number">执行成功</span>
             <span role="columnheader" className="catalog-head-number">主评分覆盖</span>
             <span role="columnheader" className="catalog-head-number">样本均分</span>

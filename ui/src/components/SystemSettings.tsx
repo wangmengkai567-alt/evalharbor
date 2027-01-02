@@ -1,22 +1,18 @@
 import { useState } from "react";
-import type { Capabilities } from "../api/benchmarkRuns";
 import {
   checkLabels, checkProfile, purposes, saveProfile, setProfileStatus, type ModelProfile, type Purpose,
 } from "../api/modelProfiles";
-import { agentDisplayName } from "../utils/dbIdentity";
-import { AgentAdapterSettings, KnowledgeBaseModelLink } from "./AgentAdapterSettings";
+import { AgentAdapterSettings } from "./AgentAdapterSettings";
 import { ConsoleIcon } from "./ConsoleIcon";
 import { useProfiles } from "./ProfileSelect";
 import "../styles/settings.css";
 
 const capabilities: Record<Purpose, string> = {
-  benchmark: "在「评测任务」运行内置基准时选择。涉及工具的任务还需要模型支持函数调用。",
   generator: "需要 JSON 对象输出，用于生成测试用例。",
   judge: "需要函数调用，用于自由回答判分。裁判与生成模型须不同。",
 };
 
 const addLabels: Record<Purpose, string> = {
-  benchmark: "添加被测模型",
   generator: "添加生成模型",
   judge: "添加裁判模型",
 };
@@ -26,9 +22,7 @@ const initial: Omit<ModelProfile, "purpose"> = {
   base_url: "", enabled: true, configured: false, allowed: true,
 };
 
-export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged }: {
-  registry: Capabilities | null;
-  onProfilesChanged: () => void;
+export function SystemSettings({ onAdaptersChanged }: {
   onAdaptersChanged: () => void;
 }) {
   const { data, error, reload } = useProfiles();
@@ -65,7 +59,6 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
       const result = await operation();
       setEditing(undefined);
       reload();
-      onProfilesChanged();
       return `已保存 ${result.name} · v${result.version}，${result.enabled ? "已启用" : "已停用"}。`;
     });
   }
@@ -148,26 +141,7 @@ export function SystemSettings({ registry, onProfilesChanged, onAdaptersChanged 
           </div>)}
         </section>;
       })}
-      {models && !editing && <section className="dataset-card">
-        <div className="settings-bar">
-          <h2>知识库检索模型</h2>
-          <span className="settings-create"><KnowledgeBaseModelLink /></span>
-        </div>
-        <p>在知识库中设置 Embedding 模型，再在个人工作区的「智能体适配器」填写同一知识库账号的访问令牌。更换模型会重建该账号的文档向量。</p>
-      </section>}
-      {!models && <>
-        <section className="dataset-card">
-          <h2>内置框架</h2>
-          {!registry && <p>尚未取得框架列表。</p>}
-          {registry && Object.entries(registry.agents).map(([id, info]) => {
-            const supported = Object.keys(registry.options).filter((key) => registry.options[key].includes(id));
-            return <div className="settings-row" key={id}><strong>{agentDisplayName(id)}（{id}）</strong>
-              <p>{info.isolated ? "需要独立环境" : info.missing.length ? "依赖缺失" : supported.length ? supported.join(" · ") : "暂无可运行组合"}</p>
-            </div>;
-          })}
-        </section>
-        <AgentAdapterSettings onChanged={onAdaptersChanged} />
-      </>}
+      {!models && <AgentAdapterSettings onChanged={onAdaptersChanged} />}
     </section>
   );
 }

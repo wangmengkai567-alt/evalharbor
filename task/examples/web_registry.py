@@ -4,29 +4,15 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
-from ageneval.task.runners import AGENTS, DATASETS, list_registries
+from ageneval.task.runners import DATASETS, list_registries
 from ageneval.task.runners.settings import (
     DEFAULT_CONCURRENCY,
     DEFAULT_TASK_TIMEOUT,
-    resolve_run_settings,
 )
-
-# SDK module names differ from the runner IDs and instrumentation names.
-SDK_MODULES = {
-    "agno": ("agno", "openai"),
-    "langgraph": ("langgraph", "langchain_openai", "openai"),
-    "openai-agents": ("agents", "openai"),
-    "autogen-agentchat": ("autogen_agentchat",),
-    "llama-index": ("llama_index.core", "llama_index.llms.openai_like"),
-    "smolagents": ("smolagents",),
-    "google-adk": ("google.adk", "litellm", "google.genai"),
-    "crewai": ("crewai",),
-}
 
 
 def installed(module: str) -> bool:
@@ -82,12 +68,9 @@ def data_sources() -> dict[str, tuple[str, str | None, str]]:
 
 def inspect_registry() -> dict[str, Any]:
     registry = list_registries()
-    for name, meta in registry["agent_meta"].items():
-        entry = AGENTS[name]
-        modules = (f"ageneval.task.agents.{name.replace('-', '_')}", *SDK_MODULES.get(name, ()))
-        meta["missing"] = [module for module in modules if not installed(module)]
-        meta["supports_any_binding"] = entry["supports_any_binding"]
-
+    registry.pop("agent_meta")
+    registry.pop("agents")
+    registry["settings"] = {"concurrency": DEFAULT_CONCURRENCY, "timeout": DEFAULT_TASK_TIMEOUT}
     sources = data_sources()
     for name, meta in registry["dataset_meta"].items():
         entry = DATASETS[name]
@@ -121,17 +104,4 @@ def inspect_registry() -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    registry = inspect_registry()
-    if "--resolve" in sys.argv:
-        selection = json.load(sys.stdin)
-        name = selection.pop("dataset")
-        if name in DATASETS:
-            meta = registry["dataset_meta"][name]
-            try:
-                settings = resolve_run_settings(DATASETS[name], **selection)
-            except ValueError as exc:
-                meta["invalid_budget"] = str(exc).split()[0]
-            else:
-                settings.update(concurrency=DEFAULT_CONCURRENCY, timeout=DEFAULT_TASK_TIMEOUT)
-                meta["settings"] = settings
-    print(json.dumps(registry, ensure_ascii=False))
+    print(json.dumps(inspect_registry(), ensure_ascii=False))

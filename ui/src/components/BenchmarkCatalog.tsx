@@ -13,7 +13,6 @@ interface Props {
   capabilities: Capabilities | null;
   optionsError: string;
   onRefresh: () => void;
-  onConfigureModel: () => void;
   onOpen: (dataset: string) => void;
   onView: (experiment: string) => void;
 }
@@ -33,7 +32,7 @@ const DIFF_LABELS: Record<BenchDiff, string> = {
   front: "前沿",
 };
 
-export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnable, capabilities, optionsError, onRefresh, onConfigureModel, onOpen, onView }: Props) {
+export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnable, capabilities, optionsError, onRefresh, onOpen, onView }: Props) {
   const [filter, setFilter] = useState<typeof FILTERS[number]["key"]>("all");
   const [category, setCategory] = useState("");
   const [query, setQuery] = useState("");
@@ -79,9 +78,7 @@ export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnabl
       </div>
       {optionsError && <p className="console-alert" role="alert">状态待确认。{optionsError} 可继续浏览基准详情与历史实验。</p>}
       {capabilities && runnableCount === 0 && <p className="console-alert" role="status">
-        {capabilities.model_ready ? "当前没有可运行的基准，请打开基准详情核对缺失条件。" : <>
-          尚未配置可用的被测模型。<button className="console-link" type="button" onClick={onConfigureModel}>去配置模型</button>
-        </>}
+        {Object.keys(capabilities.agents).length ? "当前没有可运行的基准，请打开基准详情核对缺失条件。" : capabilities.guidance.agent_missing}
       </p>}
       {timeline ? (
         <div className="dashboard-card catalog-timeline">
@@ -135,9 +132,7 @@ export function BenchmarkCatalog({ benchmarks, experiments, selectedKey, runnabl
                   </div>
                   <div className="catalog-readiness" role="cell">
                     <span className={`catalog-pill${canRun ? " can-run" : ""}`}>{benchmarkStatus(capability)}</span>
-                    {capability && Object.keys(capability.combinations).length > 0 && <small>
-                      {capability.available.length} / {Object.keys(capability.combinations).length} 个框架可运行
-                    </small>}
+                    {canRun && capability && <small>{capability.available.length} 个智能体可选</small>}
                   </div>
                   <div className="catalog-actions" role="cell">
                     {history[0] && <button type="button" className="console-secondary" onClick={() => onView(history[0].id)}>查看结果</button>}

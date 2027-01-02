@@ -18,7 +18,6 @@ from sqlalchemy import select, update
 from strawberry.relay import GlobalID
 
 from a2e.auth import A2E_ACCESS_TOKEN_COOKIE_NAME
-from a2e.config import get_working_dir
 from a2e.db.models import (
     BenchmarkRunJob,
     Dataset,
@@ -71,7 +70,6 @@ from a2e.server.model_profiles import (
     ProfileCreate,
     ProfileEdit,
     ProfileStatus,
-    benchmark_model_ready,
     can_access_managed_credentials,
     check_connection,
     managed_credential_storage,
@@ -101,8 +99,6 @@ class _JobRoute(APIRoute):
                         if len(loc) < 3 or loc[1] != schema.__name__:
                             continue
                         field = loc[2]
-                        if field == "model_profile":
-                            raise invalid(field, "请选择内置基准被测模型。") from None
                         if field in (*RunRequest.model_fields, *GeneratedRunRequest.model_fields):
                             raise invalid(field, "所选实验不支持此参数或取值超出范围。") from None
                 if "/model-profiles" in request.url.path:
@@ -279,8 +275,7 @@ def get_registry() -> JSONResponse:
 
 @router.get("/capabilities")
 async def get_capabilities(request: Request) -> dict[str, Any]:
-    ready = await benchmark_model_ready(request.app.state.db, profile_access(request))
-    return await capabilities(model_ready=ready)
+    return await capabilities(await list_adapters(request, management=False))
 
 
 @router.get("/generated-run-requirements")
@@ -401,9 +396,6 @@ async def _prepare_run(
     request: Request, req: ExperimentRunRequest, job_id: str,
 ) -> ExperimentCommand:
     if isinstance(req, RunRequest):
-        model = await resolve_profile(
-            request.app.state.db, req.model_profile, "benchmark", access=profile_access(request),
-        )
         try:
             dataset = GlobalID.from_id(req.dataset)
         except ValueError:
@@ -411,8 +403,9 @@ async def _prepare_run(
         else:
             if dataset.type_name == DATASET_NODE_NAME:
                 raise HTTPException(422, detail="运行自建测试集必须指定版本。")
+        adapter = await resolve_adapter(request, req.agent)
         row = await validate_combination(req)
-        command = benchmark_command(req, row, job_id, model)
+        command = benchmark_command(req, row, job_id, adapter)
     else:
         command = await _generated_dataset_command(request, req)
     if request.app.state.authentication_enabled:
@@ -421,10 +414,7 @@ async def _prepare_run(
         token = (
             header.partition(" ")[2] if header else request.cookies[A2E_ACCESS_TOKEN_COOKIE_NAME]
         )
-        run_root = get_working_dir() / "workspaces" / str(request.user.identity) / "legacy-runs"
-        command.overrides.update(
-            A2E_API_KEY=token, A2E_CLIENT_HEADERS="", A2E_LEGACY_RUN_ROOT=str(run_root),
-        )
+        command.overrides.update(A2E_API_KEY=token, A2E_CLIENT_HEADERS="")
     if req.extensions:
         command.snapshot["extensions"] = await automatic_preview(
             request.app.state.db, req.extensions, req.dataset, command.snapshot["selected_n"],

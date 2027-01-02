@@ -55,7 +55,7 @@ export function TraceControls({
         </strong>
       </div>
       <label className="trace-select-field">
-        <span>智能体框架</span>
+        <span>智能体</span>
         <select
           value={selectedAgent?.id ?? ""}
           onChange={(event) => {
@@ -63,7 +63,7 @@ export function TraceControls({
             if (option) onRunChange(option.exp.id);
           }}
         >
-          {selectedAgent === null ? <option value="">未记录框架</option> : null}
+          {selectedAgent === null ? <option value="">未记录智能体</option> : null}
           {agentOptions.map(({ agent }) => (
             <option key={agent.id} value={agent.id}>{agentDisplayName(agent.label)}</option>
           ))}

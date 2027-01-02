@@ -142,7 +142,7 @@ function JobDetails({ id, datasetName, versionError, onView, onRefresh, open, cl
   const mismatch = job && (job.version_id && job.actual_version_id && job.version_id !== job.actual_version_id
     ? "提交版本与实际运行版本不符。" : job.experiment_id && versionError(job.experiment_id));
   const details = job && <>
-    <p className="bench-run-name">{datasetName(job.dataset)} · {job.agent}</p>
+    <p className="bench-run-name">{datasetName(job.dataset)} · {job.snapshot?.agent ?? job.agent}</p>
     {preview ? <Confirmation preview={preview} /> : <>
       <div className="job-meta">
         <span>任务 {job.id}</span>
@@ -189,9 +189,8 @@ function JobDetails({ id, datasetName, versionError, onView, onRefresh, open, cl
       }}>
         <fieldset disabled={busy}>
           <label>项目名<input name="project_name" maxLength={200} required defaultValue={job.snapshot?.project_name} /></label>
-          <div className="experiment-fields">{budgets.map(({ key, label, decimal }) =>
-            <label key={key}>{label}<input type="number" name={key} step={decimal ? "any" : 1}
-              min={decimal ? 0 : 1} defaultValue={job.snapshot?.[key]} /></label>)}</div>
+          <div className="experiment-fields">{budgets.map(({ key, label }) =>
+            <label key={key}>{label}<input type="number" name={key} step={1} min={1} defaultValue={job.snapshot?.[key]} /></label>)}</div>
           <button type="submit">预览重新运行</button>
         </fieldset>
       </form> : <div className="job-buttons">
@@ -291,7 +290,7 @@ export function JobManager(props: Props & { jobId: string | null; select: (id?: 
       </div>}
       {data.jobs.map((job) => <button key={job.id} type="button" className="job-row" onClick={() => props.select(job.id)}>
         <span>{title(job)}</span>
-        <strong>{props.datasetName(job.dataset)}<small>{job.agent} · {job.id.slice(0, 8)}</small></strong>
+        <strong>{props.datasetName(job.dataset)}<small>{job.snapshot?.agent ?? job.agent} · {job.id.slice(0, 8)}</small></strong>
         <JobProgress job={job} />
         <time>{new Date(job.created_at).toLocaleString("zh-CN")}</time>
         <span className="job-row-status"><span data-status={job.status}>{statusLabels[job.status]}</span><ConsoleIcon name="arrow" size={15} /></span>

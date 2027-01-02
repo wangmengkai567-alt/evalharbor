@@ -44,7 +44,7 @@ interface SampleResult {
   issues: string[];
 }
 
-function prepare(exp: ExperimentSummary, data: ComparisonData, showModel: boolean) {
+function prepare(exp: ExperimentSummary, data: ComparisonData) {
   const s = exp.result_summary;
   const meta = exp.metadata ?? {};
   const models = dbTestedAgentModelNamesForSelection(exp, data.records);
@@ -81,8 +81,6 @@ function prepare(exp: ExperimentSummary, data: ComparisonData, showModel: boolea
   const judgeId = text((meta.judge_profile as { id?: unknown } | undefined)?.id);
   const budget = [
     ["并发", meta.concurrency, ""], ["任务超时", meta.timeout_seconds ?? meta.timeout, "s"],
-    ["总截止", meta.run_deadline, "s"], ["最大轮次", meta.max_turns, ""],
-    ["输出上限", meta.max_tokens, " Token"], ["调用超时", meta.llm_timeout, "s"],
     ["评分超时", meta.judge_timeout_seconds ?? meta.judge_timeout, "s"],
   ].map(([label, value, unit]) => `${label} ${text(value) ? text(value) + unit : "—"}`).join(" · ");
   const strategy = meta.sampling_strategy === "all" ? "全量" : meta.sampling_strategy === "random"
@@ -93,8 +91,7 @@ function prepare(exp: ExperimentSummary, data: ComparisonData, showModel: boolea
     "测试集": exp.dataset_name,
     "运行版本": exp.dataset_version_id ? datasetVersionLabel(exp.dataset_version_id) : "未知",
     "样本范围": scope,
-    "框架或适配器": [dbAgentFromExperiment(exp)?.label, text(meta.agent_adapter_id)].filter(Boolean).join(" · ") || "未知",
-    ...(showModel ? { "被测模型": meta.dataset_source === "generated" ? "—" : models.join("、") || "未知" } : {}),
+    "智能体": [dbAgentFromExperiment(exp)?.label, text(meta.agent_adapter_version) && "v" + text(meta.agent_adapter_version)].filter(Boolean).join(" · ") || "未知",
     "预算": budget,
     "主指标": s.metric || "未知",
     "评分器版本": version ?? (s.recorded_versions.join("、") || "未知"),
@@ -114,8 +111,7 @@ function prepare(exp: ExperimentSummary, data: ComparisonData, showModel: boolea
 }
 
 export function compareExperiments(experiments: ExperimentSummary[], data: ComparisonData[]) {
-  const showModel = experiments.some((exp) => exp.metadata?.dataset_source !== "generated");
-  const columns = experiments.map((exp, i) => prepare(exp, data[i], showModel));
+  const columns = experiments.map((exp, i) => prepare(exp, data[i]));
   const reasons: string[] = [];
   const summaries = experiments.map((exp) => exp.result_summary);
   if (summaries.some((s) => !s.metric) || new Set(summaries.map((s) => s.metric)).size !== 1)
